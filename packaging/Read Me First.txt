@@ -12,6 +12,7 @@ Install
 2. Eject this disk image.
 
 
+#adhoc-begin
 The first launch is blocked. That is expected.
 ----------------------------------------------
 
@@ -48,6 +49,16 @@ If macOS says the app "is damaged and can't be opened"
 -----------------------------------------------------
 
 It is the same block with a different message. Use Option B.
+#adhoc-end
+#notarised-begin
+The first launch
+----------------
+
+Inner Word is signed by its maker, BasalBit GmbH, and notarised by Apple.
+The first time you open it macOS asks whether you want to open an app
+downloaded from the internet; click Open. After that it opens like any
+other app.
+#notarised-end
 
 
 Requirements
@@ -339,10 +350,12 @@ installs the skill that tells your agents about the tool, and lists the
 command that adds Inner Word's MCP server to each of them. Nothing is
 installed anywhere until you press a button there, and Inner Word does not
 edit the configuration of any agent.
+#adhoc-begin
 
 If an agent reports that macOS does not let it run the tool, the app still
 carries the "downloaded from the internet" mark (see above: the tool is not
 notarised either). Run the command of Option B once; it covers the tool too.
+#adhoc-end
 
 
 Your documents

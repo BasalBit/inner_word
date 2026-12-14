@@ -1,9 +1,13 @@
 #!/bin/bash
-# Builds Inner Word as an ad-hoc signed macOS app and a compressed disk image.
+# Builds Inner Word as a signed macOS app and a compressed disk image, notarised by Apple
+# when this Mac holds the team's Developer ID.
 #
 #   scripts/bundle.sh                 native architecture
 #   scripts/bundle.sh --universal     arm64 + x86_64 in one binary (lipo)
 #   scripts/bundle.sh --no-smoke-test skip launching the bundled app (headless machines)
+#   scripts/bundle.sh --developer-id  fail unless the Developer ID below is in the keychain
+#   scripts/bundle.sh --adhoc         sign ad hoc and do not notarise, whatever the keychain has
+#   scripts/bundle.sh --no-notarize   sign with the Developer ID but do not send it to Apple
 #   scripts/bundle.sh --third-party-licenses
 #                                     only make THIRD-PARTY-LICENSES.txt again (needs
 #                                     cargo-about: cargo binstall cargo-about)
@@ -19,10 +23,20 @@
 # the same commit so they always have the same version. Agents call the tool by its path
 # inside the bundle; nothing is installed outside it.
 #
-# There is no Apple developer certificate: the app is signed with the ad-hoc identity
-# ("-"), which Apple Silicon requires to run code at all, and it is not notarised.
-# Recipients approve it once by hand; packaging/Read Me First.txt (copied into the disk
-# image) explains how.
+# Signing. When the keychain holds the Developer ID of BasalBit GmbH (team 679U5BD77D; the
+# identity below), both executables are signed with it, with the hardened runtime and a
+# secure timestamp; the app is then sent to Apple's notary service (xcrun notarytool, the
+# credentials of the keychain profile INNER_WORD_NOTARY_PROFILE, "innerword-notary" unless
+# set, INNER_WORD_NOTARY_KEYCHAIN for a keychain other than the login one, and
+# INNER_WORD_NOTARY_TIMEOUT for how long to wait for Apple's answer, 45m unless set), its ticket
+# stapled to it, and the disk image is signed, notarised and stapled the same way, so the
+# app opens without a warning, also offline. Without that identity (another Mac, a runner
+# of GitHub Actions without the certificate) the app is signed with the ad-hoc identity
+# ("-"), which Apple Silicon requires to run code at all, and is not notarised: recipients
+# approve it once by hand. packaging/Read Me First.txt (copied onto the disk image) says
+# how in a build that is not notarised, and leaves it out of one that is: its lines between
+# "#adhoc-begin" and "#adhoc-end" are only in the first, those between "#notarised-begin"
+# and "#notarised-end" only in the second, and the marker lines in neither.
 #
 # LICENSE and THIRD-PARTY-LICENSES.txt go into Contents/Resources and onto the disk image.
 # The second is made from about.toml and about.hbs by cargo-about and records the sha256 of
@@ -62,16 +76,27 @@ BOARD_WEB="$ROOT/crates/innerword-board-web"
 BOARD_DIST="$BOARD_WEB/dist"
 BOARD_FOLDER="Whiteboard"
 BOARD_NOTICES_ON_IMAGE="THIRD-PARTY-LICENSES-WHITEBOARD.txt"
+# Signing and notarising (see the top of this file).
+DEVELOPER_ID="Developer ID Application: BasalBit GmbH (679U5BD77D)"
+TEAM_ID="679U5BD77D"
+NOTARY_PROFILE="${INNER_WORD_NOTARY_PROFILE:-innerword-notary}"
+NOTARY_KEYCHAIN="${INNER_WORD_NOTARY_KEYCHAIN:-}"
+NOTARY_TIMEOUT="${INNER_WORD_NOTARY_TIMEOUT:-45m}"
 
 UNIVERSAL=0
 SMOKE=1
 NOTICES_ONLY=0
+SIGN_WANTED=auto     # auto | developer-id | adhoc
+NOTARIZE_WANTED=1
 for arg in "$@"; do
     case "$arg" in
         --universal) UNIVERSAL=1 ;;
         --no-smoke-test) SMOKE=0 ;;
+        --developer-id) SIGN_WANTED=developer-id ;;
+        --adhoc) SIGN_WANTED=adhoc ;;
+        --no-notarize) NOTARIZE_WANTED=0 ;;
         --third-party-licenses) NOTICES_ONLY=1 ;;
-        -h|--help) sed -n '2,39p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "bundle: unknown argument: $arg (try --help)" >&2; exit 2 ;;
     esac
 done
@@ -83,6 +108,28 @@ die() { echo "bundle: error: $*" >&2; exit 1; }
 for tool in cargo codesign hdiutil lipo vtool shasum xattr ditto plutil "$PLISTBUDDY"; do
     command -v "$tool" >/dev/null || die "required tool not found: $tool"
 done
+
+# How this build is signed: SIGN_MODE is developer-id or adhoc, NOTARIZE 1 or 0.
+has_developer_id() { security find-identity -v -p codesigning 2>/dev/null | grep -qF "\"$DEVELOPER_ID\""; }
+case "$SIGN_WANTED" in
+    adhoc) SIGN_MODE=adhoc ;;
+    developer-id)
+        has_developer_id || die "--developer-id: the keychain has no valid \"$DEVELOPER_ID\" (security find-identity -v -p codesigning)"
+        SIGN_MODE=developer-id ;;
+    auto) if has_developer_id; then SIGN_MODE=developer-id; else SIGN_MODE=adhoc; fi ;;
+esac
+NOTARIZE=0
+if [[ "$SIGN_MODE" == developer-id && $NOTARIZE_WANTED -eq 1 ]]; then
+    NOTARIZE=1
+    xcrun --find notarytool >/dev/null 2>&1 || die "xcrun notarytool not found (Xcode or its command line tools)"
+    xcrun --find stapler >/dev/null 2>&1 || die "xcrun stapler not found (Xcode or its command line tools)"
+fi
+case "$SIGN_MODE/$NOTARIZE" in
+    developer-id/1) SIGNING_SAYS="signed with the Developer ID of team $TEAM_ID and notarised by Apple" ;;
+    developer-id/0) SIGNING_SAYS="signed with the Developer ID of team $TEAM_ID, NOT notarised (--no-notarize)" ;;
+    *) SIGNING_SAYS="signed ad hoc, NOT notarised (no Developer ID in the keychain, or --adhoc): recipients approve it by hand" ;;
+esac
+[[ $NOTICES_ONLY -eq 1 ]] || echo "bundle: this build is $SIGNING_SAYS"
 for f in "$PLIST_SRC" "$ICNS" "$README" "$LICENSE_FILE"; do
     [[ -f "$f" ]] || die "missing $f (the icon is generated by scripts/make-icon.sh)"
 done
@@ -313,20 +360,39 @@ plutil -lint "$STAGE_APP/Contents/Info.plist" >/dev/null
 xattr -cr "$STAGE_APP"
 
 # ---------------------------------------------------------------- sign
-step "Signing (ad-hoc)"
+if [[ "$SIGN_MODE" == developer-id ]]; then
+    step "Signing with $DEVELOPER_ID (hardened runtime, secure timestamp)"
+    # The hardened runtime is what notarisation asks for. The app needs none of the
+    # exceptions it can be given (no JIT of its own, no foreign libraries loaded, no
+    # DYLD_ variables): WebKit runs pages and whiteboards in processes of its own.
+    SIGN_ARGS=(--sign "$DEVELOPER_ID" --options runtime --timestamp)
+else
+    step "Signing (ad hoc)"
+    SIGN_ARGS=(--sign - --timestamp=none)
+fi
 # Inside out: the tool is code nested in the bundle and has to carry its own signature
 # before the bundle is sealed over it.
-codesign --force --sign - --identifier "$BUNDLE_ID.$TOOL_NAME" --timestamp=none "$STAGE_APP/Contents/MacOS/$TOOL_NAME"
-codesign --force --sign - --identifier "$BUNDLE_ID" --timestamp=none "$STAGE_APP"
+codesign --force "${SIGN_ARGS[@]}" --identifier "$BUNDLE_ID.$TOOL_NAME" "$STAGE_APP/Contents/MacOS/$TOOL_NAME"
+codesign --force "${SIGN_ARGS[@]}" --identifier "$BUNDLE_ID" "$STAGE_APP"
 codesign --verify --deep --strict --verbose=2 "$STAGE_APP"
 codesign --verify --strict --verbose=2 "$STAGE_APP/Contents/MacOS/$TOOL_NAME"
-SIGN_INFO="$(codesign --display --verbose=2 "$STAGE_APP" 2>&1)"
-grep -E '^(Identifier|Format|Signature|CodeDirectory)' <<<"$SIGN_INFO" || true
-grep -q '^Signature=adhoc$' <<<"$SIGN_INFO" || die "the bundle is not ad-hoc signed"
-TOOL_SIGN_INFO="$(codesign --display --verbose=2 "$STAGE_APP/Contents/MacOS/$TOOL_NAME" 2>&1)"
-grep -E '^(Identifier|Signature)' <<<"$TOOL_SIGN_INFO" || true
-grep -q '^Signature=adhoc$' <<<"$TOOL_SIGN_INFO" || die "the $TOOL_NAME tool in the bundle is not ad-hoc signed"
-grep -q "^Identifier=$BUNDLE_ID.$TOOL_NAME\$" <<<"$TOOL_SIGN_INFO" || die "the $TOOL_NAME tool in the bundle does not carry its identifier"
+# check_signature <what> <code> <identifier>: the signature is the one this build means.
+check_signature() {
+    local what="$1" code="$2" identifier="$3" info
+    info="$(codesign --display --verbose=2 "$code" 2>&1)"
+    grep -E '^(Identifier|Format|Signature|Authority|TeamIdentifier|Timestamp|CodeDirectory)' <<<"$info" | sed 's/^/    /' || true
+    grep -q "^Identifier=$identifier\$" <<<"$info" || die "$what does not carry the identifier $identifier"
+    if [[ "$SIGN_MODE" == developer-id ]]; then
+        grep -qF "Authority=$DEVELOPER_ID" <<<"$info" || die "$what is not signed with $DEVELOPER_ID"
+        grep -q "^TeamIdentifier=$TEAM_ID\$" <<<"$info" || die "$what does not name the team $TEAM_ID"
+        grep -q '^Timestamp=' <<<"$info" || die "$what has no secure timestamp"
+        grep -q '^CodeDirectory.*(runtime)' <<<"$info" || die "$what is not signed with the hardened runtime"
+    else
+        grep -q '^Signature=adhoc$' <<<"$info" || die "$what is not ad-hoc signed"
+    fi
+}
+check_signature "the bundle" "$STAGE_APP" "$BUNDLE_ID"
+check_signature "the $TOOL_NAME tool in the bundle" "$STAGE_APP/Contents/MacOS/$TOOL_NAME" "$BUNDLE_ID.$TOOL_NAME"
 
 mkdir -p "$DIST"
 rm -rf "$APP"
@@ -586,19 +652,87 @@ else
     step "Smoke test skipped (--no-smoke-test)"
 fi
 
+# ---------------------------------------------------------------- notarisation
+# notarize <file> <what>: sends a zip or a disk image to Apple's notary service and waits for
+# its verdict; anything but "Accepted" fails the build with Apple's log of the submission.
+notarize() {
+    local file="$1" what="$2" out id status code=0 auth
+    auth=(--keychain-profile "$NOTARY_PROFILE")
+    if [[ -n "$NOTARY_KEYCHAIN" ]]; then auth+=(--keychain "$NOTARY_KEYCHAIN"); fi
+    echo "sending $what to Apple's notary service (profile $NOTARY_PROFILE; this takes minutes, waiting up to $NOTARY_TIMEOUT)"
+    # notarytool writes its answer to stdout when Apple has answered and to stderr when it
+    # gave up waiting, so both are read, and the two fields are found by pattern.
+    out="$(xcrun notarytool submit "$file" "${auth[@]}" --wait --timeout "$NOTARY_TIMEOUT" --output-format json 2>&1)" || code=$?
+    echo "$out" | sed 's/^/    /'
+    id="$(sed -nE 's/.*"id" *: *"([0-9A-Fa-f-]{36})".*/\1/p' <<<"$out" | head -n 1)"
+    status="$(sed -nE 's/.*"status" *: *"([^"]*)".*/\1/p' <<<"$out" | head -n 1)"
+    if [[ -z "$id" ]]; then
+        die "notarytool could not submit $what (exit $code; is the keychain profile $NOTARY_PROFILE there, and the Mac's screen unlocked (the profile cannot be read while it is locked)? xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <Apple ID> --team-id $TEAM_ID, in a terminal of its own)"
+    fi
+    if [[ -z "$status" ]]; then
+        die "Apple had not finished checking $what (submission $id) after $NOTARY_TIMEOUT; nothing was found wrong. A team's first submissions can take hours, later ones minutes. When 'xcrun notarytool info $id --keychain-profile $NOTARY_PROFILE' says Accepted, run this script again (INNER_WORD_NOTARY_TIMEOUT sets the wait)"
+    fi
+    echo "    submission $id: $status"
+    if [[ "$status" != Accepted ]]; then
+        xcrun notarytool log "$id" "${auth[@]}" >&2 || true
+        die "Apple did not accept $what (status: $status); its log is above"
+    fi
+}
+# check_notarised <item> <execute|open> <what>: the ticket is stapled and Gatekeeper takes it.
+check_notarised() {
+    local item="$1" type="$2" what="$3" verdict
+    xcrun stapler validate -q "$item" || die "the ticket stapled to $what does not validate"
+    if [[ "$type" == open ]]; then
+        verdict="$(spctl --assess --type open --context context:primary-signature --verbose=4 "$item" 2>&1)" \
+            || { echo "$verdict" >&2; die "Gatekeeper refuses $what"; }
+    else
+        verdict="$(spctl --assess --type "$type" --verbose=4 "$item" 2>&1)" \
+            || { echo "$verdict" >&2; die "Gatekeeper refuses $what"; }
+    fi
+    echo "$verdict" | sed 's/^/    /'
+    grep -q 'source=Notarized Developer ID' <<<"$verdict" || die "Gatekeeper does not see $what as notarised"
+}
+if [[ $NOTARIZE -eq 1 ]]; then
+    step "Notarising the app"
+    # The app gets a ticket of its own, so that it opens without a warning wherever it is
+    # copied, also offline; the disk image gets one below.
+    ditto -c -k --keepParent "$APP" "$WORK/notarize-app.zip"
+    notarize "$WORK/notarize-app.zip" "the app"
+    xcrun stapler staple -q "$APP" || die "the ticket could not be stapled to the app"
+    codesign --verify --deep --strict "$APP" || die "the app fails signature verification after stapling"
+    check_notarised "$APP" execute "the app"
+fi
+
 # ---------------------------------------------------------------- disk image
 step "Building the disk image"
 DMG_STAGE="$WORK/dmg"
 mkdir -p "$DMG_STAGE"
 ditto "$APP" "$DMG_STAGE/$APP_NAME.app"
 ln -s /Applications "$DMG_STAGE/Applications"
-cp "$README" "$DMG_STAGE/Read Me First.txt"
+# The read-me as this build needs it: the steps to approve the first launch only where
+# macOS will block it (see the top of this file).
+if [[ $NOTARIZE -eq 1 ]]; then README_KEEPS=notarised; else README_KEEPS=adhoc; fi
+for section in adhoc notarised; do
+    [[ "$(grep -c "^#$section-begin\$" "$README")" == "$(grep -c "^#$section-end\$" "$README")" ]] \
+        || die "Read Me First.txt: the #$section-begin and #$section-end lines do not pair up"
+done
+awk -v keep="$README_KEEPS" '
+    /^#(adhoc|notarised)-begin$/ { section = substr($0, 2, index($0, "-") - 2); next }
+    /^#(adhoc|notarised)-end$/ { section = ""; next }
+    section == "" || section == keep { print }
+' "$README" > "$DMG_STAGE/Read Me First.txt"
+! grep -qE '^#(adhoc|notarised)-(begin|end)$' "$DMG_STAGE/Read Me First.txt" \
+    || die "a marker line was left in Read Me First.txt"
 cp "$LICENSE_FILE" "$DMG_STAGE/LICENSE"
 cp "$NOTICES" "$DMG_STAGE/THIRD-PARTY-LICENSES.txt"
 cp "$BOARD_DIST/NOTICES.txt" "$DMG_STAGE/$BOARD_NOTICES_ON_IMAGE"
 rm -f "$DMG"
 # ULMO (lzma) needs macOS 10.15 to mount, which is also the app's minimum.
 hdiutil create -volname "$APP_NAME" -srcfolder "$DMG_STAGE" -fs HFS+ -format ULMO -ov -quiet "$DMG"
+if [[ "$SIGN_MODE" == developer-id ]]; then
+    codesign --force --sign "$DEVELOPER_ID" --timestamp --identifier "$BUNDLE_ID.dmg" "$DMG"
+    codesign --verify --strict "$DMG" || die "the disk image fails signature verification"
+fi
 hdiutil verify -quiet "$DMG"
 
 step "Checking the disk image"
@@ -623,9 +757,22 @@ codesign --verify --strict "$MOUNT_POINT/$APP_NAME.app/Contents/MacOS/$TOOL_NAME
 # The tool runs from the image as it stands (it only prints its version: no library is opened).
 IMAGE_TOOL_VERSION="$("$MOUNT_POINT/$APP_NAME.app/Contents/MacOS/$TOOL_NAME" --version)"
 [[ "$IMAGE_TOOL_VERSION" == "$TOOL_NAME $VERSION" ]] || die "the $TOOL_NAME tool inside the disk image says '$IMAGE_TOOL_VERSION', expected '$TOOL_NAME $VERSION'"
+if [[ $NOTARIZE -eq 1 ]]; then
+    xcrun stapler validate -q "$MOUNT_POINT/$APP_NAME.app" || die "the app inside the disk image carries no valid ticket"
+    ! grep -q 'Open Anyway' "$MOUNT_POINT/Read Me First.txt" || die "the read-me of a notarised build still tells how to approve the first launch"
+else
+    grep -q 'Open Anyway' "$MOUNT_POINT/Read Me First.txt" || die "the read-me of a build that is not notarised does not tell how to approve the first launch"
+fi
 hdiutil detach "$MOUNT_POINT" -quiet || hdiutil detach "$MOUNT_POINT" -force -quiet
 MOUNT_POINT=""
 echo "disk image contents and signature verified"
+
+if [[ $NOTARIZE -eq 1 ]]; then
+    step "Notarising the disk image"
+    notarize "$DMG" "the disk image"
+    xcrun stapler staple -q "$DMG" || die "the ticket could not be stapled to the disk image"
+    check_notarised "$DMG" open "the disk image"
+fi
 
 # ---------------------------------------------------------------- summary
 step "Done"
@@ -635,3 +782,4 @@ echo "editor:  $APP/Contents/Resources/$BOARD_FOLDER ($(du -sh "$APP/Contents/Re
 echo "dmg:     $DMG"
 echo "size:    $(stat -f %z "$DMG") bytes ($(du -h "$DMG" | awk '{print $1}'))"
 echo "sha256:  $(shasum -a 256 "$DMG" | awk '{print $1}')"
+echo "signing: $SIGNING_SAYS"

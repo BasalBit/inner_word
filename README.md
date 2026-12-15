@@ -22,21 +22,15 @@ Download the disk image from [GitHub Releases](https://github.com/BasalBit/inner
 
 Open the disk image, drag Inner Word onto the Applications folder, and eject the image.
 
-### The first launch is blocked. That is expected.
+### The first launch
 
-The app is signed ad hoc only. It is not signed with an Apple developer certificate and not
-notarised by Apple, so macOS refuses to open it the first time. You approve it once. After
-that it opens like any other app.
+Inner Word is signed with the Developer ID of its maker, BasalBit GmbH, and notarised by
+Apple. The first time you open it, macOS asks whether you want to open an app downloaded
+from the internet: click Open. After that it opens like any other app.
 
-The quickest way is one command in Terminal, after the app is in Applications:
-
-```bash
-xattr -dr com.apple.quarantine "/Applications/Inner Word.app"
-```
-
-This removes the "downloaded from the internet" mark from the app, and from the `innerword`
-tool inside it. You can also approve it in System Settings > Privacy & Security > Open
-Anyway. "Read Me First.txt" on the disk image has both ways step by step.
+Older disk images, of the versions before 0.12.1 and of 0.12.1 downloaded before 15 December
+2026, were signed ad hoc only, and macOS blocks their first launch. Download the current disk
+image instead, or follow "Read Me First.txt" on the old one to approve it once.
 
 ### Requirements
 

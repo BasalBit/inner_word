@@ -69,7 +69,7 @@
       <a class="btn btn--quiet" href="https://github.com/BasalBit/inner_word">View on GitHub</a>
     </div>
     <p class="fine">No account, no subscription · For Apple silicon and Intel Macs · <span class="nowrap">macOS 11 or later</span> <span class="nowrap">(10.15.7 on Intel)</span></p>
-    <p class="fine fine--links"><a href="#install">First launch needs one approval</a> <span aria-hidden="true">·</span> <a href="#agents">Works with any AI agent, if you use one</a></p>
+    <p class="fine fine--links"><a href="#install">Signed and notarised by Apple</a> <span aria-hidden="true">·</span> <a href="#agents">Works with any AI agent, if you use one</a></p>
     <aside class="hero__note" aria-hidden="true">
       <p class="hero__quote">your keyboard</p>
       <p>Every key can be changed, and <kbd><span aria-hidden="true">⇧⌘P</span><span class="sr">Shift Command P</span></kbd> runs any command by name. The mouse can do it all too.</p>
@@ -551,30 +551,17 @@
         <ol>
           <li>Open the disk image and drag Inner Word onto the Applications folder.</li>
           <li>Eject the disk image.</li>
-          <li>Open Inner Word. The first time, macOS stops it: see the note.</li>
+          <li>Open Inner Word. The first time, macOS asks whether to open an app downloaded from the internet: click <b>“Open”</b>.</li>
         </ol>
       </div>
 
       <aside class="margin-note" aria-labelledby="gk-title">
-        <h3 id="gk-title">First launch: approve it once</h3>
-        <p>The first launch is blocked, and that is expected. This build is not signed with an Apple developer certificate and is not notarised by Apple, so macOS refuses to open it the first time. You approve it once; after that it opens like any other app.</p>
-
-        <h4>One command in Terminal</h4>
-        <div class="cmd">
-          <div class="cmd__bar"><span>Terminal</span><button type="button" class="cmd__copy needs-js" data-copy="xattr">Copy</button></div>
-          <pre tabindex="0"><code id="xattr">xattr -dr com.apple.quarantine "/Applications/Inner Word.app"</code></pre>
-        </div>
-        <p class="muted">This removes the “downloaded from the internet” mark, and the app opens with no warning. If macOS says the app “is damaged and can’t be opened”, it is the same block: this command clears it. It also covers the <code>innerword</code> tool inside the app, for agents.</p>
+        <h3 id="gk-title">First launch: one question</h3>
+        <p>Inner Word is signed with the Developer ID of its maker, BasalBit GmbH, and notarised by Apple. The first time you open it, macOS asks whether you want to open an app downloaded from the internet. Click <b>“Open”</b>; after that it opens like any other app.</p>
 
         <details class="fold">
-          <summary>Or approve it in System Settings</summary>
-          <ol>
-            <li>Open Inner Word from Applications. macOS says it could not verify that “Inner Word” is free of malware. Click <b>“Done”</b>, not Move to Trash.</li>
-            <li>Open System Settings, then <b>“Privacy &amp; Security”</b>.</li>
-            <li>In the Security section it says “Inner Word” was blocked. Click <b>“Open Anyway”</b>. The button stays for about an hour; if it is gone, repeat step 1.</li>
-            <li>Confirm with <b>“Open Anyway”</b>, then enter your password or use Touch ID.</li>
-          </ol>
-          <p class="muted">On macOS 14 and earlier you can instead Control-click the app in Applications, choose Open, and click Open. On macOS 15 and later that no longer works.</p>
+          <summary>An older disk image</summary>
+          <p>The disk images of the versions before 0.12.1, and of 0.12.1 downloaded before 15 December 2026, were signed ad hoc only, and macOS blocks their first launch. Download the current disk image above instead, or follow “Read Me First.txt” on the old one to approve it once.</p>
         </details>
       </aside>
     </div>
@@ -654,8 +641,8 @@
         <p>Yes, until version 0.9.0. The first launch of Inner Word moves your library from the old folder to the new one and leaves a link under the old name. Quit The Writer before you open Inner Word for the first time, then move The Writer to the Trash. The Agents panel updates the skill your agents had from The Writer.</p>
       </details>
       <details>
-        <summary>Why does macOS block it the first time?</summary>
-        <p>The app is not notarised by Apple. You approve it once; <a href="#install">here is how</a>.</p>
+        <summary>Is the app signed and notarised?</summary>
+        <p>Yes. Inner Word is signed with the Developer ID of BasalBit GmbH and notarised by Apple, so macOS checks it and opens it after one question the first time. An older disk image (before 0.12.1, or 0.12.1 downloaded before 15 December 2026) was not notarised; <a href="#install">here is what to do with one</a>.</p>
       </details>
     </div>
   </div>

@@ -7,6 +7,13 @@ The Writer.
 
 ## [Unreleased]
 
+### Changed
+
+- The disk images are signed with the Developer ID of BasalBit GmbH and notarised by Apple,
+  so macOS no longer blocks the first launch: it asks once whether to open an app
+  downloaded from the internet. The two disk images of 0.12.1 on GitHub were replaced with
+  signed ones on 2026-12-15 (the app inside is the same), with their SHA256SUMS.
+
 ## [0.12.1] - 2026-11-24
 
 The assistant's drawings beside a saved web page, and a side chat whose message wraps at

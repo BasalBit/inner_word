@@ -45,15 +45,15 @@
     if (dark.addEventListener) dark.addEventListener("change", follow);
   }
 
-  // After a download starts, show the first-launch steps: an unsigned app is blocked
-  // the first time, and the reader should meet the steps before macOS's warning.
+  // After a download starts, show the install steps, so the reader meets macOS's one
+  // question at the first launch with the steps in front of them.
   var install = document.getElementById("install");
   var status = document.querySelector(".dl__status");
   document.querySelectorAll("[data-dmg]").forEach(function (a) {
     a.addEventListener("click", function () {
       if (a.getAttribute("href").charAt(0) === "#" || !install) return;
       setTimeout(function () {
-        if (status) status.textContent = "Your download has started. macOS will ask you to approve Inner Word once: here is how.";
+        if (status) status.textContent = "Your download has started. Here is how to install it.";
         if (history.replaceState) history.replaceState(null, "", "#install");
         install.scrollIntoView({ block: "start" });
         install.focus({ preventScroll: true });

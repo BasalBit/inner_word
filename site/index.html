@@ -322,8 +322,8 @@
         <p>The Writer became Inner Word in version 0.9.0. Quit The Writer before opening Inner Word for the first time. Inner Word moves your library and leaves a link in its old location. You can then remove the old app.</p>
       </details>
       <details>
-        <summary>Why does macOS block the first launch?</summary>
-        <p>This release isn’t notarized by Apple. Follow the <a href="#install">first-launch instructions</a> to approve it once.</p>
+        <summary>Is Inner Word signed and notarized?</summary>
+        <p>Yes. It’s signed with the Developer ID of BasalBit GmbH and notarized by Apple, so macOS opens it after one confirmation the first time. Older downloads weren’t notarized; see the <a href="#install">install steps</a>.</p>
       </details>
     </div>
   </section>
@@ -353,26 +353,12 @@
         <ol>
           <li>Open the disk image and drag Inner Word to Applications.</li>
           <li>Eject the disk image, then open Inner Word from Applications.</li>
-          <li>Approve the app once using one of the methods below.</li>
+          <li>The first time, macOS asks whether to open an app downloaded from the internet. Click <strong>Open</strong>.</li>
         </ol>
-        <p>This release has no Apple developer signature or notarization. Only approve it if you trust the download.</p>
-        <details open>
-          <summary>Approve in System Settings</summary>
-          <ol>
-            <li>When macOS blocks the first launch, click <strong>Done</strong>. Leave the app in Applications.</li>
-            <li>Open System Settings, then <strong>Privacy &amp; Security</strong>.</li>
-            <li>Find Inner Word under Security and click <strong>Open Anyway</strong>. If the button has disappeared, try opening the app again.</li>
-            <li>Confirm with <strong>Open Anyway</strong> and your password or Touch ID.</li>
-          </ol>
-          <p>On macOS 14 and earlier, you can also Control-click the app, choose Open, then click Open again.</p>
-        </details>
+        <p>Inner Word is signed with the Developer ID of BasalBit GmbH and notarized by Apple, so macOS checks it before the first launch.</p>
         <details>
-          <summary>Approve in Terminal</summary>
-          <p>After moving the app to Applications, run this command to remove the quarantine flag from the app and its bundled command-line tool.</p>
-          <div class="command">
-            <code id="xattr">xattr -dr com.apple.quarantine "/Applications/Inner Word.app"</code>
-            <button type="button" class="copy needs-js" data-copy="xattr">Copy</button>
-          </div>
+          <summary>Have an older download?</summary>
+          <p>Disk images of versions before 0.12.1, and of 0.12.1 downloaded before December 15, 2026, aren’t notarized, and macOS blocks their first launch. Download the current version above instead, or follow “Read Me First.txt” on the old disk image to approve it once.</p>
         </details>
       </div>
     </div>

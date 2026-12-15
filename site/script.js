@@ -20,40 +20,57 @@
     el.textContent = root.getAttribute("data-size-" + el.getAttribute("data-size")) || "";
   });
 
-  // Paper / Night switch for the hero screenshot. It starts on the scheme the page is in.
-  var picture = document.querySelector("[data-theme-picture]");
-  var buttons = document.querySelectorAll("[data-show-theme]");
-  if (picture && buttons.length) {
-    // The dark sources carry their media without the colour scheme in data-media
-    // (the hero has a phone crop and a window shot, each in both themes).
-    var darkSources = picture.querySelectorAll("source[data-media]");
-    var dark = window.matchMedia("(prefers-color-scheme: dark)");
-    var chosen = null;
-    var show = function (theme) {
-      darkSources.forEach(function (source) {
-        source.media = theme === "dark" ? source.getAttribute("data-media") : "not all";
-      });
-      buttons.forEach(function (b) {
-        b.setAttribute("aria-pressed", String(b.getAttribute("data-show-theme") === theme));
-      });
-    };
-    show(dark.matches ? "dark" : "light");
-    buttons.forEach(function (b) {
-      b.addEventListener("click", function () { chosen = b.getAttribute("data-show-theme"); show(chosen); });
+  // Follow the system until the reader chooses a theme. Preserve the phone
+  // breakpoints on the Night sources when overriding the colour scheme.
+  var theme = document.querySelector(".theme");
+  var dark = window.matchMedia("(prefers-color-scheme: dark)");
+  var nightSources = document.querySelectorAll('picture source[media*="prefers-color-scheme"]');
+  var setNight = function (night) {
+    root.classList.toggle("night", night);
+    theme.setAttribute("aria-pressed", String(night));
+    theme.title = night ? "Switch to Paper" : "Switch to Night";
+  };
+  var followSystem = function () { setNight(dark.matches); };
+  followSystem();
+  if (dark.addEventListener) dark.addEventListener("change", followSystem);
+  nightSources.forEach(function (source) {
+    source.dataset.night = source.media.replace(/(?: and )?\(prefers-color-scheme: dark\)/, "") || "all";
+  });
+  theme.addEventListener("click", function () {
+    if (dark.removeEventListener) dark.removeEventListener("change", followSystem);
+    var night = !root.classList.contains("night");
+    setNight(night);
+    nightSources.forEach(function (source) {
+      source.media = night ? source.dataset.night : "not all";
     });
-    var follow = function () { if (!chosen) show(dark.matches ? "dark" : "light"); };
-    if (dark.addEventListener) dark.addEventListener("change", follow);
-  }
+  });
 
-  // After a download starts, show the install steps, so the reader meets macOS's one
-  // question at the first launch with the steps in front of them.
+  // Only share the preview area when the browser supports exclusive disclosures.
+  var tour = document.querySelector(".tour");
+  if ("name" in tour.querySelector("details")) tour.classList.add("enhanced");
+
+  // Keep links to individual features (including the old chapter anchors) useful.
+  var openSection = function () {
+    var target = document.getElementById(location.hash.slice(1));
+    var section = target && target.closest("details");
+    if (!section) return;
+    section.open = true;
+    var beside = tour.contains(section) && tour.classList.contains("enhanced")
+      && window.matchMedia("(min-width: 960px)").matches;
+    (beside ? tour : section).scrollIntoView({ block: "start" });
+  };
+  openSection();
+  window.addEventListener("hashchange", openSection);
+
+  // After a download starts, show the first-launch steps: an unsigned app is blocked
+  // the first time, and the reader should meet the steps before macOS's warning.
   var install = document.getElementById("install");
   var status = document.querySelector(".dl__status");
   document.querySelectorAll("[data-dmg]").forEach(function (a) {
     a.addEventListener("click", function () {
       if (a.getAttribute("href").charAt(0) === "#" || !install) return;
       setTimeout(function () {
-        if (status) status.textContent = "Your download has started. Here is how to install it.";
+        if (status) status.textContent = "When the download finishes, follow these steps to open Inner Word.";
         if (history.replaceState) history.replaceState(null, "", "#install");
         install.scrollIntoView({ block: "start" });
         install.focus({ preventScroll: true });
@@ -98,17 +115,4 @@
       copyText(button, location.href.split("#")[0], "Copy link");
     });
   });
-
-  // Screenshots rise in as they come into view.
-  var reveals = document.querySelectorAll(".reveal");
-  if ("IntersectionObserver" in window) {
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) {
-        if (e.isIntersecting) { e.target.classList.add("is-in"); io.unobserve(e.target); }
-      });
-    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.05 });
-    reveals.forEach(function (el) { io.observe(el); });
-  } else {
-    reveals.forEach(function (el) { el.classList.add("is-in"); });
-  }
 })();

@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Inner Word: a writing app for macOS</title>
+  <title>Inner Word — A writing app for macOS</title>
   <meta name="description" content="Inner Word is a keyboard-first writing app for macOS. Books, posts and notes in a library on your own Mac. Open source under the MIT license, on GitHub.">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#FAF8F4" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1C1A17" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151d26" media="(prefers-color-scheme: dark)">
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Inner Word">
-  <meta property="og:title" content="Inner Word: write on paper, from the keyboard">
+  <meta property="og:title" content="Inner Word — A quiet place to write">
   <meta property="og:description" content="A calm, keyboard-first writing app for macOS. Your library stays on your Mac. Every shortcut is yours to change, and nothing needs an account.">
   <link rel="canonical" href="https://innerword.io/">
   <meta property="og:url" content="https://innerword.io/">
@@ -20,7 +20,7 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Inner Word: a chapter of a novel open in the app, beside the words Paper, ink, and your keyboard.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Inner Word: write on paper, from the keyboard">
+  <meta name="twitter:title" content="Inner Word — A quiet place to write">
   <meta name="twitter:description" content="A calm, keyboard-first writing app for macOS. Your library stays on your Mac.">
   <meta name="twitter:image" content="https://innerword.io/assets/og-image.jpg">
 
@@ -29,651 +29,368 @@
   <link rel="stylesheet" href="styles.css">
   <script src="script.js" defer></script>
 </head>
-<body>
+<body id="top">
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="top">
-  <div class="top__inner">
-    <a class="brand" href="#top" aria-label="Inner Word, back to the top">
-      <img src="assets/logo.webp" width="32" height="32" alt="">
-      <span>Inner Word</span>
+  <div class="wrap top__inner">
+    <a class="brand" href="#top">
+      <img src="assets/logo.webp" width="40" height="40" alt="">
+      Inner Word
     </a>
     <nav class="nav" aria-label="Main">
-      <ul>
-        <li class="nav__wide"><a href="#features">Features</a></li>
-        <li class="nav__wider"><a href="#whiteboards">Whiteboards</a></li>
-        <li class="nav__wide"><a href="#agents">Agents</a></li>
-        <li class="nav__wide"><a href="#private">Privacy</a></li>
-        <li><a class="nav__dl" href="#download">Download</a></li>
-        <li><a class="nav__gh" href="https://github.com/BasalBit/inner_word">
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
-          <span>GitHub</span></a></li>
-      </ul>
+      <a href="#features">Features</a>
+      <a href="#private">Privacy</a>
+      <a href="#faq">FAQ</a>
+      <a href="#download">Download</a>
     </nav>
+    <div class="tools">
+      <a class="github" href="https://github.com/BasalBit/inner_word" aria-label="Inner Word on GitHub">
+        <svg viewBox="0 0 16 16" width="19" height="19" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+        <span>GitHub</span>
+      </a>
+      <button class="theme needs-js" type="button" aria-label="Night mode" aria-pressed="false" title="Night mode">
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 14.1A9 9 0 0 1 9.9 3.3a9 9 0 1 0 10.8 10.8Z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41m0-14.14-1.41 1.41M6.34 17.66l-1.41 1.41"/></svg>
+      </button>
+    </div>
   </div>
 </header>
 
 <main id="main">
-
-<!-- ============ Hero ============ -->
-<section class="hero" id="top" aria-labelledby="hero-title">
-  <div class="wrap hero__text">
-    <p class="eyebrow">A writing app for <span class="nowrap">macOS<span class="needs-js"> · Version <span data-v></span></span></span></p>
-    <h1 id="hero-title" class="hero__title">Paper, ink, and <span class="anchor">your keyboard</span>.<span class="caret" aria-hidden="true"></span></h1>
-    <p class="hero__lede">Inner Word is a rich-text writing app for books, blog posts and social posts. Everything can be done from the keyboard, everything can be done with the mouse, and your library stays on your Mac.</p>
-    <div class="cta">
-      <a class="btn btn--primary" data-dmg="universal" data-hero-get href="https://github.com/BasalBit/inner_word/releases/latest">
-        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16.5h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero__copy">
+      <h1 id="hero-title">A quiet place <span>to write.</span></h1>
+      <p>Inner Word is a free, open-source writing app for Mac. Keep your drafts, notes, and research together, offline.</p>
+      <a class="button" data-dmg="universal" data-hero-get href="https://github.com/BasalBit/inner_word/releases/latest">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true">
+          <path d="M17.1 1c.1 1.3-.45 2.71-1.28 3.68-.85 1.01-2.23 1.79-3.57 1.69-.15-1.31.5-2.71 1.28-3.59C14.4 1.78 15.88 1.05 17.1 1ZM20.95 17.1c-.45 1.07-.66 1.56-1.24 2.5-.82 1.32-1.98 3.03-3.42 3.05-1.28.03-1.62-.84-3.4-.83-1.8.01-2.17.86-3.45.84-1.44-.01-2.54-1.55-3.37-2.87C3.68 16 3.43 11.55 4.9 9.24 5.94 7.59 7.57 6.63 9.1 6.63c1.57 0 2.56.86 3.85.86 1.26 0 2-.86 3.83-.86 1.37 0 2.84.74 3.88 2.03-3.4 2.01-2.84 6.88.29 8.44Z"/>
+        </svg>
         <span data-label>Download for macOS</span>
       </a>
-      <a class="btn btn--quiet" href="https://github.com/BasalBit/inner_word">View on GitHub</a>
+      <a class="hero__version" href="#download">
+        <span><span class="needs-js">Version <span data-v></span> for </span>Apple silicon and Intel</span>
+        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>
+      </a>
     </div>
-    <p class="fine">No account, no subscription · For Apple silicon and Intel Macs · <span class="nowrap">macOS 11 or later</span> <span class="nowrap">(10.15.7 on Intel)</span></p>
-    <p class="fine fine--links"><a href="#install">Signed and notarised by Apple</a> <span aria-hidden="true">·</span> <a href="#agents">Works with any AI agent, if you use one</a></p>
-    <aside class="hero__note" aria-hidden="true">
-      <p class="hero__quote">your keyboard</p>
-      <p>Every key can be changed, and <kbd><span aria-hidden="true">⇧⌘P</span><span class="sr">Shift Command P</span></kbd> runs any command by name. The mouse can do it all too.</p>
-    </aside>
-  </div>
-
-  <div class="desk hero__desk">
-    <figure class="shot shot--hero">
-      <picture data-theme-picture>
-        <source media="(max-width: 600px) and (prefers-color-scheme: dark)" data-media="(max-width: 600px)" type="image/webp"
-          srcset="assets/hero-mobile-dark-760.webp 760w, assets/hero-mobile-dark.webp 1460w"
-          sizes="calc(100vw - 32px)" width="1460" height="1440">
-        <source media="(max-width: 600px)" type="image/webp"
-          srcset="assets/hero-mobile-760.webp 760w, assets/hero-mobile.webp 1460w"
-          sizes="calc(100vw - 32px)" width="1460" height="1440">
-        <source media="(prefers-color-scheme: dark)" data-media="all" type="image/webp"
-          srcset="assets/hero-dark-1200.webp 1200w, assets/hero-dark.webp 2400w"
-          sizes="(min-width: 1320px) 1240px, calc(100vw - 32px)">
-        <img src="assets/hero.webp"
-          srcset="assets/hero-1200.webp 1200w, assets/hero.webp 2400w"
-          sizes="(min-width: 1320px) 1240px, calc(100vw - 32px)"
-          width="2400" height="1500" fetchpriority="high"
-          alt="The Inner Word window. On the left a library of folders: a novel, The Lighthouse Keeper, in two parts with a saved web page among its chapters, blog drafts, notes and a social post. On the right Chapter 2, Salt and Lamp Oil, set in a serif column with a block quote and a to-do list; the status bar counts 390 words.">
-      </picture>
-      <figcaption class="shot__cap">
-        <span>The open chapter in flow view. Nothing on screen but the library and the text.</span>
-        <span class="themeswitch needs-js" role="group" aria-label="Theme shown in the screenshot">
-          <button type="button" data-show-theme="light" aria-pressed="true">Paper</button>
-          <button type="button" data-show-theme="dark" aria-pressed="false">Night</button>
-        </span>
-      </figcaption>
-    </figure>
-  </div>
-</section>
-
-<!-- ============ What it is ============ -->
-<section class="opening" aria-labelledby="what-title">
-  <div class="wrap opening__grid">
-    <div class="opening__text">
-      <h2 id="what-title" class="sr">What Inner Word is</h2>
-      <p>Inner Word is for people who write long things. You get a single column of text in a serif made for reading, or real sheets of paper in page view, and very little else on screen. There is no ribbon and no toolbar. Formatting comes from shortcuts, Markdown-style typing, a small format bar over a mouse selection and right-click menus.</p>
-      <p>Your documents live in a library of folders on your own Mac, saved as you type, with versions you can go back to. Saved web pages and whiteboards sit beside them.</p>
-    </div>
-    <aside class="opening__quote" aria-hidden="true">
-      <p>No ribbon. No toolbar.</p>
-      <p>Very little else on screen.</p>
-    </aside>
-  </div>
-</section>
-
-<div id="features" class="chapters">
-
-<!-- I. The page -->
-<section class="chapter" aria-labelledby="c1">
-  <div class="wrap chapter__head">
-    <p class="numeral" aria-hidden="true">one</p>
-    <div>
-      <h2 id="c1">A writing surface that gets out of the way</h2>
-      <p class="chapter__lede">Write in a calm column, or switch to page view <kbd><span aria-hidden="true">⌥⌘P</span><span class="sr">Option Command P</span></kbd> and see your text on real paper: its size, margins and page numbers, laid out the way it will print.</p>
-    </div>
-    <ul class="gloss">
-      <li>A4, Letter or a custom size, portrait or landscape, with your own margins.</li>
-      <li>Charter by default; font, size, line and paragraph spacing per document.</li>
-      <li>Zoom from 50&#8239;% to 400&#8239;%, fit the width, fit a page, or life size. The same words stand on the same pages at every zoom.</li>
-      <li>Two themes: Paper and Night.</li>
-    </ul>
-  </div>
-  <div class="desk">
-    <figure class="shot shot--sheet reveal">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" type="image/webp"
-          srcset="assets/page-view-dark-555.webp 555w, assets/page-view-dark.webp 1110w"
-          sizes="(min-width: 500px) 460px, calc(100vw - 32px)">
-        <img src="assets/page-view.webp"
-          srcset="assets/page-view-555.webp 555w, assets/page-view.webp 1110w"
-          sizes="(min-width: 500px) 460px, calc(100vw - 32px)"
-          width="1110" height="1570" loading="lazy" decoding="async"
-          alt="Page view: the first page of the chapter on an A4 sheet, zoomed to fit the page, with page number 1 in its footer.">
-      </picture>
-      <figcaption class="shot__cap">Page view, fit to one sheet. What you see is what prints.</figcaption>
-    </figure>
-  </div>
-</section>
-
-<!-- II. The keys -->
-<section class="chapter" aria-labelledby="c2">
-  <div class="wrap chapter__head">
-    <p class="numeral" aria-hidden="true">two</p>
-    <div>
-      <h2 id="c2">Keyboard first. Mouse welcome.</h2>
-      <p class="chapter__lede">Every feature can be reached and finished from the keyboard. Every feature can also be reached with the mouse alone: right-click anything, or use the native menu bar, which has every command.</p>
-    </div>
-    <ul class="gloss">
-      <li>The command palette <kbd><span aria-hidden="true">⇧⌘P</span><span class="sr">Shift Command P</span></kbd> runs any command by name; quick open <kbd><span aria-hidden="true">⌘P</span><span class="sr">Command P</span></kbd> jumps to any document.</li>
-      <li>Every shortcut can be changed. The list <kbd><span aria-hidden="true">⌘/</span><span class="sr">Command Slash</span></kbd> says when a key is taken or kept by macOS, and exports and imports your keys as a file.</li>
-      <li>Vim mode <kbd><span aria-hidden="true">⌥⌘V</span><span class="sr">Option Command V</span></kbd>, with spelling keys like <code>]s</code> and <code>z=</code>.</li>
-    </ul>
-  </div>
-  <div class="desk">
-    <figure class="shot shot--palette reveal">
-      <picture>
-        <source media="(max-width: 600px) and (prefers-color-scheme: dark)" type="image/webp"
-          srcset="assets/palette-phone-dark.webp 800w" sizes="calc(100vw - 32px)" width="800" height="254">
-        <source media="(max-width: 600px)" type="image/webp"
-          srcset="assets/palette-phone.webp 800w" sizes="calc(100vw - 32px)" width="800" height="254">
-        <source media="(prefers-color-scheme: dark)" type="image/webp"
-          srcset="assets/palette-dark-600.webp 600w, assets/palette-dark.webp 1200w"
-          sizes="600px">
-        <img src="assets/palette.webp"
-          srcset="assets/palette-600.webp 600w, assets/palette.webp 1200w"
-          sizes="600px"
-          width="1200" height="374" loading="lazy" decoding="async"
-          alt="The command palette with the query export. It lists Export with its key Shift Command S, Export as PDF, Export keyboard shortcuts and Cancel PDF export, each with its category.">
-      </picture>
-      <figcaption class="shot__cap">The command palette, searching for “export”.</figcaption>
-    </figure>
-
-    <figure class="detail detail--bar reveal">
-      <picture>
-        <source media="(max-width: 600px) and (prefers-color-scheme: dark)" type="image/webp"
-          srcset="assets/format-bar-phone-dark.webp 974w" sizes="calc(100vw - 32px)" width="974" height="230">
-        <source media="(max-width: 600px)" type="image/webp"
-          srcset="assets/format-bar-phone.webp 974w" sizes="calc(100vw - 32px)" width="974" height="230">
-        <source media="(prefers-color-scheme: dark)" type="image/webp"
-          srcset="assets/format-bar-dark-768.webp 768w, assets/format-bar-dark.webp 1536w"
-          sizes="(min-width: 860px) 768px, calc(100vw - 32px)">
-        <img src="assets/format-bar.webp"
-          srcset="assets/format-bar-768.webp 768w, assets/format-bar.webp 1536w"
-          sizes="(min-width: 860px) 768px, calc(100vw - 32px)"
-          width="1536" height="212" loading="lazy" decoding="async"
-          alt="The floating format bar above four selected words: bold, italic, underline, strikethrough, code, highlight, text colour, link, a Paragraph menu, comment, Ask the Assistant and more.">
-      </picture>
-      <figcaption>Select with the mouse and a small format bar comes up. Select with the keyboard and it stays away.</figcaption>
-    </figure>
-
-    <div class="sheet reveal" role="group" aria-label="More screenshots: keyboard shortcuts, Vim mode, find and replace" tabindex="0">
-      <figure class="thumb">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" type="image/webp" srcset="assets/shortcuts-dark-620.webp 620w, assets/shortcuts-dark.webp 1240w" sizes="(min-width: 960px) 397px, (min-width: 640px) 30vw, 86vw">
-          <img src="assets/shortcuts-620.webp" srcset="assets/shortcuts-620.webp 620w, assets/shortcuts.webp 1240w" sizes="(min-width: 960px) 397px, (min-width: 640px) 30vw, 86vw" width="1240" height="930" loading="lazy" decoding="async"
-          alt="The Keyboard shortcuts list: a search field, Changed Only, Import, Export and Reset All, and commands such as New document, New folder, Export and Print, each with its key or No key."></picture>
-        <figcaption>Keyboard shortcuts <kbd><span aria-hidden="true">⌘/</span><span class="sr">Command Slash</span></kbd></figcaption>
-      </figure>
-      <figure class="thumb">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" type="image/webp" srcset="assets/vim-dark-620.webp 620w, assets/vim-dark.webp 1240w" sizes="(min-width: 960px) 397px, (min-width: 640px) 30vw, 86vw">
-          <img src="assets/vim-620.webp" srcset="assets/vim-620.webp 620w, assets/vim.webp 1240w" sizes="(min-width: 960px) 397px, (min-width: 640px) 30vw, 86vw" width="1240" height="930" loading="lazy" decoding="async"
-          alt="Vim mode: a search for fog typed in the command line at the bottom of the window, and the COMMAND chip in the status bar."></picture>
-        <figcaption>Vim mode <kbd><span aria-hidden="true">⌥⌘V</span><span class="sr">Option Command V</span></kbd></figcaption>
-      </figure>
-      <figure class="thumb">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" type="image/webp" srcset="assets/find-replace-dark-740.webp 740w, assets/find-replace-dark.webp 1480w" sizes="(min-width: 960px) 397px, (min-width: 640px) 30vw, 86vw">
-          <img src="assets/find-replace-740.webp" srcset="assets/find-replace-740.webp 740w, assets/find-replace.webp 1480w" sizes="(min-width: 960px) 397px, (min-width: 640px) 30vw, 86vw" width="1480" height="1110" loading="lazy" decoding="async"
-          alt="Find and replace: lamp found 1 of 4 with the matches marked in the text, lantern in the replace field, and buttons for case, whole word, Replace and Replace all."></picture>
-        <figcaption>Find and replace <kbd><span aria-hidden="true">⌥⌘F</span><span class="sr">Option Command F</span></kbd></figcaption>
-      </figure>
-    </div>
-  </div>
-</section>
-
-<!-- III. The library -->
-<section class="chapter chapter--side" aria-labelledby="c3">
-  <div class="wrap side side--lib">
-    <div class="side__text">
-      <p class="numeral" aria-hidden="true">three</p>
-      <h2 id="c3">A library, not a pile of files</h2>
-      <p class="chapter__lede">Folders and documents in a sidebar, all in one place, all searchable.</p>
-      <ul class="gloss gloss--flow">
-        <li>Create, rename and move folders and documents from the keyboard or with the mouse.</li>
-        <li>Search the whole library <kbd><span aria-hidden="true">⇧⌘F</span><span class="sr">Shift Command F</span></kbd>, or open a document by name <kbd><span aria-hidden="true">⌘P</span><span class="sr">Command P</span></kbd>.</li>
-        <li>Version history for every document: preview a version and bring it back.</li>
-        <li>Deleted documents go to the trash first.</li>
-      </ul>
-
-      <h3 class="subhead">Your text is never lost</h3>
-      <p>There is no save button because none is needed.</p>
-      <ul class="gloss gloss--flow">
-        <li>Documents save as you type, and again when you switch, close or quit. <kbd><span aria-hidden="true">⌘S</span><span class="sr">Command S</span></kbd> saves at once, for anyone who wants to be sure.</li>
-        <li>A daily backup of the library is kept, seven days deep, with a second copy of your pictures.</li>
-        <li>Two copies of the app never open the same library, so neither overwrites the other.</li>
-      </ul>
-    </div>
-    <figure class="side__img detail reveal">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" type="image/webp" srcset="assets/library-dark-283.webp 283w, assets/library-dark.webp 566w" sizes="283px">
-        <img src="assets/library.webp" srcset="assets/library-283.webp 283w, assets/library.webp 566w" sizes="283px"
-          width="566" height="1108" loading="lazy" decoding="async"
-          alt="The library sidebar: a filter field, then folders The Lighthouse Keeper with Part One and Part Two, Blog drafts, Notes and Social, each with its documents and counts; a saved web page among the chapters has a globe.">
-      </picture>
-    </figure>
-  </div>
-</section>
-
-<!-- IV. The manuscript -->
-<section class="chapter" aria-labelledby="c4">
-  <div class="wrap chapter__head">
-    <p class="numeral" aria-hidden="true">four</p>
-    <div>
-      <h2 id="c4">The tools of a manuscript, without the clutter</h2>
-      <p class="chapter__lede">Comments for the edit, pictures in the text, your Mac’s own spelling, and export when it is ready.</p>
-    </div>
-    <ul class="gloss">
-      <li><strong>Comments.</strong> Select text, add a comment <kbd><span aria-hidden="true">⌥⌘M</span><span class="sr">Option Command M</span></kbd>, reply, resolve, and step through threads with <kbd><span aria-hidden="true">⌥⌘]</span><span class="sr">Option Command right bracket</span></kbd> and <kbd><span aria-hidden="true">⌥⌘[</span><span class="sr">Option Command left bracket</span></kbd>.</li>
-      <li><strong>Pictures.</strong> Insert, paste or drop them, resize with a corner or the keyboard, and describe each one. The GPS position is always taken out; camera and date details stay in the file.</li>
-      <li><strong>Spelling.</strong> Your Mac’s checker, the language found paragraph by paragraph or chosen per document.</li>
-    </ul>
-  </div>
-  <div class="desk">
-    <figure class="shot shot--comments reveal">
-      <picture>
-        <source media="(max-width: 600px) and (prefers-color-scheme: dark)" type="image/webp"
-          srcset="assets/comments-phone-dark.webp 638w" sizes="calc(100vw - 32px)" width="638" height="636">
-        <source media="(max-width: 600px)" type="image/webp"
-          srcset="assets/comments-phone.webp 638w" sizes="calc(100vw - 32px)" width="638" height="636">
-        <source media="(prefers-color-scheme: dark)" type="image/webp"
-          srcset="assets/comments-dark-1140.webp 1140w, assets/comments-dark.webp 2280w"
-          sizes="(min-width: 1204px) 1140px, calc(100vw - 32px)">
-        <img src="assets/comments.webp"
-        srcset="assets/comments-1140.webp 1140w, assets/comments.webp 2280w"
-        sizes="(min-width: 1204px) 1140px, calc(100vw - 32px)"
-        width="2280" height="1274" loading="lazy" decoding="async"
-        alt="The comments panel at the right with two open threads from an editor, Helen, one with a reply from the author, Sam. The phrases they are about, like a ship taking on weight and hundred and twelve steps, are tinted in the text.">
-      </picture>
-      <figcaption class="shot__cap">Two threads from an editor, anchored to the words they are about.</figcaption>
-    </figure>
-  </div>
-  <div class="wrap">
-    <div class="formats">
-      <div>
-        <h3 class="subhead">Export and print</h3>
-        <p>Export a document or a whole folder <kbd><span aria-hidden="true">⇧⌘S</span><span class="sr">Shift Command S</span></kbd>. A folder becomes one PDF, each document on its own paper, with page numbers running through and its whiteboards at the end. Print goes through the macOS print panel, exactly as page view shows it, at real size.</p>
-      </div>
-      <ul class="formats__list" aria-label="Export formats">
-        <li>Markdown<small>with a folder of its pictures</small></li>
-        <li>Word<small>DOCX, pictures inside</small></li>
-        <li>PDF<small>the pages Print makes</small></li>
-        <li>Plain text<small>descriptions for pictures</small></li>
-      </ul>
-    </div>
-  </div>
-</section>
-
-<!-- V. Agents -->
-<section class="chapter" id="agents" aria-labelledby="c5">
-  <div class="wrap chapter__head">
-    <p class="numeral" aria-hidden="true">five</p>
-    <div>
-      <h2 id="c5">Works with any AI agent, if you use one</h2>
-      <p class="chapter__lede">Inner Word works fully without any agent. If you use one, any agent that can run a command or speak MCP can read and edit your library, not only Claude. It goes through <code>innerword</code>, a command line tool and MCP server that ships inside the app.</p>
-    </div>
-    <ul class="gloss">
-      <li>A version is kept before every change an agent makes to a document’s text. What an agent deletes goes to the trash.</li>
-      <li>It works while the app is open: the change appears between two key presses, after your own typing is saved, with a note that names the agent and an Undo button.</li>
-      <li>The Agents panel <kbd><span aria-hidden="true">⌥⌘A</span><span class="sr">Option Command A</span></kbd> installs the skill and shows the MCP command for each agent. Nothing is installed until you press a button.</li>
-    </ul>
-  </div>
-  <div class="desk">
-    <figure class="shot shot--change reveal">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" type="image/webp"
-          srcset="assets/agent-change-dark-770.webp 770w, assets/agent-change-dark.webp 1540w"
-          sizes="(min-width: 834px) 770px, calc(100vw - 32px)">
-        <img src="assets/agent-change.webp"
-        srcset="assets/agent-change-770.webp 770w, assets/agent-change.webp 1540w"
-        sizes="(min-width: 834px) 770px, calc(100vw - 32px)"
-        width="1540" height="1189" loading="lazy" decoding="async"
-        alt="The chapter open in the app just after an agent edited it from outside: the sentence now reads, the fog came in and sat down against the windows like a patient animal. A note at the bottom says Claude changed Chapter 2: Salt and Lamp Oil, with an Undo button.">
-      </picture>
-      <figcaption class="shot__cap">An edit made from the terminal while the chapter was open. One step of Undo takes it back.</figcaption>
-    </figure>
-    <div class="agents reveal">
-      <figure class="term">
-        <div class="term__bar" aria-hidden="true"><i></i><i></i><i></i></div>
-<pre tabindex="0"><code><span class="term__p" aria-hidden="true">$ </span>innerword edit \
-    "The Lighthouse Keeper/Part One/Chapter 2: Salt and Lamp Oil" \
-    --old "the fog came in and did not leave" \
-    --new "the fog came in and sat down against the windows like a patient animal" \
-    --author Claude</code></pre>
-        <figcaption>The command behind the screenshot above. Any agent can send it, with its own name.</figcaption>
-      </figure>
-      <figure class="detail">
+    <div class="preview">
+      <div class="window">
         <picture>
           <source media="(max-width: 600px) and (prefers-color-scheme: dark)" type="image/webp"
-            srcset="assets/agents-phone-dark.webp 778w" sizes="calc(100vw - 32px)" width="778" height="412">
+            srcset="assets/hero-mobile-dark-760.webp 760w, assets/hero-mobile-dark.webp 1460w"
+            sizes="calc(100vw - 32px)" width="1460" height="1440">
           <source media="(max-width: 600px)" type="image/webp"
-            srcset="assets/agents-phone.webp 778w" sizes="calc(100vw - 32px)" width="778" height="412">
-          <source media="(prefers-color-scheme: dark)" type="image/webp" srcset="assets/agents-panel-dark-717.webp 717w, assets/agents-panel-dark.webp 1434w" sizes="(min-width: 1000px) 600px, calc(100vw - 32px)">
-          <img src="assets/agents-panel.webp" srcset="assets/agents-panel-717.webp 717w, assets/agents-panel.webp 1434w" sizes="(min-width: 1000px) 600px, calc(100vw - 32px)"
-          width="1434" height="786" loading="lazy" decoding="async"
-          alt="Part of the Agents panel: the switch Agents can make changes while Inner Word is open, set to On; the skill installed for Claude Code and Codex, each with a Remove button; and the other agents it supports that are not on this Mac.">
+            srcset="assets/hero-mobile-760.webp 760w, assets/hero-mobile.webp 1460w"
+            sizes="calc(100vw - 32px)" width="1460" height="1440">
+          <source media="(prefers-color-scheme: dark)" type="image/webp"
+            srcset="assets/hero-dark-1200.webp 1200w, assets/hero-dark.webp 2400w"
+            sizes="(min-width: 1440px) 1060px, (min-width: 901px) 74vw, 92vw">
+          <img src="assets/hero.webp"
+            srcset="assets/hero-1200.webp 1200w, assets/hero.webp 2400w"
+            sizes="(min-width: 1440px) 1060px, (min-width: 901px) 74vw, 92vw"
+            width="2400" height="1500" fetchpriority="high"
+            alt="Inner Word showing Salt and Lamp Oil, a chapter in The Lighthouse Keeper, with drafts, notes, and research in the library sidebar.">
         </picture>
-        <figcaption>The Agents panel. You choose what is installed, and where.</figcaption>
-      </figure>
+      </div>
     </div>
-    <p class="wrap agentlist"><span>Works with</span> any agent that can run a command or speak MCP · Antigravity · Claude Code · the Claude desktop app · Codex · Cursor · Devin Desktop · Gemini CLI · GitHub Copilot CLI · OpenCode · Pi · VS Code with GitHub Copilot · Zed</p>
-  </div>
-</section>
+  </section>
 
-<!-- VI. The assistant -->
-<section class="chapter chapter--side" id="assistant" aria-labelledby="c6">
-  <div class="wrap side side--flip">
-    <div class="side__text">
-      <p class="numeral" aria-hidden="true">six</p>
-      <h2 id="c6">An assistant in the app, if you want one</h2>
-      <p class="chapter__lede">Separate from the agents above: an optional writing assistant inside Inner Word, in two chats. It runs on an AI agent you have installed and signed in to. Today that agent is Claude Code; support for other agents is planned. Without one, nothing of the assistant is shown.</p>
-      <ul class="gloss gloss--flow">
-        <li><strong>Quick chat</strong> <kbd><span aria-hidden="true">⌘J</span><span class="sr">Command J</span></kbd>: ask about the selected text in a small popover at the selection. Another word, a tighter sentence, another tone.</li>
-        <li><strong>Side chat</strong> <kbd><span aria-hidden="true">⌘3</span><span class="sr">Command 3</span></kbd>: a longer conversation beside the text that knows the whole document, and other documents and folders you add.</li>
-        <li>It advises, you apply. Every answer has buttons to replace the selection, insert it or copy it, and <kbd><span aria-hidden="true">⌘Z</span><span class="sr">Command Z</span></kbd> takes it back. It never changes a document by itself.</li>
-        <li><strong>Drawings</strong>: beside a <a href="#whiteboards">whiteboard</a>, ask the side chat to draw. Its answer says in one line what the drawing adds, changes and removes, and nothing is drawn until you press Draw <kbd><span aria-hidden="true">⇧⌘D</span><span class="sr">Shift Command D</span></kbd>. Beside a document or a saved web page, New Whiteboard makes the drawing into a whiteboard of its own.</li>
-      </ul>
-      <p class="note">Nothing is sent until you send a message. Messages go through your own sign-in to the agent (with Claude Code, to Anthropic) and count against your own plan.</p>
-    </div>
-    <figure class="side__img detail reveal">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" type="image/webp" srcset="assets/assistant-panel-dark-411.webp 411w, assets/assistant-panel-dark.webp 822w" sizes="(min-width: 860px) 411px, calc(100vw - 32px)">
-        <img src="assets/assistant-panel.webp" srcset="assets/assistant-panel-411.webp 411w, assets/assistant-panel.webp 822w" sizes="(min-width: 860px) 411px, calc(100vw - 32px)"
-        width="822" height="1050" loading="lazy" decoding="async"
-        alt="The side chat. The question: How can I make the ending of this chapter land harder? The answer, formatted with bold words, a numbered list of three suggestions and a quoted line, ends with the buttons Insert, Replace and Copy.">
-      </picture>
-      <figcaption>The side chat, with the chapter as its context.</figcaption>
-    </figure>
-  </div>
-</section>
+  <section class="wrap section" id="features" aria-labelledby="features-title">
+    <h2 id="features-title">Inside Inner Word</h2>
+    <div class="tour">
+      <details name="tour" id="writing" open>
+        <summary id="c2">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M9 15h6"/></svg>
+          Keyboard and mouse
+        </summary>
+        <p>Press <kbd><span aria-hidden="true">⇧⌘P</span><span class="sr">Shift Command P</span></kbd> to find any command by name. Use Markdown shortcuts, turn on Vim mode, or select a few words with the mouse to bring up the format bar.</p>
+        <p><a href="#keys">See keyboard shortcuts</a></p>
+        <div class="example example--tools">
+          <picture>
+            <source media="(max-width: 600px) and (prefers-color-scheme: dark)" type="image/webp"
+              srcset="assets/palette-phone-dark.webp 800w" sizes="(min-width: 960px) 540px, 85vw" width="800" height="254">
+            <source media="(max-width: 600px)" type="image/webp"
+              srcset="assets/palette-phone.webp 800w" sizes="(min-width: 960px) 540px, 85vw" width="800" height="254">
+            <source media="(prefers-color-scheme: dark)" type="image/webp"
+              srcset="assets/palette-dark-600.webp 600w, assets/palette-dark.webp 1200w"
+              sizes="(min-width: 960px) 540px, 85vw">
+            <img src="assets/palette.webp"
+              srcset="assets/palette-600.webp 600w, assets/palette.webp 1200w"
+              sizes="(min-width: 960px) 540px, 85vw"
+              width="1200" height="374" loading="lazy" decoding="async"
+              alt="The command palette lists export options and their keyboard shortcuts.">
+          </picture>
+          <picture>
+            <source media="(max-width: 600px) and (prefers-color-scheme: dark)" type="image/webp"
+              srcset="assets/format-bar-phone-dark.webp 974w" sizes="(min-width: 960px) 575px, 85vw" width="974" height="230">
+            <source media="(max-width: 600px)" type="image/webp"
+              srcset="assets/format-bar-phone.webp 974w" sizes="(min-width: 960px) 575px, 85vw" width="974" height="230">
+            <source media="(prefers-color-scheme: dark)" type="image/webp"
+              srcset="assets/format-bar-dark-768.webp 768w, assets/format-bar-dark.webp 1536w"
+              sizes="(min-width: 960px) 575px, 85vw">
+            <img src="assets/format-bar.webp"
+              srcset="assets/format-bar-768.webp 768w, assets/format-bar.webp 1536w"
+              sizes="(min-width: 960px) 575px, 85vw"
+              width="1536" height="212" loading="lazy" decoding="async"
+              alt="The format bar appears above selected words.">
+          </picture>
+        </div>
+      </details>
 
-<!-- VII. Pages -->
-<section class="chapter" aria-labelledby="c7">
-  <div class="wrap chapter__head">
-    <p class="numeral" aria-hidden="true">seven</p>
-    <div>
-      <h2 id="c7">Web pages, kept offline for good</h2>
-      <p class="chapter__lede">Keep a web page in your library beside your documents: an HTML file, a folder, or a Claude artifact you saved. Everything it needs is downloaded once, when you add it. Showing it never touches the network.</p>
-    </div>
-    <ul class="gloss">
-      <li>A page that cannot be kept whole is not kept at all, and Inner Word names what is missing.</li>
-      <li>Pages have a globe in the library, and turn up in search, quick open and the trash like any document.</li>
-      <li>Find in a page, zoom it, print it, or export it as a folder that opens offline, or as a PDF.</li>
-      <li>Pages need macOS 12.3 or later.</li>
-    </ul>
-  </div>
-  <div class="desk">
-    <figure class="shot reveal">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" type="image/webp"
-          srcset="assets/web-page-dark-1200.webp 1200w, assets/web-page-dark.webp 2400w"
-          sizes="(min-width: 1320px) 1240px, calc(100vw - 32px)">
-        <img src="assets/web-page.webp"
-        srcset="assets/web-page-1200.webp 1200w, assets/web-page.webp 2400w"
-        sizes="(min-width: 1320px) 1240px, calc(100vw - 32px)"
-        width="2400" height="1500" loading="lazy" decoding="async"
-        alt="A saved web page, Carrow Point Light: A Keeper’s Year, rendered inside the app with a lighthouse illustration, three figures and a bar chart of hours of fog by month. Its row in the library has a globe icon.">
-      </picture>
-      <figcaption class="shot__cap">A page in the library, between the chapters, rendered as it was made.</figcaption>
-    </figure>
-  </div>
-</section>
+      <details name="tour" id="pages">
+        <summary id="c1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 12h8m-8 4h6"/></svg>
+          Page layout and export
+        </summary>
+        <p>Write in a single column or press <kbd><span aria-hidden="true">⌥⌘P</span><span class="sr">Option Command P</span></kbd> to see the margins, page breaks, and numbers as they’ll print. Choose a typeface and spacing for each document.</p>
+        <p>Export a chapter or a whole folder to PDF, Word, Markdown, or plain text.</p>
+        <div class="example example--page">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" type="image/webp"
+              srcset="assets/page-view-dark-555.webp 555w, assets/page-view-dark.webp 1110w"
+              sizes="(min-width: 960px) 360px, 70vw">
+            <img src="assets/page-view.webp"
+              srcset="assets/page-view-555.webp 555w, assets/page-view.webp 1110w"
+              sizes="(min-width: 960px) 360px, 70vw"
+              width="1110" height="1570" loading="lazy" decoding="async"
+              alt="The first page of Salt and Lamp Oil laid out on A4 paper.">
+          </picture>
+        </div>
+      </details>
 
-<!-- VIII. Whiteboards -->
-<section class="chapter" id="whiteboards" aria-labelledby="c8">
-  <div class="wrap chapter__head">
-    <p class="numeral" aria-hidden="true">eight</p>
-    <div>
-      <h2 id="c8">Whiteboards for the plan behind the words</h2>
-      <p class="chapter__lede">Draw the plot of a novel, the outline of a post or the cast of a story on a whiteboard in your library, beside the text it is for. Hand-drawn shapes, arrows, text, frames and pictures, from the real Excalidraw, built into the app and working offline.</p>
-    </div>
-    <ul class="gloss">
-      <li>Saved as you draw, with versions, the trash and library search, like a document.</li>
-      <li>Turn Mermaid text into a drawing, and keep the shapes you reuse in a shape library.</li>
-      <li>Keyboard or mouse: the command palette has Add rectangle, Add text, Add arrow and the rest, and Excalidraw’s own keys work on the canvas.</li>
-      <li>Ask the <a href="#assistant">assistant</a> beside it for a drawing, and press Draw to put it on the canvas. Nothing changes until you press; a version is kept first, and one <kbd><span aria-hidden="true">⌘Z</span><span class="sr">Command Z</span></kbd> takes the whole drawing back. Asked beside a document or a saved web page, it makes a new whiteboard of the drawing. The assistant runs on your own Claude Code.</li>
-      <li>Export as PDF: one page the size of the drawing, with sharp lines and real text. A folder’s PDF includes its whiteboards, and Print fits the drawing to your paper.</li>
-      <li>Whiteboards need macOS 12.3 or later.</li>
-    </ul>
-  </div>
-  <div class="desk">
-    <figure class="shot shot--board reveal">
-      <div class="board">
+      <details name="tour" id="editing">
+        <summary id="c4">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM7 9h10m-10 4h6"/></svg>
+          Editing and comments
+        </summary>
+        <p>Select a passage and press <kbd><span aria-hidden="true">⌥⌘M</span><span class="sr">Option Command M</span></kbd> to leave a comment in the margin. Reply to a thread and resolve it when you’ve made the edit.</p>
+        <p>Drag in pictures, resize them on the page, and check spelling with your Mac’s dictionary, even across languages.</p>
+        <div class="example">
+          <picture>
+            <source media="(max-width: 600px) and (prefers-color-scheme: dark)" type="image/webp"
+              srcset="assets/comments-phone-dark.webp 638w" sizes="(min-width: 960px) 595px, 85vw" width="638" height="636">
+            <source media="(max-width: 600px)" type="image/webp"
+              srcset="assets/comments-phone.webp 638w" sizes="(min-width: 960px) 595px, 85vw" width="638" height="636">
+            <source media="(prefers-color-scheme: dark)" type="image/webp"
+              srcset="assets/comments-dark-1140.webp 1140w, assets/comments-dark.webp 2280w"
+              sizes="(min-width: 960px) 595px, 85vw">
+            <img src="assets/comments.webp"
+              srcset="assets/comments-1140.webp 1140w, assets/comments.webp 2280w"
+              sizes="(min-width: 960px) 595px, 85vw"
+              width="2280" height="1274" loading="lazy" decoding="async"
+              alt="Two comment threads in the margin, linked to highlighted passages in the chapter.">
+          </picture>
+        </div>
+      </details>
+
+      <details name="tour" id="whiteboards">
+        <summary id="c8">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="8" height="7" rx="2"/><rect x="14" y="14" width="8" height="7" rx="2"/><path d="M6 10v5a2 2 0 0 0 2 2h3m-2-2 2 2-2 2M14 6h6m-3-3v6"/></svg>
+          Whiteboards
+        </summary>
+        <p>Sketch a plot, map relationships, or turn a Mermaid diagram into a drawing. Each board lives beside your drafts and saves as you draw.</p>
+        <p>Built with <a href="https://github.com/excalidraw/excalidraw">Excalidraw</a>. Work offline and export to PDF on macOS 12.3 or later.</p>
+        <div class="example example--board">
+          <picture>
+            <source media="(max-width: 600px)" srcset="assets/whiteboard-plot-phone.svg" width="492" height="1158">
+            <img src="assets/whiteboard-plot.svg" width="1076" height="513" loading="lazy" decoding="async"
+              alt="A plot outline for The Lighthouse Keeper, branching into two possible endings.">
+          </picture>
+        </div>
+      </details>
+
+      <details name="tour" id="research">
+        <summary id="c7">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M2.5 12h19"/></svg>
+          Offline web pages
+        </summary>
+        <p>Add an HTML file or folder to your library. Inner Word downloads what the page needs once, so you can search, read, and print it without a connection.</p>
+        <p>Save a copy as a folder or PDF. Web pages require macOS 12.3 or later.</p>
+        <div class="example">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" type="image/webp"
+              srcset="assets/web-page-dark-1200.webp 1200w, assets/web-page-dark.webp 2400w"
+              sizes="(min-width: 960px) 595px, 85vw">
+            <img src="assets/web-page.webp"
+              srcset="assets/web-page-1200.webp 1200w, assets/web-page.webp 2400w"
+              sizes="(min-width: 960px) 595px, 85vw"
+              width="2400" height="1500" loading="lazy" decoding="async"
+              alt="A saved page of lighthouse logbooks open alongside the manuscript.">
+          </picture>
+        </div>
+      </details>
+
+      <details name="tour" id="agents">
+        <summary id="c5">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
+          Agent integrations
+        </summary>
+        <p>Connect Codex, Claude Code, or any agent that can run commands or use MCP. The built-in <code>innerword</code> tool lets agents edit drafts and draw on whiteboards.</p>
+        <p>Choose what to install in the Agents panel. Inner Word saves a version before each text edit, so you can undo it.</p>
+        <div class="example">
+          <picture>
+            <source media="(max-width: 600px) and (prefers-color-scheme: dark)" type="image/webp"
+              srcset="assets/agents-phone-dark.webp 778w" sizes="(min-width: 960px) 595px, 85vw" width="778" height="412">
+            <source media="(max-width: 600px)" type="image/webp"
+              srcset="assets/agents-phone.webp 778w" sizes="(min-width: 960px) 595px, 85vw" width="778" height="412">
+            <source media="(prefers-color-scheme: dark)" type="image/webp" srcset="assets/agents-panel-dark-717.webp 717w, assets/agents-panel-dark.webp 1434w" sizes="(min-width: 960px) 595px, 85vw">
+            <img src="assets/agents-panel.webp" srcset="assets/agents-panel-717.webp 717w, assets/agents-panel.webp 1434w" sizes="(min-width: 960px) 595px, 85vw"
+              width="1434" height="786" loading="lazy" decoding="async"
+              alt="The Agents panel with controls for Claude Code and Codex.">
+          </picture>
+        </div>
+      </details>
+
+      <details name="tour" id="assistant">
+        <summary id="c6">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 9.5 9.5 3 12l6.5 2.5L12 21l2.5-6.5L21 12l-6.5-2.5ZM19 2v5m-2.5-2.5h5"/></svg>
+          Optional writing assistant
+        </summary>
+        <p>Ask about a selection with <kbd><span aria-hidden="true">⌘J</span><span class="sr">Command J</span></kbd> or start a longer chat beside your draft with <kbd><span aria-hidden="true">⌘3</span><span class="sr">Command 3</span></kbd>. You decide which edits or drawings to apply.</p>
+        <p>The assistant uses your own Claude Code account and plan. Messages go to Anthropic only when you send them.</p>
+        <div class="example example--chat">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" type="image/webp" srcset="assets/assistant-panel-dark-411.webp 411w, assets/assistant-panel-dark.webp 822w" sizes="(min-width: 960px) 370px, 80vw">
+            <img src="assets/assistant-panel.webp" srcset="assets/assistant-panel-411.webp 411w, assets/assistant-panel.webp 822w" sizes="(min-width: 960px) 370px, 80vw"
+              width="822" height="1050" loading="lazy" decoding="async"
+              alt="The side chat suggests ways to revise the ending of a chapter.">
+          </picture>
+        </div>
+      </details>
+      <div class="example example--idle" aria-hidden="true">
         <picture>
-          <source media="(max-width: 600px)" srcset="assets/whiteboard-plot-phone.svg" width="492" height="1158">
-          <img src="assets/whiteboard-plot.svg" width="1076" height="513" loading="lazy" decoding="async"
-            alt="A whiteboard in Excalidraw’s hand-drawn style: a frame named The Lighthouse Keeper, Part One. Three chapters in coloured boxes, 1 The letter, 2 Salt and Lamp Oil and 3 The first storm, joined by arrows labelled she arrives and winter. An arrow labelled the lamp fails leads to a diamond, Does Mara stay?, with yes to She keeps the light and a dashed no to She sails home. A sticky note says: Keep the fog in every chapter. Ask Helen about the ending.">
+          <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark-1200.webp">
+          <img src="assets/hero-1200.webp" width="1200" height="750" loading="lazy" alt="">
         </picture>
       </div>
-      <figcaption class="shot__cap"><span>The plot of Part One, drawn by an agent with <code>innerword</code>, as Excalidraw exports it.</span></figcaption>
-    </figure>
-    <div class="agents reveal">
-      <figure class="term">
-        <div class="term__bar" aria-hidden="true"><i></i><i></i><i></i></div>
-<pre tabindex="0"><code><span class="term__p" aria-hidden="true">$ </span>innerword board new "Plot of Part One" \
-    --in "The Lighthouse Keeper" --author Claude
-<span class="term__p" aria-hidden="true">$ </span>innerword board add "Plot of Part One" \
-    --author Claude --content '[
-  {"type":"rectangle","id":"ch1","x":0,"y":0,
-   "label":{"text":"1  The letter"}},
-  {"type":"rectangle","id":"ch2","x":380,"y":0,
-   "label":{"text":"2  Salt and Lamp Oil"}},
-  {"type":"arrow","x":0,"y":0,
-   "start":{"id":"ch1"},"end":{"id":"ch2"},
-   "label":{"text":"she arrives"}}
-]'</code></pre>
-        <figcaption>The start of the drawing above, as an agent makes it. The same tools are in the MCP server.</figcaption>
-      </figure>
-      <div class="boardnote">
-        <h3 class="subhead">Agents draw too</h3>
-        <p>Ask your agent to draw the plan. It can make a whiteboard and add shapes, arrows with labels, text and pictures, or move and restyle what is there. A version is kept before every change.</p>
-        <p>If it draws while the whiteboard is open, the change appears on the canvas at once. What you changed meanwhile stays as you made it, and the note offers Undo.</p>
+    </div>
+  </section>
+
+  <section class="library" id="private" aria-labelledby="private-title">
+    <div class="wrap split section">
+      <div>
+        <h2 id="private-title">Your writing stays on your Mac.</h2>
+        <p>Write offline, without an account or subscription. Your library is a folder on your Mac. You can back it up like any other folder.</p>
+      </div>
+      <div class="library__notes">
+        <h3 id="c3">One searchable library</h3>
+        <p>Keep chapters, clippings, and sketches in the same project. Search across folders or press <kbd><span aria-hidden="true">⌘P</span><span class="sr">Command P</span></kbd> to open a draft by name.</p>
+        <h3>Autosave and version history</h3>
+        <p>Inner Word saves as you type. Restore a previous version, recover a draft from the trash, or go back to one of seven daily backups.</p>
+        <h3 id="source">Open source</h3>
+        <p>Built with Rust, GPUI, and SQLite. Read the <a href="https://github.com/BasalBit/inner_word">source on GitHub</a> or build it yourself under the <a href="https://github.com/BasalBit/inner_word/blob/main/LICENSE">MIT license</a>.</p>
       </div>
     </div>
-    <p class="wrap credit">Whiteboards are built on <a href="https://github.com/excalidraw/excalidraw">Excalidraw</a>, under the MIT license.</p>
-  </div>
-</section>
-</div>
+  </section>
 
-<!-- ============ Index of keys ============ -->
-<section class="keys" id="keys" aria-labelledby="keys-title">
-  <div class="wrap">
-    <p class="kicker" aria-hidden="true">Index</p>
-    <h2 id="keys-title">The keys you will use every day</h2>
-    <p class="section-lede">These are the defaults. Every one of them can be changed.</p>
-    <dl class="keygrid">
-      <div><dt>Command palette</dt><dd><kbd><span aria-hidden="true">⇧⌘P</span><span class="sr">Shift Command P</span></kbd></dd></div>
-      <div><dt>Open a document by name</dt><dd><kbd><span aria-hidden="true">⌘P</span><span class="sr">Command P</span></kbd></dd></div>
-      <div><dt>New document</dt><dd><kbd><span aria-hidden="true">⌘N</span><span class="sr">Command N</span></kbd></dd></div>
-      <div><dt>Format menu</dt><dd><kbd><span aria-hidden="true">⌘.</span><span class="sr">Command Period</span></kbd></dd></div>
-      <div><dt>Insert menu, at the start of a line</dt><dd><kbd><span aria-hidden="true">/</span><span class="sr">Slash</span></kbd></dd></div>
-      <div><dt>Zoom in, zoom out</dt><dd><kbd><span aria-hidden="true">⌘+</span><span class="sr">Command Plus</span></kbd> <kbd><span aria-hidden="true">⌘−</span><span class="sr">Command Minus</span></kbd></dd></div>
-      <div><dt>Context menu of what has the keyboard</dt><dd><kbd><span aria-hidden="true">⌃↩</span><span class="sr">Control Return</span></kbd> <kbd><span aria-hidden="true">⇧F10</span><span class="sr">Shift F10</span></kbd></dd></div>
-      <div><dt>Every shortcut, to look up and change</dt><dd><kbd><span aria-hidden="true">⌘/</span><span class="sr">Command Slash</span></kbd></dd></div>
-    </dl>
-  </div>
-</section>
-
-<!-- ============ Private ============ -->
-<section class="private" id="private" aria-labelledby="private-title">
-  <div class="wrap private__grid">
-    <div>
-      <h2 id="private-title">Your writing stays on your Mac</h2>
-      <p class="section-lede">No account. No sign-up. Your library is a folder on your Mac, and nothing leaves it unless you choose.</p>
-      <p class="path"><code>~/Library/<wbr>Application&nbsp;Support/<wbr>Inner&nbsp;Word</code></p>
-      <p class="muted">Documents are in <code>library.db</code>, pictures in <code>images.db</code>, both SQLite. Removing the app does not remove your documents. Back up that folder and you have a copy of everything.</p>
+  <section class="wrap section split" id="faq" aria-labelledby="faq-title">
+    <h2 id="faq-title">Common questions</h2>
+    <div class="questions">
+      <details>
+        <summary>Is Inner Word free?</summary>
+        <p>Yes. The app is free and open source. You can write, organize, and export your work without signing up.</p>
+      </details>
+      <details>
+        <summary>Do I need an AI account?</summary>
+        <p>No. Both the <a href="#agents">agent integrations</a> and the <a href="#assistant">writing assistant</a> are optional. The assistant uses your existing Claude Code plan and can be turned off in Settings.</p>
+      </details>
+      <details id="keys">
+        <summary>Which keyboard shortcuts can I use?</summary>
+        <p>These are the defaults. You can change, import, and export your shortcuts, or use the mouse for every command.</p>
+        <dl class="keygrid">
+          <div><dt>Command palette</dt><dd><kbd><span aria-hidden="true">⇧⌘P</span><span class="sr">Shift Command P</span></kbd></dd></div>
+          <div><dt>Open a document by name</dt><dd><kbd><span aria-hidden="true">⌘P</span><span class="sr">Command P</span></kbd></dd></div>
+          <div><dt>New document</dt><dd><kbd><span aria-hidden="true">⌘N</span><span class="sr">Command N</span></kbd></dd></div>
+          <div><dt>Format menu</dt><dd><kbd><span aria-hidden="true">⌘.</span><span class="sr">Command Period</span></kbd></dd></div>
+          <div><dt>Insert at the start of a line</dt><dd><kbd><span aria-hidden="true">/</span><span class="sr">Slash</span></kbd></dd></div>
+          <div><dt>Zoom in, zoom out</dt><dd><kbd><span aria-hidden="true">⌘+</span><span class="sr">Command Plus</span></kbd> <kbd><span aria-hidden="true">⌘−</span><span class="sr">Command Minus</span></kbd></dd></div>
+          <div><dt>Context menu</dt><dd><kbd><span aria-hidden="true">⌃↩</span><span class="sr">Control Return</span></kbd> <kbd><span aria-hidden="true">⇧F10</span><span class="sr">Shift F10</span></kbd></dd></div>
+          <div><dt>Customize shortcuts</dt><dd><kbd><span aria-hidden="true">⌘/</span><span class="sr">Command Slash</span></kbd></dd></div>
+        </dl>
+      </details>
+      <details>
+        <summary>Where are my documents and pictures?</summary>
+        <p>In <code>~/Library/Application Support/Inner Word</code>. Back up the entire folder to include both <code>library.db</code> and <code>images.db</code>. Removing the app leaves your library in place.</p>
+        <p>Inner Word strips GPS coordinates from pictures you add. Camera and date information stays in the file.</p>
+      </details>
+      <details id="later">
+        <summary>Can I sync my library or use Windows or Linux?</summary>
+        <p>Inner Word currently runs on macOS and stores your work locally. Optional sync, sharing, and versions for Windows and Linux are possibilities for the future, with no release dates yet.</p>
+      </details>
+      <details>
+        <summary>What happened to The Writer?</summary>
+        <p>The Writer became Inner Word in version 0.9.0. Quit The Writer before opening Inner Word for the first time. Inner Word moves your library and leaves a link in its old location. You can then remove the old app.</p>
+      </details>
+      <details>
+        <summary>Why does macOS block the first launch?</summary>
+        <p>This release isn’t notarized by Apple. Follow the <a href="#install">first-launch instructions</a> to approve it once.</p>
+      </details>
     </div>
-    <ul class="ticks">
-      <li>Nothing is sent before you send a message to the assistant, and then only through your own sign-in to the agent it runs on.</li>
-      <li>The GPS position is taken out of every picture you add.</li>
-      <li>The <a href="#assistant">assistant</a> and <a href="#agents">agents</a> are optional. Inner Word works fully without either.</li>
-    </ul>
-  </div>
-</section>
+  </section>
 
-<!-- ============ Download ============ -->
-<section class="download" id="download" aria-labelledby="dl-title">
-  <div class="wrap">
-    <h2 id="dl-title">Download Inner Word<span class="needs-js"> <span data-v></span></span></h2>
-    <p class="section-lede">For macOS. Two disk images; choose Universal if you are not sure.</p>
-    <p class="dl__phone">On your phone? Open this page on your Mac to download. <button type="button" class="chip needs-js" data-copy-url>Copy link</button></p>
+  <section class="download" id="download" aria-labelledby="dl-title">
+    <div class="wrap section">
+      <img src="assets/logo.webp" width="68" height="68" alt="">
+      <h2 id="dl-title">Download Inner Word</h2>
+      <p><span class="needs-js">Version <span data-v></span> for </span>macOS. Choose Universal if you’re unsure.</p>
+      <p class="phone">Open this page on your Mac to download. <button type="button" class="copy needs-js" data-copy-url>Copy link</button></p>
+      <div class="downloads">
+        <a class="button" data-dmg="universal" href="https://github.com/BasalBit/inner_word/releases/latest">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+          Universal <small class="needs-js" data-size="universal"></small>
+        </a>
+        <a class="button button--secondary" data-dmg="arm64" href="https://github.com/BasalBit/inner_word/releases/latest">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+          Apple silicon <small class="needs-js" data-size="arm64"></small>
+        </a>
+      </div>
+      <p class="requirements">Universal runs on Intel Macs with macOS 10.15.7 or later and Apple silicon Macs with macOS 11 or later. The smaller download is for Apple silicon only.</p>
+      <p class="requirements">Saved web pages and whiteboards require macOS 12.3 or later. <a href="https://github.com/BasalBit/inner_word/releases">All releases</a></p>
 
-    <div class="dl">
-      <a class="dl__card dl__card--primary" data-dmg="universal" href="https://github.com/BasalBit/inner_word/releases/latest">
-        <span class="dl__name">Universal</span>
-        <span class="dl__what">Any Mac, Apple silicon or Intel</span>
-        <span class="dl__meta">Disk image<span class="needs-js"> · <span data-size="universal"></span></span></span>
-        <span class="dl__go" aria-hidden="true">Download</span>
-      </a>
-      <a class="dl__card" data-dmg="arm64" href="https://github.com/BasalBit/inner_word/releases/latest">
-        <span class="dl__name">Apple silicon</span>
-        <span class="dl__what">Macs with an M-series chip only. Smaller.</span>
-        <span class="dl__meta">Disk image<span class="needs-js"> · <span data-size="arm64"></span></span></span>
-        <span class="dl__go" aria-hidden="true">Download</span>
-      </a>
-    </div>
-    <p class="fine dl__req">Not sure which Mac you have? Apple menu &gt; About This Mac: “Chip” means Apple silicon, “Processor” means Intel.</p>
-    <p class="fine dl__req">macOS 10.15.7 or later on an Intel Mac, macOS 11 or later on Apple silicon. Pages (saved web pages) and whiteboards need macOS 12.3. · <a href="https://github.com/BasalBit/inner_word/releases">All releases on GitHub</a></p>
-
-    <div class="install" id="install" tabindex="-1">
-      <p class="dl__status" role="status" aria-live="polite"></p>
-      <div class="install__steps">
-        <h3>Install</h3>
+      <div class="install" id="install" tabindex="-1">
+        <p class="dl__status" role="status"></p>
+        <h3>Installing on your Mac</h3>
         <ol>
-          <li>Open the disk image and drag Inner Word onto the Applications folder.</li>
-          <li>Eject the disk image.</li>
-          <li>Open Inner Word. The first time, macOS asks whether to open an app downloaded from the internet: click <b>“Open”</b>.</li>
+          <li>Open the disk image and drag Inner Word to Applications.</li>
+          <li>Eject the disk image, then open Inner Word from Applications.</li>
+          <li>Approve the app once using one of the methods below.</li>
         </ol>
-      </div>
-
-      <aside class="margin-note" aria-labelledby="gk-title">
-        <h3 id="gk-title">First launch: one question</h3>
-        <p>Inner Word is signed with the Developer ID of its maker, BasalBit GmbH, and notarised by Apple. The first time you open it, macOS asks whether you want to open an app downloaded from the internet. Click <b>“Open”</b>; after that it opens like any other app.</p>
-
-        <details class="fold">
-          <summary>An older disk image</summary>
-          <p>The disk images of the versions before 0.12.1, and of 0.12.1 downloaded before 15 December 2026, were signed ad hoc only, and macOS blocks their first launch. Download the current disk image above instead, or follow “Read Me First.txt” on the old one to approve it once.</p>
+        <p>This release has no Apple developer signature or notarization. Only approve it if you trust the download.</p>
+        <details open>
+          <summary>Approve in System Settings</summary>
+          <ol>
+            <li>When macOS blocks the first launch, click <strong>Done</strong>. Leave the app in Applications.</li>
+            <li>Open System Settings, then <strong>Privacy &amp; Security</strong>.</li>
+            <li>Find Inner Word under Security and click <strong>Open Anyway</strong>. If the button has disappeared, try opening the app again.</li>
+            <li>Confirm with <strong>Open Anyway</strong> and your password or Touch ID.</li>
+          </ol>
+          <p>On macOS 14 and earlier, you can also Control-click the app, choose Open, then click Open again.</p>
         </details>
-      </aside>
+        <details>
+          <summary>Approve in Terminal</summary>
+          <p>After moving the app to Applications, run this command to remove the quarantine flag from the app and its bundled command-line tool.</p>
+          <div class="command">
+            <code id="xattr">xattr -dr com.apple.quarantine "/Applications/Inner Word.app"</code>
+            <button type="button" class="copy needs-js" data-copy="xattr">Copy</button>
+          </div>
+        </details>
+      </div>
     </div>
-  </div>
-</section>
-
-<!-- ============ Open source (colophon) ============ -->
-<section class="source" id="source" aria-labelledby="src-title">
-  <div class="wrap source__inner">
-    <p class="kicker" aria-hidden="true">Colophon</p>
-    <h2 id="src-title">Open source, under the MIT license, on GitHub</h2>
-    <p class="section-lede">Inner Word is written in Rust, on GPUI, the UI framework made by the Zed team, with SQLite for the library. Read the code, build it yourself, report a bug or send a change.</p>
-    <ul class="stack" aria-label="Built with">
-      <li><span>Rust</span><small>the whole app and its tools</small></li>
-      <li><span>GPUI</span><small>native, GPU-drawn interface</small></li>
-      <li><span>SQLite</span><small>your library, two files</small></li>
-    </ul>
-    <div class="cta">
-      <a class="btn btn--quiet" href="https://github.com/BasalBit/inner_word">
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
-        View on GitHub
-      </a>
-      <a class="btn btn--quiet" href="https://github.com/BasalBit/inner_word/issues">Report an issue</a>
-    </div>
-  </div>
-</section>
-
-<!-- ============ What may come next ============ -->
-<section class="later" id="later" aria-labelledby="later-title">
-  <div class="wrap">
-    <h2 id="later-title">What may come next</h2>
-    <p class="section-lede">Plans, not promises. None of these has a date.</p>
-    <ul class="later__list">
-      <li>
-        <h3>Windows and Linux</h3>
-        <p>Inner Word is a Mac app today. Versions for Windows and Linux may follow.</p>
-      </li>
-      <li>
-        <h3>Optional cloud sync and sharing</h3>
-        <p>Off unless you turn it on. For people who want their library on several devices, or want to share documents with other people. A library on your Mac with no account would stay the default.</p>
-      </li>
-      <li>
-        <h3>More agents for the assistant</h3>
-        <p>The assistant runs on Claude Code today. It is built so that other agents can run it too.</p>
-      </li>
-    </ul>
-  </div>
-</section>
-
-<!-- ============ FAQ ============ -->
-<section class="faq" id="faq" aria-labelledby="faq-title">
-  <div class="wrap faq__grid">
-    <h2 id="faq-title">Questions</h2>
-    <div class="faq__list">
-      <details>
-        <summary>Is there an account or a subscription?</summary>
-        <p>No. Inner Word has no account and no subscription. The optional assistant runs on your own plan with the agent it uses: today that is Claude Code, which Anthropic charges for.</p>
-      </details>
-      <details>
-        <summary>Do I need Claude, or any AI agent, to use it?</summary>
-        <p>No. Inner Word works fully without any agent. Agents are optional: any agent that can run a command or speak MCP can work with your library, and Claude Code is one of many. The assistant inside the app runs on Claude Code today and appears only when it is installed and signed in; support for other agents is planned. It can be switched off in the settings.</p>
-      </details>
-      <details>
-        <summary>Is the whiteboard Excalidraw?</summary>
-        <p>Yes: the real Excalidraw, under the MIT license, built into the app. It runs offline and loads nothing from the network; what you draw is saved in your library like a document. Its own collaboration and AI features are switched off; the optional <a href="#assistant">assistant</a> can propose a drawing, which goes on the canvas only when you press Draw.</p>
-      </details>
-      <details>
-        <summary>Is there a version for Windows or Linux?</summary>
-        <p>Not today: Inner Word is a Mac app. Versions for Windows and Linux may come later; see <a href="#later">What may come next</a>.</p>
-      </details>
-      <details>
-        <summary>Does it sync, through iCloud or otherwise?</summary>
-        <p>Not today: your library is a folder on your Mac, so back it up as you back up the rest of your Mac. Optional cloud sync and sharing, off unless you turn it on, may come later; see <a href="#later">What may come next</a>.</p>
-      </details>
-      <details>
-        <summary>It used to be called The Writer?</summary>
-        <p>Yes, until version 0.9.0. The first launch of Inner Word moves your library from the old folder to the new one and leaves a link under the old name. Quit The Writer before you open Inner Word for the first time, then move The Writer to the Trash. The Agents panel updates the skill your agents had from The Writer.</p>
-      </details>
-      <details>
-        <summary>Is the app signed and notarised?</summary>
-        <p>Yes. Inner Word is signed with the Developer ID of BasalBit GmbH and notarised by Apple, so macOS checks it and opens it after one question the first time. An older disk image (before 0.12.1, or 0.12.1 downloaded before 15 December 2026) was not notarised; <a href="#install">here is what to do with one</a>.</p>
-      </details>
-    </div>
-  </div>
-</section>
-
-<!-- ============ Closing ============ -->
-<section class="closing" aria-labelledby="closing-title">
-  <div class="wrap closing__inner">
-    <h2 id="closing-title">Ready when you are.</h2>
-    <a class="btn btn--primary" href="#download">
-      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16.5h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      Download Inner Word for macOS
-    </a>
-  </div>
-</section>
-
+  </section>
 </main>
 
-<footer class="foot">
-  <div class="wrap foot__inner">
-    <p class="foot__brand"><img src="assets/logo.webp" width="24" height="24" alt=""> Paper and ink, on your Mac.</p>
-    <p class="foot__meta">Inner Word<span class="needs-js"> <span data-v></span></span> · A writing app for macOS · Made with Rust and GPUI · Open source under the <a href="https://github.com/BasalBit/inner_word/blob/main/LICENSE">MIT license</a></p>
-    <ul class="foot__links">
-      <li><a href="#download">Download</a></li>
-      <li><a href="https://github.com/BasalBit/inner_word">GitHub</a></li>
-      <li><a href="https://github.com/BasalBit/inner_word/releases">Releases</a></li>
-      <li><a href="https://github.com/BasalBit/inner_word/issues">Issues</a></li>
-      <li><a href="#top">Back to top</a></li>
-    </ul>
-    <p class="foot__meta">Inner Word is an independent project, not affiliated with or endorsed by Apple, Anthropic, OpenAI, Google, GitHub or the makers of the other agents named on this page. Their names are trademarks of their owners.</p>
+<footer class="wrap">
+  <div class="footer__row">
+    <a class="brand" href="#top"><img src="assets/logo.webp" width="32" height="32" alt=""> Inner Word</a>
+    <nav aria-label="Footer">
+      <a href="#features">Features</a>
+      <a href="#whiteboards">Whiteboards</a>
+      <a href="#agents">Agents</a>
+      <a href="https://github.com/BasalBit/inner_word/issues">Report an issue</a>
+      <a href="#top">Back to top</a>
+    </nav>
   </div>
+  <p>Inner Word is an independent project, not affiliated with or endorsed by Apple, Anthropic, OpenAI, Google, GitHub or the makers of the other agents named on this page. Their names are trademarks of their owners.</p>
 </footer>
 </body>
 </html>

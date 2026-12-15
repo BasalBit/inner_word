@@ -14,9 +14,9 @@ python3 -m http.server 8000
 # open http://localhost:8000/
 ```
 
-Opening `index.html` straight from the disk works too. Only the "Copy" button of the
-Terminal command needs `http://localhost`, because browsers allow clipboard access only
-on a secure origin. `python3 -m http.server` does not read `.htaccess`, so the
+Opening `index.html` straight from the disk works too. Use `http://localhost` to test
+both copy buttons, because browsers restrict clipboard access to secure origins.
+`python3 -m http.server` does not read `.htaccess`, so the
 redirects, headers and Content-Security-Policy apply only on the server.
 
 ## Where it is served from
@@ -121,7 +121,7 @@ release:
    steps in `packaging/Read Me First.txt`), change the text too.
 
 With JavaScript, a click on a download button also scrolls to the first-launch steps
-(`#install`) and says that the download has started, and on a phone or a tablet
+(`#install`). On a phone or a tablet
 (`(max-width: 600px), (pointer: coarse)`) the hero's button reads "Get it for your Mac"
 and leads to the download section instead, which asks the reader to open the page on a
 Mac and offers to copy its address.
@@ -134,6 +134,39 @@ Until the repository is public, every GitHub link on the page is a 404 for visit
 publish the page after the repository and the first release are public.
 
 ## Screenshots and other assets
+
+`assets/carrow-point.webp` is an illustration of the coast from the sample novel,
+*The Lighthouse Keeper*. It sits behind the editor window as a decorative CSS
+background. Keep the lighthouse and trees near the outside edges and the center
+clear for the text. The window controls are drawn in CSS over the empty corner
+of the original capture.
+
+<details>
+<summary>Illustration source and prompt</summary>
+
+The built-in image generator produced a 2172 × 724 PNG. The site uses a WebP copy
+encoded with `cwebp -q 87 -m 6`. The original prompt follows.
+
+> Ultrawide panoramic landscape, ratio 3:1. An airy illustrated endpaper for a
+> literary novel about a lighthouse keeper. Exquisitely detailed hand-drawn fine line
+> copperplate etching in muted slate-blue ink and very pale blue-grey ink wash on
+> luminous white paper. A quiet ocean cove, distant layers of misty headlands. A
+> slender white lighthouse with a tiny dark lantern room and a keeper’s cottage stand
+> on a rugged outcrop at the far RIGHT edge (lighthouse centered at x=90%, its top at
+> y=30%, its base at y=60%). On far LEFT edge a craggy promontory with a few windswept
+> pine trees, low distant blue cliffs receding into mist toward center. A few small
+> graceful seabirds in flight over the LEFT cliffs. The middle 60% of the picture is
+> open almost white sky, entirely empty, a faint distant horizon at 67% height and
+> very fine horizontal pen strokes on still water reflected below. Make the top
+> quarter an expanse of completely white paper, with sparse faint horizontal wisps
+> below it ONLY near sides. Art extends to left and right edges, fades softly out to
+> pure white at bottom as in a book vignette. Calm and minimal, softly textured,
+> understated cool blue-grey monochrome, graceful delicate hatching in rocks, medium
+> contrast detail concentrated only at the two side edges. No tan or yellow, no sun,
+> no border, no frame, no lettering of any kind, no title, no text, no mockup, no UI.
+> Landscape artwork only.
+
+</details>
 
 `assets/` holds the screenshots of the real app (0.10.0) as WebP, each in Paper and in
 Night (`-dark`) and at two widths for `srcset`, the app icon (`logo.webp`,
@@ -160,10 +193,10 @@ with the rest of the line painted out in the canvas colour), the comments (the p
 with both threads) and the Agents panel (the switch and the two installed agents: rows
 of the panel stacked as they are in it, with the descriptions between them left out).
 
-The whiteboard of chapter eight is not a screenshot: `whiteboard-plot.svg` (and
-`whiteboard-plot-phone.svg`, the same plot laid out top to bottom for a phone, chosen by a
-`<source media="(max-width: 600px)">`) is Excalidraw's own SVG export of a whiteboard the
-`innerword` tool drew on a temporary library (`innerword board new`, then `board add
+The feature tour uses `whiteboard-plot.svg` on desktop and
+`whiteboard-plot-phone.svg` for the same plot laid out top to bottom on phones.
+Both are Excalidraw exports of a whiteboard drawn in a temporary library with
+the `innerword` tool (`innerword board new`, then `board add
 --file`). It was exported by the bundle's own export page (`crates/innerword-board-web/dist/export.html`,
 the call `exportLayout` with a padding of 16, which is what the PDF of a whiteboard is
 made from), served from a scratch copy beside the scene (`innerword get board:<id> --format
@@ -181,9 +214,13 @@ cwebp -q 82 -m 6 -resize 2400 0 shot.png -o assets/name.webp
 cwebp -q 80 -m 6 -resize 1200 0 shot.png -o assets/name-1200.webp
 ```
 
-Every screenshot is a `<picture>` whose first `<source>` is the Night version for a
-reader in dark mode (after the phone sources, where a screenshot has them). The hero also has a small Paper / Night switch: its Night sources
-carry their media without the colour scheme in `data-media`, which `script.js` uses.
+Each screenshot uses a `<picture>` with the Night source before the Paper source at
+each width. The header theme button switches the page and the screenshots together.
+`script.js` keeps the phone breakpoint when overriding `(prefers-color-scheme: dark)`.
+The feature tour uses native `<details>` elements. Browsers that support grouping by
+`name` show the active screenshot beside the list at desktop widths. At smaller
+widths each screenshot sits below its description. Check links to `#agents`,
+`#whiteboards` and `#keys` directly when changing the tour or the questions.
 
 The side chat is a crop below its header: it was taken with the app's test engine, whose
 header names a fake agent. Its context chip ("Chapter 2: Salt and Lamp Oi") is cut by

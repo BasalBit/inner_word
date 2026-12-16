@@ -16,6 +16,8 @@ pub const CATEGORY_LAYOUT: &str = "Layout";
 pub const CATEGORY_INSERT: &str = "Insert";
 /// Category of history, clipboard and selection commands.
 pub const CATEGORY_EDIT: &str = "Edit";
+/// Category of the commands of tables.
+pub const CATEGORY_TABLE: &str = "Table";
 
 /// Every editor command a user would look for by name: a title, a category
 /// and the action. Shortcuts are not part of a descriptor; look them up in
@@ -67,10 +69,15 @@ pub fn commands() -> Vec<CommandDescriptor> {
         c("Smaller Text or Image", CATEGORY_LAYOUT, DecreaseTextSize)
             .keywords(["size", "decrease", "picture", "photo", "resize"]),
         c("Reset Text Size", CATEGORY_LAYOUT, ResetTextSize).keywords(["default"]),
-        c("Indent", CATEGORY_LAYOUT, Indent).keywords(["nest", "right"]),
-        c("Outdent", CATEGORY_LAYOUT, Outdent).keywords(["unindent", "left"]),
-        c("Move Block Up", CATEGORY_LAYOUT, MoveBlockUp).keywords(["paragraph", "reorder"]),
-        c("Move Block Down", CATEGORY_LAYOUT, MoveBlockDown).keywords(["paragraph", "reorder"]),
+        // In a table these keys do the table's thing: the titles say both
+        // (`docs/tables-design.md`, 5.1).
+        c("Indent or Next Cell", CATEGORY_LAYOUT, Indent).keywords(["nest", "right", "table"]),
+        c("Outdent or Previous Cell", CATEGORY_LAYOUT, Outdent)
+            .keywords(["unindent", "left", "table"]),
+        c("Move Block or Rows Up", CATEGORY_LAYOUT, MoveBlockUp)
+            .keywords(["paragraph", "reorder", "table"]),
+        c("Move Block or Rows Down", CATEGORY_LAYOUT, MoveBlockDown)
+            .keywords(["paragraph", "reorder", "table"]),
         // The selected image.
         c("Image Width 25 %", CATEGORY_LAYOUT, ImageWidth25)
             .keywords(["picture", "size", "quarter", "small"]),
@@ -86,7 +93,12 @@ pub fn commands() -> Vec<CommandDescriptor> {
             .keywords(["picture", "actual", "natural", "reset"]),
         // Insert.
         c("Line Break", CATEGORY_INSERT, InsertSoftBreak).keywords(["soft break", "newline"]),
-        c("Page Break", CATEGORY_INSERT, InsertPageBreak).keywords(["new page"]),
+        c(
+            "Page Break or Paragraph Below Table",
+            CATEGORY_INSERT,
+            InsertPageBreak,
+        )
+        .keywords(["new page"]),
         c("Divider", CATEGORY_INSERT, InsertDivider).keywords(["rule", "separator", "line"]),
         c("Image", CATEGORY_INSERT, InsertImage).keywords([
             "picture",
@@ -94,6 +106,41 @@ pub fn commands() -> Vec<CommandDescriptor> {
             "figure",
             "screenshot",
             "insert",
+        ]),
+        // Tables. None has a key: whoever wants one gives it one.
+        c("Insert Table", CATEGORY_TABLE, InsertTable).keywords([
+            "grid",
+            "rows",
+            "columns",
+            "cells",
+            "spreadsheet",
+        ]),
+        c("Insert Row Above", CATEGORY_TABLE, InsertRowAbove).keywords(["table"]),
+        c("Insert Row Below", CATEGORY_TABLE, InsertRowBelow).keywords(["table"]),
+        c("Insert Column Left", CATEGORY_TABLE, InsertColumnLeft).keywords(["table"]),
+        c("Insert Column Right", CATEGORY_TABLE, InsertColumnRight).keywords(["table"]),
+        c("Delete Row", CATEGORY_TABLE, DeleteRow).keywords(["table", "remove"]),
+        c("Delete Column", CATEGORY_TABLE, DeleteColumn).keywords(["table", "remove"]),
+        c("Delete Table", CATEGORY_TABLE, DeleteTable).keywords(["remove"]),
+        c("Header Row", CATEGORY_TABLE, ToggleHeaderRow).keywords(["table", "heading", "title row"]),
+        c("Wider Column", CATEGORY_TABLE, WidenColumn).keywords([
+            "table", "width", "resize", "larger",
+        ]),
+        c("Narrower Column", CATEGORY_TABLE, NarrowColumn).keywords([
+            "table", "width", "resize", "smaller",
+        ]),
+        c("Equal Column Widths", CATEGORY_TABLE, EqualColumnWidths).keywords([
+            "table",
+            "width",
+            "automatic",
+            "even",
+            "distribute",
+            "reset",
+        ]),
+        c("Select Table", CATEGORY_TABLE, SelectTable).keywords(["cells"]),
+        c("Paragraph Above Table", CATEGORY_TABLE, ParagraphAboveTable).keywords(["line", "before"]),
+        c("Paragraph Below Table", CATEGORY_TABLE, ParagraphBelowTable).keywords([
+            "line", "after", "leave",
         ]),
         // Edit.
         c("Undo", CATEGORY_EDIT, Undo),

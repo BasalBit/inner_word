@@ -5,8 +5,16 @@
 //!
 //! The platform talks in UTF-16 offsets into "the document". For the editor
 //! that document is one block: the block holding the composition, or else
-//! the block of the selection's start. Conversions use innerword-core's
+//! the block of the selection's start; in a table, one cell of it (the
+//! cell of the composition, or of the selection's start), so that an input
+//! method never sees, counts or replaces a separator between cells
+//! (`docs/tables-design.md`, 3.3). Conversions use innerword-core's
 //! block-local helpers.
+//!
+//! A composition that starts over cells a selection covers as cells
+//! empties them first and composes in the first of them, as typing does;
+//! a replacement the engine refuses (it would run across cells) leaves
+//! nothing marked.
 //!
 //! A composition is kept as a marked byte range in the UI ([`MarkedText`])
 //! and written into the document with `replace_range` inside one undo group,
@@ -90,11 +98,40 @@ pub(crate) struct MarkedText {
 impl Editor {
     /// The block the platform input handler currently talks about.
     fn input_block(&self) -> usize {
-        match &self.marked {
-            Some(marked) => marked.block,
-            None => self.state.selection().start().block,
+        self.input_scope().0
+    }
+
+    /// The document the platform input handler talks about: a block, and
+    /// the bytes of it that are that document (the whole block, or in a
+    /// table the cell of the composition or of the selection's start).
+    pub(crate) fn input_scope(&self) -> (usize, Range<usize>) {
+        let document = self.state.document();
+        let (index, at) = match &self.marked {
+            Some(marked) => (marked.block, Some(marked.range.start)),
+            None => {
+                let start = self.state.selection().start();
+                (start.block, Some(start.offset))
+            }
+        };
+        let index = index.min(document.block_count() - 1);
+        let Some(block) = document.block(index) else {
+            return (index, 0..0);
+        };
+        let whole = 0..block.len();
+        if !block.is_table() {
+            return (index, whole);
         }
-        .min(self.state.document().block_count() - 1)
+        let cell = at.and_then(|offset| block.cell_at(offset)).map(|(_, range)| range);
+        (index, cell.unwrap_or(whole))
+    }
+
+    /// The text of the input scope.
+    fn scope_text(&self, index: usize, scope: &Range<usize>) -> &str {
+        self.state
+            .document()
+            .block(index)
+            .and_then(|block| block.text().get(scope.clone()))
+            .unwrap_or("")
     }
 
     /// Ends a composition: forgets the marked range and closes its undo
@@ -113,34 +150,37 @@ impl Editor {
             .map(|marked| TextRange::in_block(marked.block, marked.range.start, marked.range.end))
     }
 
-    /// Block-local byte range for a platform UTF-16 range.
-    fn bytes_for_utf16(&self, block: usize, range: &Range<usize>) -> Range<usize> {
-        match self.state.document().block(block) {
-            Some(block) => {
-                let text = block.text();
-                let start = utf16_to_offset(text, range.start);
-                // The end is usually close to the start.
-                let length = range.end.saturating_sub(range.start);
-                let end = start + utf16_to_offset(&text[start..], length);
-                start..end
-            }
-            None => 0..0,
-        }
+    /// Block-local byte range for a platform UTF-16 range of the input
+    /// scope (it never leaves the scope).
+    fn bytes_for_utf16(&self, range: &Range<usize>) -> Range<usize> {
+        let (index, scope) = self.input_scope();
+        let text = self.scope_text(index, &scope);
+        let start = utf16_to_offset(text, range.start);
+        // The end is usually close to the start.
+        let length = range.end.saturating_sub(range.start);
+        let end = start + utf16_to_offset(&text[start..], length);
+        scope.start + start..scope.start + end
     }
 
-    /// The UTF-16 range of block-local bytes `range` of `block`.
-    fn utf16_for_bytes(block: &innerword_core::Block, range: &Range<usize>) -> Range<usize> {
-        let text = block.text();
-        let start_byte = innerword_core::text::floor_char_boundary(text, range.start);
-        let end_byte = innerword_core::text::floor_char_boundary(text, range.end).max(start_byte);
+    /// The UTF-16 range in the input scope of block-local bytes `range`
+    /// (clamped to the scope).
+    fn utf16_for_bytes(&self, range: &Range<usize>) -> Range<usize> {
+        let (index, scope) = self.input_scope();
+        let text = self.scope_text(index, &scope);
+        let clamp = |offset: usize| offset.clamp(scope.start, scope.end) - scope.start;
+        let start_byte = innerword_core::text::floor_char_boundary(text, clamp(range.start));
+        let end_byte =
+            innerword_core::text::floor_char_boundary(text, clamp(range.end)).max(start_byte);
         let start = offset_to_utf16(text, start_byte);
         start..start + utf16_units(&text.as_bytes()[start_byte..end_byte])
     }
 
-    /// The selection clipped to `block`, as block-local bytes.
-    fn selection_in_block(&self, block: usize) -> Range<usize> {
+    /// The selection clipped to the input scope, as block-local bytes.
+    fn selection_in_scope(&self) -> Range<usize> {
+        let (block, scope) = self.input_scope();
         let selection = self.state.selection();
-        self.state
+        let range = self
+            .state
             .document()
             .range_in_block(selection.range(), block)
             .unwrap_or_else(|| {
@@ -150,7 +190,9 @@ impl Editor {
                     0
                 };
                 offset..offset
-            })
+            });
+        let clamp = |offset: usize| offset.clamp(scope.start, scope.end);
+        clamp(range.start)..clamp(range.end)
     }
 
     /// Ends the typing undo step after a pause (see [`TYPING_PAUSE`]).
@@ -178,9 +220,10 @@ impl EntityInputHandler for Editor {
     ) -> Option<String> {
         let index = self.input_block();
         let block = self.state.document().block(index)?;
-        let range = self.bytes_for_utf16(index, &range_utf16);
-        adjusted_range.replace(Self::utf16_for_bytes(block, &range));
-        block.text().get(range).map(str::to_string)
+        let range = self.bytes_for_utf16(&range_utf16);
+        let text = block.text().get(range.clone()).map(str::to_string);
+        adjusted_range.replace(self.utf16_for_bytes(&range));
+        text
     }
 
     fn selected_text_range(
@@ -190,18 +233,18 @@ impl EntityInputHandler for Editor {
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
         let index = self.input_block();
-        let block = self.state.document().block(index)?;
-        let range = self.selection_in_block(index);
+        self.state.document().block(index)?;
+        let range = self.selection_in_scope();
         Some(UTF16Selection {
-            range: Self::utf16_for_bytes(block, &range),
+            range: self.utf16_for_bytes(&range),
             reversed: self.state.selection().is_reversed(),
         })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         let marked = self.marked.as_ref()?;
-        let block = self.state.document().block(marked.block)?;
-        Some(Self::utf16_for_bytes(block, &marked.range))
+        self.state.document().block(marked.block)?;
+        Some(self.utf16_for_bytes(&marked.range))
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -222,7 +265,7 @@ impl EntityInputHandler for Editor {
         let index = self.input_block();
         let explicit = range_utf16
             .as_ref()
-            .map(|range| self.bytes_for_utf16(index, range))
+            .map(|range| self.bytes_for_utf16(range))
             .or_else(|| self.marked.as_ref().map(|marked| marked.range.clone()));
         let selection_before = self.state.selection();
         self.in_ime_edit = true;
@@ -251,10 +294,11 @@ impl EntityInputHandler for Editor {
                     self.state.begin_undo_group();
                 }
                 self.state.set_caret(range.start);
-                self.state.replace_range(range, text);
-                let inserted = innerword_core::text::normalize_input(text).len();
-                self.state
-                    .set_caret(Position::new(index, range.start.offset + inserted));
+                if self.state.replace_range(range, text) {
+                    let inserted = innerword_core::text::normalize_input(text).len();
+                    self.state
+                        .set_caret(Position::new(index, range.start.offset + inserted));
+                }
                 self.state.end_undo_group();
             }
         }
@@ -287,21 +331,37 @@ impl EntityInputHandler for Editor {
         if self.config.read_only || !self.text_input_enabled {
             return;
         }
-        let index = self.input_block();
-        let range = range_utf16
-            .as_ref()
-            .map(|range| self.bytes_for_utf16(index, range))
-            .or_else(|| self.marked.as_ref().map(|marked| marked.range.clone()))
-            .unwrap_or_else(|| self.selection_in_block(index));
         let selection_before = self.state.selection();
         self.in_ime_edit = true;
         if self.marked.is_none() {
             // The whole composition is one undo step.
             self.state.begin_undo_group();
+            // A composition that starts over cells a selection covers as
+            // cells empties them first and composes in the first one, as
+            // typing does.
+            if range_utf16.is_none() && !self.state.covered_tables().is_empty() {
+                self.state.delete_selection();
+            }
         }
+        let index = self.input_block();
+        let range = range_utf16
+            .as_ref()
+            .map(|range| self.bytes_for_utf16(range))
+            .or_else(|| self.marked.as_ref().map(|marked| marked.range.clone()))
+            .unwrap_or_else(|| self.selection_in_scope());
         self.state.set_caret(Position::new(index, range.start));
-        self.state
+        let replaced = self
+            .state
             .replace_range(TextRange::in_block(index, range.start, range.end), new_text);
+        if !replaced {
+            // The engine refused (a range across cells): nothing is
+            // marked, and the composition's undo step ends.
+            self.marked = None;
+            self.state.end_undo_group();
+            self.finish_edit(selection_before, Autoscroll::Fit, cx);
+            self.in_ime_edit = false;
+            return;
+        }
         let inserted = innerword_core::text::normalize_input(new_text);
         // The part of the composition the input method has selected (the
         // clause being converted), relative to the inserted text; without
@@ -338,7 +398,7 @@ impl EntityInputHandler for Editor {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let index = self.input_block();
-        let range = self.bytes_for_utf16(index, &range_utf16);
+        let range = self.bytes_for_utf16(&range_utf16);
         if range.is_empty() {
             let position = Position::new(index, range.start);
             // The input method's window goes where the caret is drawn.
@@ -359,7 +419,17 @@ impl EntityInputHandler for Editor {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let position = self.position_at_point(point)?;
-        let block = self.state.document().block(position.block)?;
-        Some(offset_to_utf16(block.text(), position.offset))
+        let (index, scope) = self.input_scope();
+        if position.block != index {
+            let block = self.state.document().block(position.block)?;
+            return Some(offset_to_utf16(block.text(), position.offset));
+        }
+        // Only the scope is the input method's document: a point over
+        // another cell answers nothing.
+        if !scope.contains(&position.offset) && position.offset != scope.end {
+            return None;
+        }
+        let text = self.scope_text(index, &scope);
+        Some(offset_to_utf16(text, position.offset - scope.start))
     }
 }

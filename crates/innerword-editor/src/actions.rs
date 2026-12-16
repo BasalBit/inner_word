@@ -106,7 +106,8 @@ actions!(
         Newline,
         /// Insert a line break inside the block.
         InsertSoftBreak,
-        /// Insert a page break.
+        /// Insert a page break; in a table, an empty paragraph below it
+        /// (run again there: the page break below the table).
         InsertPageBreak,
         /// Insert a divider.
         InsertDivider,
@@ -176,14 +177,52 @@ actions!(
         DecreaseTextSize,
         /// Give the selected blocks their default text size again.
         ResetTextSize,
-        /// Indent the selected blocks.
+        /// Indent the selected blocks; in a table, go to the next cell (in
+        /// the last cell a new row is added).
         Indent,
-        /// Outdent the selected blocks.
+        /// Outdent the selected blocks; in a table, go to the previous
+        /// cell.
         Outdent,
-        /// Move the selected blocks up.
+        /// Move the selected blocks up; in a table, the rows the selection
+        /// covers.
         MoveBlockUp,
-        /// Move the selected blocks down.
+        /// Move the selected blocks down; in a table, the rows the
+        /// selection covers.
         MoveBlockDown,
+        // --- Tables ---
+        /// Insert a table of three columns and three rows (a header row
+        /// and two) where an insertion goes.
+        InsertTable,
+        /// Insert as many rows above the covered rows as the selection
+        /// covers (one for a caret).
+        InsertRowAbove,
+        /// Insert rows below the covered rows.
+        InsertRowBelow,
+        /// Insert as many columns left of the covered columns as the
+        /// selection covers (one for a caret).
+        InsertColumnLeft,
+        /// Insert columns right of the covered columns.
+        InsertColumnRight,
+        /// Delete the covered rows (every row: the table).
+        DeleteRow,
+        /// Delete the covered columns (every column: the table).
+        DeleteColumn,
+        /// Delete the table the caret is in.
+        DeleteTable,
+        /// Turn the header row of the caret's table on or off.
+        ToggleHeaderRow,
+        /// Make the caret's column, or the covered columns, wider.
+        WidenColumn,
+        /// Make the caret's column, or the covered columns, narrower.
+        NarrowColumn,
+        /// Give every column of the caret's table an equal share again.
+        EqualColumnWidths,
+        /// Select every cell of the caret's table.
+        SelectTable,
+        /// An empty paragraph straight above the caret's table.
+        ParagraphAboveTable,
+        /// An empty paragraph straight below the caret's table.
+        ParagraphBelowTable,
         // --- The selected image ---
         /// Make the selected image a quarter of the text column wide.
         ImageWidth25,

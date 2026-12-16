@@ -68,6 +68,7 @@ use crate::{
     intercept::{InterceptPriority, KeyDisposition},
     layout::style::MIN_IMAGE_WIDTH,
     scroll::{Autoscroll, PendingScroll},
+    tables::ColumnResize,
 };
 
 /// How often a drag outside the viewport scrolls.
@@ -130,6 +131,9 @@ pub(crate) enum Drag {
     /// Not a selection: a picture was pressed, and is dragged once the
     /// pointer has moved far enough.
     MoveImage(ImageMove),
+    /// Not a selection: the border between two columns of a table is
+    /// being dragged (`crate::tables`).
+    ResizeColumn(ColumnResize),
 }
 
 impl Editor {
@@ -195,6 +199,17 @@ impl Editor {
                 .iter()
                 .position(|handle| handle.dilate(HANDLE_SLACK).contains(&event.position))
             && self.start_image_resize(block, corner, event.position, cx)
+        {
+            return;
+        }
+
+        // The border between two columns of a table: the pointer trades
+        // width between them. Not with shift (that extends the selection)
+        // and not for a double click.
+        if !event.modifiers.shift
+            && event.click_count <= 1
+            && let Some(zone) = self.border_zone_at(event.position)
+            && self.start_column_resize(zone, event.position, cx)
         {
             return;
         }
@@ -455,7 +470,10 @@ impl Editor {
         self.extend_drag(cx);
         // A handle is not followed out of the viewport: the width only
         // goes sideways.
-        if !matches!(self.drag, Some(Drag::ResizeImage(_)) | None) {
+        if !matches!(
+            self.drag,
+            Some(Drag::ResizeImage(_)) | Some(Drag::ResizeColumn(_)) | None
+        ) {
             self.update_drag_scroll(cx);
         }
     }
@@ -503,6 +521,7 @@ impl Editor {
             match drag {
                 Some(Drag::ResizeImage(resize)) => self.finish_image_resize(resize, cx),
                 Some(Drag::MoveImage(moving)) => self.finish_image_move(moving, cx),
+                Some(Drag::ResizeColumn(resize)) => self.finish_column_resize(resize, cx),
                 _ => {}
             }
             if self.scrollbar.drag.take().is_some() {
@@ -565,6 +584,7 @@ impl Editor {
         match self.drag {
             Some(Drag::ResizeImage(_)) => return self.resize_image_to_pointer(cx),
             Some(Drag::MoveImage(_)) => return self.move_image_to_pointer(cx),
+            Some(Drag::ResizeColumn(_)) => return self.resize_column_to_pointer(cx),
             _ => {}
         }
         let (Some(drag), Some(viewport)) = (self.drag.clone(), self.viewport_bounds()) else {
@@ -612,7 +632,7 @@ impl Editor {
                 }
             }
             // Handled above: they select nothing.
-            Drag::ResizeImage(_) | Drag::MoveImage(_) => return,
+            Drag::ResizeImage(_) | Drag::MoveImage(_) | Drag::ResizeColumn(_) => return,
         };
         if selection != self.state.selection() {
             self.edit_with(Autoscroll::None, |state| state.set_selection(selection), cx);
@@ -754,9 +774,9 @@ impl Editor {
             .then_some(position.block)
     }
 
-    /// `escape` ends the drag of an image for as long as one lasts (see
-    /// the module documentation).
-    fn watch_escape(&mut self, cx: &mut Context<Self>) {
+    /// `escape` ends the drag of an image or of a column's border for as
+    /// long as one lasts (see the module documentation).
+    pub(crate) fn watch_escape(&mut self, cx: &mut Context<Self>) {
         let editor = cx.weak_entity();
         self.drag_escape = Some(
             self.interceptors
@@ -765,19 +785,20 @@ impl Editor {
                         return KeyDisposition::Pass;
                     }
                     editor
-                        .update(cx, |editor, cx| editor.cancel_image_drag(cx))
+                        .update(cx, |editor, cx| editor.cancel_pointer_drag(cx))
                         .ok();
                     KeyDisposition::Consumed
                 }),
         );
     }
 
-    /// Ends the drag of an image without changing anything: the picture
-    /// is as wide as it was and where it was.
-    pub(crate) fn cancel_image_drag(&mut self, cx: &mut Context<Self>) {
+    /// Ends the drag of an image, or of a column's border, without
+    /// changing anything: the picture is as wide as it was and where it
+    /// was, the table's columns as wide as they were.
+    pub(crate) fn cancel_pointer_drag(&mut self, cx: &mut Context<Self>) {
         if !matches!(
             self.drag,
-            Some(Drag::ResizeImage(_)) | Some(Drag::MoveImage(_))
+            Some(Drag::ResizeImage(_)) | Some(Drag::MoveImage(_)) | Some(Drag::ResizeColumn(_))
         ) {
             return;
         }
@@ -785,9 +806,10 @@ impl Editor {
         self.drag_escape = None;
         self.drag_scroll = None;
         self.drag_scrolling = false;
-        self.layout
-            .borrow_mut()
-            .set_image_preview(None, self.state.document());
+        let mut layout = self.layout.borrow_mut();
+        layout.set_image_preview(None, self.state.document());
+        layout.set_table_preview(None, self.state.document());
+        drop(layout);
         cx.notify();
     }
 
@@ -870,7 +892,7 @@ impl Editor {
             .and_then(|block| block.as_image());
         let Some(image) = image else {
             // The block is gone (a change from elsewhere).
-            return self.cancel_image_drag(cx);
+            return self.cancel_pointer_drag(cx);
         };
         let sideways = (self.last_mouse.x - resize.pressed_x) / self.view_zoom();
         // Away from the picture is wider: to the right for the handles on
@@ -928,7 +950,7 @@ impl Editor {
             return;
         };
         let Some(from) = self.block_index(moving.block) else {
-            return self.cancel_image_drag(cx);
+            return self.cancel_pointer_drag(cx);
         };
         if !moving.started {
             let (dx, dy) = (

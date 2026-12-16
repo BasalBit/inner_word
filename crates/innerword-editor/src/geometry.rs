@@ -231,8 +231,18 @@ impl Editor {
             let placed = lay.placed(index)?;
             // Shaping the block may have moved it: ask again.
             let view = lay.view();
-            let row = placed.row_at_point(view.layout_x(point.x), view.layout_y(point.y));
-            let x = view.layout_x(point.x) - placed.layout.text_left;
+            let (lx, ly) = (view.layout_x(point.x), view.layout_y(point.y));
+            let (row, past_text) = match placed.table_hit(lx, ly) {
+                Some(hit) => (hit.row, hit.past_text),
+                None => (placed.row_at(ly), false),
+            };
+            // Under a short cell's text: its end.
+            let x = if past_text {
+                let end = placed.layout.rows.get(row).map_or(0, |row| row.range.end);
+                placed.layout.x_in_row(row, end) + px(1.)
+            } else {
+                lx - placed.layout.text_left
+            };
             let (offset, upstream) = if affine {
                 placed.layout.caret_for_x(row, x)
             } else {
@@ -256,6 +266,13 @@ impl Editor {
             let placed = lay.placed(index)?;
             let view = lay.view();
             let y = view.layout_y(point.y);
+            // The copy of a header row is not text: nothing is under the
+            // pointer there (no link opens from it).
+            if let Some(hit) = placed.table_hit(view.layout_x(point.x), y)
+                && hit.header_copy
+            {
+                return None;
+            }
             let row = placed.row_at_point(view.layout_x(point.x), y);
             let row_top = placed.row_top(row);
             if placed.layout.void || y < row_top || y >= row_top + placed.layout.line_height {
@@ -272,6 +289,37 @@ impl Editor {
     /// The editor's visible area.
     pub fn viewport_bounds(&self) -> Option<Bounds<Pixels>> {
         self.layout.borrow().env().map(|env| env.viewport)
+    }
+
+    /// Whether `range` is on screen: both its ends are on rows the view
+    /// shows, partly shown rows included. Unlike a test against
+    /// [`Editor::visible_range`] this is exact in a table, where the rows
+    /// in view are a few lines of each cell and a line of one cell can be
+    /// out of view while a line of the cell beside it, later in the text,
+    /// is in it (`docs/tables-design.md`, 4.9): what find asks before it
+    /// scrolls to a match. `false` before the first layout.
+    pub fn is_on_screen(&self, range: TextRange) -> bool {
+        let document = self.state.document();
+        self.with_layout(|lay| {
+            let (top, bottom) = (lay.scroll_y(), lay.view_bottom());
+            let mut shown = |position: Position, end: bool| -> Option<bool> {
+                let position = document.clamp_position(position);
+                let placed = lay.placed(position.block)?;
+                let rows = lay.rows_in_view(position.block)?;
+                // The end of a range at a soft wrap is on the row that
+                // ends there.
+                let row = placed.layout.row_for_caret(position.offset, end);
+                let row_top = placed.row_top(row);
+                Some(
+                    rows.contains(row)
+                        && row_top < bottom
+                        && row_top + placed.layout.line_height > top,
+                )
+            };
+            Some(shown(range.start, false)? && shown(range.end, !range.is_empty())?)
+        })
+        .flatten()
+        .unwrap_or(false)
     }
 
     /// The range of positions on screen: from the start of the first

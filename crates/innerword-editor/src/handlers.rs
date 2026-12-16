@@ -23,6 +23,12 @@
 //! size. The commands that are only about an image (the width presets,
 //! the original size) do nothing anywhere else and let the action travel
 //! on, so that whoever is further out can say what they are for.
+//!
+//! In a table `tab`, `shift-tab`, `alt-up`, `alt-down`, `cmd-enter` and
+//! the align keys do the table's thing (the next cell, the rows, the
+//! paragraph below it, the columns): the editing engine decides from the
+//! selection when the key arrives. The commands of a table are in
+//! `crate::tables`.
 
 use gpui::{Context, Div, Window, prelude::*};
 use innerword_core::{
@@ -137,6 +143,21 @@ pub(crate) fn register(surface: Div, cx: &mut Context<Editor>) -> Div {
         ImageWidth75 => image_width_75,
         ImageWidth100 => image_width_100,
         ImageOriginalSize => image_original_size,
+        InsertTable => insert_table,
+        InsertRowAbove => insert_row_above,
+        InsertRowBelow => insert_row_below,
+        InsertColumnLeft => insert_column_left,
+        InsertColumnRight => insert_column_right,
+        DeleteRow => delete_row,
+        DeleteColumn => delete_column,
+        DeleteTable => delete_table,
+        ToggleHeaderRow => toggle_header_row,
+        WidenColumn => widen_column,
+        NarrowColumn => narrow_column,
+        EqualColumnWidths => equal_column_widths,
+        SelectTable => select_table,
+        ParagraphAboveTable => paragraph_above_table,
+        ParagraphBelowTable => paragraph_below_table,
         Undo => undo,
         Redo => redo,
         Copy => copy,
@@ -706,7 +727,13 @@ impl Editor {
         } else if let Some(block) = self.code_block_of_selection() {
             self.indent_code(block, cx);
         } else {
-            self.user_edit(|state| state.indent(), cx);
+            // In the last cell of a table that cannot grow, `tab` adds no
+            // row: the writer is told why nothing happened.
+            let full = self.in_the_last_cell_of_a_full_table();
+            let changed = self.user_edit(|state| state.indent(), cx);
+            if full && changed == Some(false) {
+                self.table_notice(crate::events::TableNotice::TooManyRows, cx);
+            }
         }
     }
     fn outdent(&mut self, window: &mut Window, cx: Cx) {

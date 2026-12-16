@@ -1106,6 +1106,75 @@ impl BlockLayout {
         self.table.as_ref().map(|table| table.row_bands())
     }
 
+    /// The row a vertical move from row `row` goes to (`up`: above it),
+    /// inside the block (`docs/tables-design.md`, 4.6): `row ± 1` for
+    /// every block but a table; in a table the previous or next row of the
+    /// same cell, past the cell's first or last row the cell above or
+    /// below in the same column (its last or first row). `None` past the
+    /// block's first or last row, where the move goes on to the block
+    /// above or below. `goal_x` (from the column's left edge) is not
+    /// needed inside a table: a column is a column.
+    pub(crate) fn vertical_neighbour(&self, row: usize, up: bool, _goal_x: Pixels) -> Option<usize> {
+        let Some(table) = &self.table else {
+            return if up {
+                row.checked_sub(1)
+            } else {
+                (row + 1 < self.rows.len()).then_some(row + 1)
+            };
+        };
+        let cell = table.cells.get(*table.row_cell.get(row)? as usize)?;
+        if up && row > cell.rows.start {
+            return Some(row - 1);
+        }
+        if !up && row + 1 < cell.rows.end {
+            return Some(row + 1);
+        }
+        let table_row = cell.row as usize;
+        let next = if up {
+            table_row.checked_sub(1)?
+        } else {
+            table_row + 1
+        };
+        let cells = &table.cells[table.rows.get(next)?.cells.clone()];
+        let target = cells
+            .iter()
+            .find(|other| other.column == cell.column)
+            .or(cells.last())?;
+        Some(if up {
+            target.rows.end.saturating_sub(1).max(target.rows.start)
+        } else {
+            target.rows.start
+        })
+    }
+
+    /// The row a vertical move that comes into the block lands on, at
+    /// `goal_x` (from the column's left edge): from above (`from_above`)
+    /// its first row, from below its last; in a table the first row of the
+    /// cell under `goal_x` in its first table row, or the last row of the
+    /// cell under it in its last table row.
+    pub(crate) fn entry_row(&self, from_above: bool, goal_x: Pixels) -> usize {
+        let last = self.rows.len().saturating_sub(1);
+        let Some(table) = &self.table else {
+            return if from_above { 0 } else { last };
+        };
+        let table_row = if from_above {
+            0
+        } else {
+            table.rows.len().saturating_sub(1)
+        };
+        match table.cell_at_x(table_row, goal_x) {
+            Some(cell) if from_above => cell.rows.start,
+            Some(cell) => cell.rows.end.saturating_sub(1).max(cell.rows.start),
+            None => {
+                if from_above {
+                    0
+                } else {
+                    last
+                }
+            }
+        }
+    }
+
     /// How many bands the block has: its rows, or a table's line slots.
     pub(crate) fn band_count(&self) -> usize {
         match &self.table {

@@ -37,7 +37,7 @@
 //! | See keys first | [`Editor::intercept_keys`] with an [`InterceptPriority`], returning a [`KeyDisposition`] |
 //! | Refuse typed text | [`Editor::set_text_input_enabled`] |
 //! | Join key dispatch with own bindings | [`Editor::set_key_context_value`], [`Editor::add_key_context_flag`], [`Editor::remove_key_context_entry`] |
-//! | Where is it on screen | [`Editor::caret_bounds`], [`Editor::position_bounds`], [`Editor::range_bounds`], [`Editor::selection_bounds`], [`Editor::position_at_point`], [`Editor::viewport_bounds`], [`Editor::visible_range`] |
+//! | Where is it on screen | [`Editor::caret_bounds`], [`Editor::position_bounds`], [`Editor::range_bounds`], [`Editor::selection_bounds`], [`Editor::position_at_point`], [`Editor::viewport_bounds`], [`Editor::visible_range`], [`Editor::is_on_screen`] |
 //! | Vertical movement over wrapped rows | [`Editor::visual_row`], [`Editor::move_by_visual_rows`], [`Editor::column_x`], [`Editor::rows_per_page`], [`Editor::visible_rows`], [`Editor::first_visible_row`], [`Editor::last_visible_row`] |
 //! | Scroll | [`Editor::scroll_to_caret`], [`Editor::scroll_to_position`], [`Editor::scroll_by_rows`], [`Editor::scroll_by_pages`], [`Editor::scroll_by_pixels`] with [`Autoscroll`]; sideways [`Editor::scroll_sideways_by_pixels`] |
 //! | Zoom the view | [`Editor::set_zoom`], [`Editor::set_zoom_at`], [`Editor::zoom_in`], [`Editor::zoom_out`], [`Editor::zoom_by`] with a [`Zoom`]; [`Editor::zoom`], [`Editor::zoom_percent`], [`Editor::set_view_zooms`], [`EditorEvent::ZoomChanged`] |
@@ -50,6 +50,7 @@
 //! | Remember the view | [`Editor::view_state`], [`Editor::restore_view_state`] with [`ViewState`] |
 //! | Print | [`Editor::print_pass`]: a [`PrintPass`] that lays the document out as page view does and hands out its pages as data ([`innerword_print::Page`]) in slices ([`PrintPass::advance`], [`PrintPass::progress`], [`PrintPass::paper`]); the bytes of its pictures come from [`PrintPass::set_images`] ([`PrintPass::images`] says which); [`PrintPass::new`] is the same pass over a document no editor shows (a PDF export of the library), and [`PrintPass::number_pages_from`] numbers on from the documents before it in one PDF |
 //! | Images | an [`ImageProvider`] per editor ([`Editor::set_image_provider`], [`Editor::images_changed`]); [`Editor::selected_image`], [`Editor::image_bounds`], [`Editor::image_handle_bounds`], [`Editor::image_status`] with an [`ImageStatus`]; the ways in: [`actions::InsertImage`], [`Editor::insert_image_files`], [`Editor::drop_files`], `Paste`, and [`Editor::can_paste`]; the size: [`actions::ImageWidth25`] and its siblings, [`actions::ImageOriginalSize`], and "larger" / "smaller" on a selected image; everything else through [`Editor::edit`] (`state.set_image_description(..)`); [`FakeImages`] for tests |
+//! | Tables | [`Editor::table_at_caret`] with a [`TableAtCaret`] (the caret's table, cell, columns, header, widths and what is covered); the commands [`actions::InsertTable`] and its siblings (each only in a table: elsewhere it travels on), and the commands that do the table's thing in a table (`tab`, `alt-up`, `cmd-enter`, the align keys); [`Editor::is_on_screen`]; [`EditorEvent::TableNotice`] with a [`TableNotice`] for a command a table's limits stopped |
 //! | Focus | `Focusable` (`editor.focus_handle(cx)`), [`Editor::focus`], [`Editor::is_focused`] |
 //! | A small input | [`EditorConfig::compact`], [`Editor::plain_text`], [`Editor::set_plain_text`], [`Editor::clear`], [`EditorEvent::Submitted`] |
 //! | A view of rich text in a panel (an answer of the assistant) | [`CompactOptions::formatted`] with [`EditorConfig::read_only`]: sized like a small input, set with the typography of its document, headings at [`FORMATTED_HEADING_SCALE`] |
@@ -256,6 +257,7 @@ pub mod print;
 mod scroll;
 pub mod spelling;
 mod stats;
+mod tables;
 mod tick;
 mod view_state;
 mod zoom;
@@ -264,13 +266,14 @@ mod zoom;
 mod tests;
 
 pub use commands::{
-    CATEGORY_BLOCK, CATEGORY_EDIT, CATEGORY_FORMAT, CATEGORY_INSERT, CATEGORY_LAYOUT, commands,
+    CATEGORY_BLOCK, CATEGORY_EDIT, CATEGORY_FORMAT, CATEGORY_INSERT, CATEGORY_LAYOUT,
+    CATEGORY_TABLE, commands,
 };
 pub use config::{CaretStyle, CompactOptions, EditorConfig, EditorMode, FORMATTED_HEADING_SCALE};
 pub use editor::Editor;
 #[doc(hidden)]
 pub use editor::FramePerf;
-pub use events::{ContextMenuRequest, EditorEvent};
+pub use events::{ContextMenuRequest, EditorEvent, TableNotice};
 pub use highlights::HighlightStyle;
 pub use images::{FakeImages, ImageProvider, ImageStatus, NewImageSource};
 pub use intercept::{InterceptPriority, KeyDisposition};
@@ -279,6 +282,7 @@ pub use popup::{PopupAnchor, PopupPlacement};
 pub use print::{PrintPass, PrintProgress};
 pub use scroll::Autoscroll;
 pub use spelling::SpellingMarksOutcome;
+pub use tables::TableAtCaret;
 pub use view_state::ViewState;
 pub use zoom::{
     PAGE_VIEW_SCALE, ZOOM_FIT_MIN, ZOOM_MAX, ZOOM_MIN, ZOOM_STEPS, Zoom, step_above, step_below,

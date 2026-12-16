@@ -237,30 +237,51 @@ fn move_rows(
         goal_x.unwrap_or_else(|| start.caret_bounds_on(position.offset, upstream).1.origin.x);
     let mut moved: isize = 0;
     while moved != rows {
+        // In a table the row above or below is not the previous or next
+        // index (`docs/tables-design.md`, 4.6): one row at a time there.
+        let in_table = block.table.is_some();
         if rows > 0 {
             // Whole rows left in this block first, then on.
-            let here = (block.rows.len() - 1 - row_ix) as isize;
+            let here = if in_table {
+                0
+            } else {
+                (block.rows.len() - 1 - row_ix) as isize
+            };
             let step = here.min(rows - moved);
             if step > 0 {
                 row_ix += step as usize;
                 moved += step;
+            } else if let Some(next) = block.vertical_neighbour(row_ix, false, goal_x)
+                && in_table
+            {
+                row_ix = next;
+                moved += 1;
             } else if block_ix + 1 < count {
                 block_ix += 1;
                 block = lay.placed(block_ix)?.layout;
-                row_ix = 0;
+                row_ix = block.entry_row(true, goal_x);
                 moved += 1;
             } else {
                 break;
             }
         } else {
-            let step = (row_ix as isize).min(moved - rows);
+            let step = if in_table {
+                0
+            } else {
+                (row_ix as isize).min(moved - rows)
+            };
             if step > 0 {
                 row_ix -= step as usize;
                 moved -= step;
+            } else if let Some(next) = block.vertical_neighbour(row_ix, true, goal_x)
+                && in_table
+            {
+                row_ix = next;
+                moved -= 1;
             } else if block_ix > 0 {
                 block_ix -= 1;
                 block = lay.placed(block_ix)?.layout;
-                row_ix = block.rows.len() - 1;
+                row_ix = block.entry_row(false, goal_x);
                 moved -= 1;
             } else {
                 break;
@@ -302,24 +323,27 @@ fn rows_within(
     let mut placed = lay.placed(block_ix)?;
     let mut row_ix = placed.layout.row_for_caret(position.offset, upstream);
     let start = placed.row_top(row_ix);
+    // The column a move goes down or up in: in a table the rows are
+    // walked as a vertical move walks them (`move_rows`).
+    let goal_x = placed
+        .layout
+        .caret_bounds_on(position.offset, upstream)
+        .1
+        .origin
+        .x;
     let mut rows: isize = 0;
     loop {
-        if direction > 0 {
-            if row_ix + 1 < placed.layout.rows.len() {
-                row_ix += 1;
-            } else if block_ix + 1 < count {
-                block_ix += 1;
-                placed = lay.placed(block_ix)?;
-                row_ix = 0;
-            } else {
-                break;
-            }
-        } else if row_ix > 0 {
-            row_ix -= 1;
-        } else if block_ix > 0 {
+        let up = direction < 0;
+        if let Some(next) = placed.layout.vertical_neighbour(row_ix, up, goal_x) {
+            row_ix = next;
+        } else if !up && block_ix + 1 < count {
+            block_ix += 1;
+            placed = lay.placed(block_ix)?;
+            row_ix = placed.layout.entry_row(true, goal_x);
+        } else if up && block_ix > 0 {
             block_ix -= 1;
             placed = lay.placed(block_ix)?;
-            row_ix = placed.layout.rows.len() - 1;
+            row_ix = placed.layout.entry_row(false, goal_x);
         } else {
             break;
         }

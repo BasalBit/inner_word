@@ -1066,9 +1066,6 @@ impl DocumentLayout {
     /// preview, the document is not touched: the block is laid out again,
     /// its cells that keep their width taken over, and what comes after it
     /// is placed again.
-    // The drag of a column's border (stage 3 of the design) calls it; until
-    // then only the tests do.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn set_table_preview(
         &mut self,
         preview: Option<(BlockId, Box<[u16]>)>,
@@ -1795,17 +1792,63 @@ impl Placed {
     /// `y`, or that cell's last line where it has fewer lines than the
     /// band's row.
     pub(crate) fn row_at_point(&self, x: Pixels, y: Pixels) -> usize {
-        let Some(table) = &self.layout.table else {
-            return self.row_at(y);
+        match self.table_hit(x, y) {
+            Some(hit) => hit.row,
+            None => self.row_at(y),
+        }
+    }
+
+    /// What of a table is under the point (`x` from the column's left
+    /// edge, `y` in content space), clamped to the table
+    /// (`docs/tables-design.md`, 4.5 and 4.10): the band by `y` (in the
+    /// padding above a row, or above the first band of a sheet, that
+    /// row's band; over the copy of the header row on a later sheet, the
+    /// first band of that sheet), the cell by `x`, and the line of that
+    /// cell in the band, or its last line where it has fewer lines than
+    /// the band's row. `None` for every other block.
+    pub(crate) fn table_hit(&self, x: Pixels, y: Pixels) -> Option<TableHit> {
+        let table = self.layout.table.as_ref()?;
+        let count = table.bands.len();
+        if count == 0 {
+            return None;
+        }
+        let starts = self.segment_starts();
+        let mut header_copy = false;
+        let band = match self
+            .segments()
+            .iter()
+            .enumerate()
+            .find(|(_, segment)| segment.header.is_some_and(|copy| copy <= y && y < segment.top))
+        {
+            Some((ix, _)) => {
+                header_copy = true;
+                starts[ix]
+            }
+            None => {
+                let band = self.band_at(y);
+                let next = band + 1;
+                // The padding above a row, or above a sheet's first band,
+                // belongs to the row below it.
+                let starts_a_box = next < count
+                    && (table.rows[table.bands[next].row as usize].bands.start as usize == next
+                        || starts.contains(&next));
+                if starts_a_box && y >= self.band_top(next) - px(TABLE_PAD_Y) {
+                    next
+                } else {
+                    band
+                }
+            }
         };
-        let band = self.band_at(y);
         let table_row = table.bands[band].row as usize;
-        let Some(cell) = table.cell_at_x(table_row, x) else {
-            return self.row_at(y);
-        };
+        let cell = table.cell_at_x(table_row, x)?;
         let first_band = table.rows[table_row].bands.start as usize;
-        let line = (band - first_band).min(cell.rows.len().saturating_sub(1));
-        cell.rows.start + line
+        let lines = cell.rows.len().max(1);
+        let index = band - first_band;
+        Some(TableHit {
+            row: cell.rows.start + index.min(lines - 1),
+            past_text: index >= lines,
+            header_copy,
+        })
     }
 
     /// The rows between two content-space heights: every row of the bands
@@ -1847,6 +1890,77 @@ impl Placed {
             .table
             .as_ref()
             .map_or(0..0, |table| table.header_rows())
+    }
+
+    /// The boxes of the cells in table rows `rows` and columns `columns`
+    /// of a table, as the selection of cells tints them: x from the
+    /// column's left edge, y in content space, one box per table row and
+    /// sheet (a row that goes on on the next sheet has a box there too;
+    /// the copy of the header row has none). Only the boxes that reach
+    /// into `top..bottom`. Empty for every other block.
+    pub(crate) fn cell_boxes(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        top: Pixels,
+        bottom: Pixels,
+    ) -> Vec<Bounds<Pixels>> {
+        let Some(table) = &self.layout.table else {
+            return Vec::new();
+        };
+        let last_edge = table.edges.len().saturating_sub(1);
+        let (Some(&left), Some(&right)) = (
+            table.edges.get(columns.start.min(last_edge)),
+            table.edges.get(columns.end.min(last_edge)),
+        ) else {
+            return Vec::new();
+        };
+        let starts = self.segment_starts();
+        let pad = px(TABLE_PAD_Y);
+        let mut out = Vec::new();
+        let mut push = |piece: (Pixels, Pixels)| {
+            if piece.1 > top && piece.0 < bottom {
+                out.push(Bounds::new(
+                    point(left, piece.0),
+                    size(right - left, piece.1 - piece.0),
+                ));
+            }
+        };
+        for row in table.rows.get(rows.start..rows.end.min(table.rows.len())).unwrap_or(&[]) {
+            let (first, end) = (row.bands.start as usize, row.bands.end as usize);
+            if end == 0 || self.band_top(end - 1) + self.layout.line_height + pad < top {
+                continue;
+            }
+            if self.band_top(first) - pad > bottom {
+                break;
+            }
+            let mut piece: Option<(Pixels, Pixels)> = None;
+            for band in first..end {
+                let opens = band == first || starts.contains(&band);
+                let closes = band + 1 == end || starts.contains(&(band + 1));
+                let band_top = self.band_top(band);
+                let piece_top = band_top - if opens { pad } else { px(0.) };
+                let piece_bottom = band_top
+                    + self.layout.line_height
+                    + if closes {
+                        table.below_band(band)
+                    } else {
+                        px(0.)
+                    };
+                piece = match piece {
+                    Some((start, _)) if !opens => Some((start, piece_bottom)),
+                    Some(done) => {
+                        push(done);
+                        Some((piece_top, piece_bottom))
+                    }
+                    None => Some((piece_top, piece_bottom)),
+                };
+            }
+            if let Some(done) = piece {
+                push(done);
+            }
+        }
+        out
     }
 
     /// The content-space top of each copy of a table's header row on the
@@ -1944,6 +2058,19 @@ impl Placed {
             bounds.size,
         )
     }
+}
+
+/// What of a table is under a point ([`Placed::table_hit`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TableHit {
+    /// The visual row of the block.
+    pub(crate) row: usize,
+    /// The point is under the last line of a cell that has fewer lines
+    /// than its table row: a click there goes to the cell's end.
+    pub(crate) past_text: bool,
+    /// The point is over the copy of the header row on a later sheet,
+    /// which is no text.
+    pub(crate) header_copy: bool,
 }
 
 /// The layout together with the document it describes: what geometry code

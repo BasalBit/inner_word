@@ -917,26 +917,20 @@ fn a_selection_that_runs_on_past_a_table_goes_on_down_from_its_lowest_band(
             "z stands beside the first line"
         );
         assert!(after.top() > lowest.bottom() + px(2.));
-        // The selection is one shape: the lowest line's tint goes on down to
-        // the paragraph below, over the table's padding and the space
-        // between the two.
+        // The rows it covers are drawn as their cells' boxes (both cells
+        // of the last row, `docs/tables-design.md`, 4.4), and the selection
+        // is one shape: the box goes on down to the paragraph below, over
+        // the table's padding and the space between the two.
         let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
         assert!(
-            editor
-                .painted_selection
-                .iter()
-                .any(|rect| near(rect.top(), lowest.top()) && near(rect.bottom(), after.top())),
+            editor.painted_selection.iter().any(|rect| {
+                rect.top() < lowest.top()
+                    && rect.top() < beside.top()
+                    && near(rect.bottom(), after.top())
+                    && rect.left() <= lowest.left()
+                    && rect.right() > beside.right()
+            }),
             "nothing reaches from {lowest:?} down to {after:?}: {:?}",
-            editor.painted_selection
-        );
-        // The cell beside it is not stretched over the lines of the first.
-        assert!(
-            editor
-                .painted_selection
-                .iter()
-                .filter(|rect| near(rect.top(), beside.top()))
-                .all(|rect| rect.bottom() <= lowest.top() + px(1.)),
-            "{:?}",
             editor.painted_selection
         );
     });

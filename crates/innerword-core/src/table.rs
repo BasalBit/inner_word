@@ -666,6 +666,24 @@ impl Block {
         }
     }
 
+    /// A table as a paragraph of its [`flat text`](Block::flat_text), with
+    /// the table's id, runs and text size, offset for offset; any other block
+    /// as it is. The fallback of whatever reads blocks and has not learned
+    /// tables yet (an exporter, the editor's layout): its text reads as the
+    /// table's flat text and it holds no separator, so none reaches a text
+    /// system or a file.
+    pub fn as_flat_paragraph(&self) -> Cow<'_, Block> {
+        if !self.kind.is_table() {
+            return Cow::Borrowed(self);
+        }
+        let mut b = Block::new(BlockKind::Paragraph);
+        b.id = self.id;
+        b.text = flat_text(&self.text).into_owned();
+        b.runs = self.runs.clone();
+        b.text_size = self.text_size;
+        Cow::Owned(b)
+    }
+
     // ----- crate-private ------------------------------------------------------------
 
     /// Whether replacing `range` (clamped) with `rep` would be done: always,

@@ -326,6 +326,13 @@ fn the_flat_text_of_a_table_has_the_length_of_its_text() {
     assert_eq!(f.to_plain_text(), "a z\tb\nc\t\nx");
     // Any other block's flat text is its text.
     assert_eq!(doc.blocks()[0].flat_text(), "Before");
+    // As a paragraph: the same text, runs and id, and a sound block.
+    let flat = b.as_flat_paragraph();
+    assert_eq!(flat.kind(), &BlockKind::Paragraph);
+    assert_eq!(flat.text(), b.flat_text());
+    assert_eq!(flat.id(), b.id());
+    flat.check().unwrap();
+    assert_eq!(&*doc.blocks()[0].as_flat_paragraph(), &doc.blocks()[0]);
 }
 
 #[test]

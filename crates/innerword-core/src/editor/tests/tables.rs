@@ -110,13 +110,26 @@ fn typed_pasted_and_imported_text_never_makes_a_separator() {
 #[test]
 fn removing_text_across_cells_keeps_the_shape() {
     let mut e = ed(vec![table(&[&["Item", "Price"], &["Ink", "12"]])]);
-    assert_eq!(e.document().blocks()[0].text(), "Item\u{1F}Price\u{1E}Ink\u{1F}12");
-    // From inside the first cell to inside the last.
+    assert_eq!(
+        e.document().blocks()[0].text(),
+        "Item\u{1F}Price\u{1E}Ink\u{1F}12"
+    );
+    // From inside the first cell to inside the last: the rectangle of
+    // every cell, each cell emptied whole, the caret in the first.
     let from = at(&e, 0, 0, 0, 2);
     let to = at(&e, 0, 1, 1, 1);
     assert!(e.delete_range(TextRange::new(from, to)));
-    assert_eq!(cells(&e, 0), owned(&[&["It", ""], &["", "2"]]));
-    assert_eq!(e.selection(), Selection::caret(from));
+    assert_eq!(cells(&e, 0), owned(&[&["", ""], &["", ""]]));
+    assert_eq!(e.selection(), Selection::caret(p(0, 0)));
+    sound(&e);
+    e.undo();
+    // Down one column: that column's cells and nothing of the other one,
+    // although the bytes between the two ends run through it.
+    let from = at(&e, 0, 0, 1, 1);
+    let to = at(&e, 0, 1, 1, 1);
+    assert!(e.delete_range(TextRange::new(from, to)));
+    assert_eq!(cells(&e, 0), owned(&[&["Item", ""], &["Ink", ""]]));
+    assert_eq!(e.selection(), Selection::caret(at(&e, 0, 0, 1, 0)));
     sound(&e);
     // The whole text of the block: every cell emptied, the shape kept.
     let len = e.document().blocks()[0].len();
@@ -164,6 +177,103 @@ fn removing_text_across_cells_keeps_the_shape() {
 }
 
 #[test]
+fn a_cut_across_cells_removes_exactly_what_it_copies() {
+    let three = || {
+        table(&[
+            &["a0", "b0", "c0"],
+            &["a1", "b1", "c1"],
+            &["a2", "b2", "c2"],
+        ])
+    };
+    let mut e = ed(vec![three()]);
+    let all = owned(&[
+        &["a0", "b0", "c0"],
+        &["a1", "b1", "c1"],
+        &["a2", "b2", "c2"],
+    ]);
+    // Down the first column: the bytes between the two ends run through
+    // b0, c0, b1 and c1, which are neither copied nor removed.
+    e.set_selection(Selection::new(at(&e, 0, 0, 0, 1), at(&e, 0, 2, 0, 1)));
+    let f = e.cut();
+    assert_eq!(f.to_plain_text(), "a0\na1\na2");
+    assert_eq!(
+        cells(&e, 0),
+        owned(&[&["", "b0", "c0"], &["", "b1", "c1"], &["", "b2", "c2"]])
+    );
+    assert_eq!(e.selection(), Selection::caret(p(0, 0)));
+    sound(&e);
+    e.undo();
+    assert_eq!(cells(&e, 0), all);
+    // A rectangle in the middle, and the copy of it is that rectangle.
+    e.set_selection(Selection::new(at(&e, 0, 1, 2, 1), at(&e, 0, 0, 1, 0)));
+    let f = e.cut();
+    assert_eq!(f.to_plain_text(), "b0\tc0\nb1\tc1");
+    assert_eq!(
+        cells(&e, 0),
+        owned(&[&["a0", "", ""], &["a1", "", ""], &["a2", "b2", "c2"]])
+    );
+    assert_eq!(e.selection(), Selection::caret(at(&e, 0, 0, 1, 0)));
+    sound(&e);
+    e.undo();
+    // Typing over cells empties the same rectangle and types into its
+    // first cell.
+    e.set_selection(Selection::new(at(&e, 0, 0, 1, 1), at(&e, 0, 1, 2, 1)));
+    e.insert_text("x");
+    assert_eq!(
+        cells(&e, 0),
+        owned(&[&["a0", "x", ""], &["a1", "", ""], &["a2", "b2", "c2"]])
+    );
+    sound(&e);
+    e.undo();
+    assert_eq!(cells(&e, 0), all);
+}
+
+#[test]
+fn a_style_over_cells_toggles_off_again() {
+    let mut e = ed(vec![table(&[&["one", "two"]])]);
+    let len = e.document().blocks()[0].len();
+    e.set_selection(Selection::new(p(0, 0), p(0, len)));
+    let bold_at = |e: &EditorState, i: usize| e.document().blocks()[0].attrs_at(i).unwrap().bold;
+    assert!(e.toggle_bold());
+    assert!(bold_at(&e, 0) && bold_at(&e, len - 1));
+    assert_eq!(e.format_state().bold, Toggle::On);
+    // The separator keeps the default attributes, and it does not make
+    // the cells count as "not all bold".
+    assert!(e.toggle_bold());
+    assert!(!bold_at(&e, 0) && !bold_at(&e, len - 1));
+    sound(&e);
+}
+
+#[test]
+fn a_picture_pasted_in_a_cell_goes_below_the_table() {
+    let pic = || {
+        Block::image(crate::block::Image::new(
+            crate::block::ImageId::from_bytes([7; 16]),
+            (800, 600),
+            72,
+        ))
+    };
+    let mut e = ed(vec![table(&[&["a", "b"]]), para("after")]);
+    // A picture alone: below the table, the caret on it, the cells as
+    // they were.
+    e.set_caret(at(&e, 0, 0, 0, 1));
+    assert!(e.paste(&Fragment::new(vec![pic()])));
+    assert_eq!(e.document().blocks().len(), 3);
+    assert!(e.document().blocks()[1].as_image().is_some());
+    assert_eq!(cells(&e, 0), owned(&[&["a", "b"]]));
+    assert_eq!(e.selection(), Selection::caret(p(1, 0)));
+    sound(&e);
+    e.undo();
+    // Text and a picture: the text into the cell, the picture below.
+    e.set_caret(at(&e, 0, 0, 0, 1));
+    assert!(e.paste(&Fragment::new(vec![para("x"), pic(), para("y")])));
+    assert_eq!(cells(&e, 0), owned(&[&["ax\ny", "b"]]));
+    assert!(e.document().blocks()[1].as_image().is_some());
+    assert_eq!(e.document().blocks()[2].text(), "after");
+    sound(&e);
+}
+
+#[test]
 fn formatting_never_lands_on_a_separator() {
     let mut e = ed(vec![table(&[&["one", "two"], &["three", "four"]])]);
     let len = e.document().blocks()[0].len();
@@ -179,7 +289,10 @@ fn formatting_never_lands_on_a_separator() {
         if crate::table::is_separator(c) {
             assert_eq!(*a, InlineAttrs::default(), "the separator at {i}");
         } else if (1..len - 1).contains(&i) {
-            assert!(a.bold && a.link.is_some() && a.comments.contains(&id), "{i}");
+            assert!(
+                a.bold && a.link.is_some() && a.comments.contains(&id),
+                "{i}"
+            );
         }
     }
     // The comment is anchored in each cell's text: one range per cell.
@@ -191,7 +304,9 @@ fn formatting_never_lands_on_a_separator() {
 
 #[test]
 fn a_replacement_across_cells_that_lines_up_keeps_each_cell_and_its_formatting() {
-    let ink = Block::paragraph("").with_span("i", bold()).with_span("nk", InlineAttrs::default());
+    let ink = Block::paragraph("")
+        .with_span("i", bold())
+        .with_span("nk", InlineAttrs::default());
     let mut e = ed(vec![Block::table_with_cells(
         Table::new(2, false),
         vec![
@@ -321,7 +436,10 @@ fn the_flat_text_of_a_table_has_the_length_of_its_text() {
     assert!(flat[doc.flat_offset(pos)..].starts_with("c\t\nAfter"));
     assert_eq!(doc.position_from_flat(doc.flat_offset(pos)), pos);
     // The text between two positions and the clipboard's text.
-    assert_eq!(doc.text_in(TextRange::new(p(0, 3), p(2, 2))), "ore\na z\tb\nc\t\nAf");
+    assert_eq!(
+        doc.text_in(TextRange::new(p(0, 3), p(2, 2))),
+        "ore\na z\tb\nc\t\nAf"
+    );
     let f = Fragment::new(vec![doc.blocks()[1].clone(), para("x")]);
     assert_eq!(f.to_plain_text(), "a z\tb\nc\t\nx");
     // Any other block's flat text is its text.
@@ -368,8 +486,14 @@ fn a_table_counts_its_words_and_not_its_separators() {
     let d = Document::from_blocks(vec![Block::table(3, 4, true)]);
     assert_eq!(d.stats(), crate::Stats::default());
     // A separator is a word's edge for the engine's classes too.
-    assert_eq!(crate::text::char_class(CELL_END), crate::text::CharClass::Space);
-    assert_eq!(crate::text::char_class(ROW_END), crate::text::CharClass::Space);
+    assert_eq!(
+        crate::text::char_class(CELL_END),
+        crate::text::CharClass::Space
+    );
+    assert_eq!(
+        crate::text::char_class(ROW_END),
+        crate::text::CharClass::Space
+    );
 }
 
 #[test]
@@ -402,29 +526,65 @@ fn left_and_right_cross_a_cell_edge_in_one_step() {
     let t = &d.blocks()[1];
     let c = |row, column| t.cell_range(Cell::new(row, column)).unwrap();
     // Left from a cell's start: the end of the cell before, in one step.
-    assert_eq!(d.moved(p(1, c(0, 1).start), Movement::Left), p(1, c(0, 0).end));
-    assert_eq!(d.moved(p(1, c(1, 0).start), Movement::Left), p(1, c(0, 1).end));
+    assert_eq!(
+        d.moved(p(1, c(0, 1).start), Movement::Left),
+        p(1, c(0, 0).end)
+    );
+    assert_eq!(
+        d.moved(p(1, c(1, 0).start), Movement::Left),
+        p(1, c(0, 1).end)
+    );
     // Right from a cell's end: the start of the next.
-    assert_eq!(d.moved(p(1, c(0, 0).end), Movement::Right), p(1, c(0, 1).start));
-    assert_eq!(d.moved(p(1, c(0, 1).end), Movement::Right), p(1, c(1, 0).start));
+    assert_eq!(
+        d.moved(p(1, c(0, 0).end), Movement::Right),
+        p(1, c(0, 1).start)
+    );
+    assert_eq!(
+        d.moved(p(1, c(0, 1).end), Movement::Right),
+        p(1, c(1, 0).start)
+    );
     // Into and out of the table as into and out of a block.
     assert_eq!(d.moved(p(0, 1), Movement::Right), p(1, 0));
     assert_eq!(d.moved(p(1, t.len()), Movement::Right), p(2, 0));
     assert_eq!(d.moved(p(2, 0), Movement::Left), p(1, t.len()));
     // Through an empty cell in one step each.
-    assert_eq!(d.moved(p(1, c(1, 1).start), Movement::Left), p(1, c(1, 0).end));
+    assert_eq!(
+        d.moved(p(1, c(1, 1).start), Movement::Left),
+        p(1, c(1, 0).end)
+    );
     // Word moves go by cell: no word runs across an edge, and where a
     // cell has no word left the move goes on into the next cell.
-    assert_eq!(d.moved(p(1, c(0, 0).start), Movement::WordRight), p(1, c(0, 0).end));
-    assert_eq!(d.moved(p(1, c(0, 0).end), Movement::WordRight), p(1, c(0, 1).end));
-    assert_eq!(d.moved(p(1, c(0, 1).end), Movement::WordRight), p(1, c(1, 0).start + 1));
+    assert_eq!(
+        d.moved(p(1, c(0, 0).start), Movement::WordRight),
+        p(1, c(0, 0).end)
+    );
+    assert_eq!(
+        d.moved(p(1, c(0, 0).end), Movement::WordRight),
+        p(1, c(0, 1).end)
+    );
+    assert_eq!(
+        d.moved(p(1, c(0, 1).end), Movement::WordRight),
+        p(1, c(1, 0).start + 1)
+    );
     assert_eq!(d.moved(p(1, c(1, 0).end), Movement::WordRight), p(2, 1));
-    assert_eq!(d.moved(p(1, c(0, 1).start), Movement::WordLeft), p(1, c(0, 0).start));
-    assert_eq!(d.moved(p(1, c(1, 1).start), Movement::WordLeft), p(1, c(1, 0).start + 2));
+    assert_eq!(
+        d.moved(p(1, c(0, 1).start), Movement::WordLeft),
+        p(1, c(0, 0).start)
+    );
+    assert_eq!(
+        d.moved(p(1, c(1, 1).start), Movement::WordLeft),
+        p(1, c(1, 0).start + 2)
+    );
     assert_eq!(d.moved(p(1, 0), Movement::WordLeft), p(0, 0));
     // Line moves stay in the cell.
-    assert_eq!(d.moved(p(1, c(0, 1).start + 1), Movement::LineStart), p(1, c(0, 1).start));
-    assert_eq!(d.moved(p(1, c(0, 1).start + 1), Movement::LineEnd), p(1, c(0, 1).end));
+    assert_eq!(
+        d.moved(p(1, c(0, 1).start + 1), Movement::LineStart),
+        p(1, c(0, 1).start)
+    );
+    assert_eq!(
+        d.moved(p(1, c(0, 1).start + 1), Movement::LineEnd),
+        p(1, c(0, 1).end)
+    );
     // The engine moves the caret the same way.
     let mut e = EditorState::new(d.clone());
     e.set_caret(p(1, c(1, 0).start));
@@ -438,7 +598,7 @@ fn left_and_right_cross_a_cell_edge_in_one_step() {
 fn a_fragment_of_one_table_is_not_inline() {
     let t = table(&[&["a", "b"]]);
     assert!(!Fragment::new(vec![t.clone()]).is_inline());
-    assert!(!t.kind().stands_apart() == false);
+    assert!(t.kind().stands_apart());
     assert!(Fragment::new(vec![para("x")]).is_inline());
     assert!(!Fragment::new(vec![Block::new(BlockKind::Divider)]).is_inline());
     // Pasted into the middle of a paragraph it goes in as a block of its
@@ -494,7 +654,8 @@ fn no_merge_split_or_slice_reaches_into_a_table() {
     sound(&e);
 
     // The split of the caret's block: never with the caret in a table, a
-    // paste there goes into the cell as running text.
+    // paste there goes into the cell as running text (and a void block
+    // below the table).
     let mut e = ed(vec![t()]);
     e.set_caret(end_of(&e, 0, 0, 0));
     e.paste(&Fragment::new(vec![
@@ -503,10 +664,14 @@ fn no_merge_split_or_slice_reaches_into_a_table() {
         Block::new(BlockKind::Divider),
         table(&[&["p", "q"]]),
     ]));
-    assert_eq!(e.document().block_count(), 1);
-    assert_eq!(cells(&e, 0), owned(&[&["a1xy\nh\np q", "b1"], &["a2", "b2"]]));
+    assert_eq!(e.document().block_count(), 2);
+    assert_eq!(e.document().blocks()[1].kind(), &BlockKind::Divider);
+    assert_eq!(
+        cells(&e, 0),
+        owned(&[&["a1xy\nh\np q", "b1"], &["a2", "b2"]])
+    );
     assert!(e.document().blocks()[0].attrs_at(3).unwrap().bold);
-    assert_eq!(e.selection(), Selection::caret(end_of(&e, 0, 0, 0)));
+    assert_eq!(e.selection(), Selection::caret(p(1, 0)));
     sound(&e);
 
     // The paste's last block: a table last is placed as a void block is,
@@ -624,7 +789,10 @@ fn no_merge_split_or_slice_reaches_into_a_table() {
     let mut e = ed(vec![para("above"), t(), para("below")]);
     e.set_caret(p(2, 0));
     assert!(!e.backspace());
-    assert_eq!(e.selection(), Selection::caret(p(1, e.document().blocks()[1].len())));
+    assert_eq!(
+        e.selection(),
+        Selection::caret(p(1, e.document().blocks()[1].len()))
+    );
     e.set_caret(p(0, 5));
     assert!(!e.delete_forward());
     assert_eq!(e.selection(), Selection::caret(p(1, 0)));
@@ -634,7 +802,10 @@ fn no_merge_split_or_slice_reaches_into_a_table() {
     e.set_caret(p(1, 0));
     assert!(e.backspace());
     assert_eq!(e.document().block_count(), 1);
-    assert_eq!(e.selection(), Selection::caret(p(0, e.document().blocks()[0].len())));
+    assert_eq!(
+        e.selection(),
+        Selection::caret(p(0, e.document().blocks()[0].len()))
+    );
     sound(&e);
 
     // `delete_forward`'s removal of an empty block above text: Delete in an
@@ -717,7 +888,10 @@ fn no_merge_split_or_slice_reaches_into_a_table() {
 fn the_shape_changes_keep_every_invariant_and_every_cells_text() {
     let mut b = table(&[&["a", "b"], &["c", "d"]]);
     assert_eq!(b.insert_rows(1, 2), 2);
-    assert_eq!(grid(&b), owned(&[&["a", "b"], &["", ""], &["", ""], &["c", "d"]]));
+    assert_eq!(
+        grid(&b),
+        owned(&[&["a", "b"], &["", ""], &["", ""], &["c", "d"]])
+    );
     assert!(b.remove_rows(1..3));
     assert!(!b.remove_rows(0..2), "never the last row");
     assert_eq!(b.insert_columns(1, 1), 1);
@@ -746,7 +920,10 @@ fn the_shape_changes_keep_every_invariant_and_every_cells_text() {
     // Alignment and the header row.
     assert!(b.set_column_align(1..2, Alignment::Right));
     b.set_column_align(0..1, Alignment::Justify);
-    assert_eq!(b.as_table().unwrap().aligns(), &[Alignment::Left, Alignment::Right]);
+    assert_eq!(
+        b.as_table().unwrap().aligns(),
+        &[Alignment::Left, Alignment::Right]
+    );
     assert!(b.set_header(true));
     assert!(!b.set_header(true));
     b.check().unwrap();
@@ -754,10 +931,7 @@ fn the_shape_changes_keep_every_invariant_and_every_cells_text() {
     let mut b = table(&[&["a", "b"]]);
     assert!(b.fill_cells(
         Cell::new(0, 1),
-        vec![
-            vec![para("x"), para("y")],
-            vec![para("z")],
-        ],
+        vec![vec![para("x"), para("y")], vec![para("z")],],
     ));
     assert_eq!(grid(&b), owned(&[&["a", "x", "y"], &["", "z", ""]]));
     b.check().unwrap();

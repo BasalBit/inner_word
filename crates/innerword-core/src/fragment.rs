@@ -135,9 +135,7 @@ impl Document {
         if s.block == e.block {
             let b = &self.blocks[s.block];
             blocks.extend(match (b.cell_at(s.offset), b.cell_at(e.offset)) {
-                (Some((a, _)), Some((z, _))) if a != z => {
-                    b.sub_table(&CellRect::spanning(a, z))
-                }
+                (Some((a, _)), Some((z, _))) if a != z => b.sub_table(&CellRect::spanning(a, z)),
                 _ => Some(b.slice(s.offset..e.offset)),
             });
         } else {

@@ -17,8 +17,8 @@ use std::collections::HashMap;
 
 use innerword_core::{
     Alignment, Block, BlockId, BlockKind, CommentId, Document, EditorOptions, EditorState,
-    Fragment, Highlight, Image, Table, ImageId, ImageWidth, InlineAttrs, InlineStyle, Movement, Position,
-    Rgb, SearchOptions, Selection, TextRange,
+    Fragment, Highlight, Image, ImageId, ImageWidth, InlineAttrs, InlineStyle, Movement, Position,
+    Rgb, SearchOptions, Selection, Table, TextRange,
 };
 
 /// xorshift64*: small, deterministic, good enough for test generation.

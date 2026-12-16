@@ -459,10 +459,13 @@ impl Piece {
             return;
         }
         if !self.is_empty() {
-            self.push(" ", &[Run {
-                len: 1,
-                attrs: InlineAttrs::default(),
-            }]);
+            self.push(
+                " ",
+                &[Run {
+                    len: 1,
+                    attrs: InlineAttrs::default(),
+                }],
+            );
         }
         self.push(&other.text, &other.runs);
     }
@@ -528,7 +531,8 @@ impl Block {
     /// set.
     pub fn table(rows: usize, columns: usize, header: bool) -> Block {
         let table = Table::new(columns, header);
-        let grid = vec![vec![Block::new(BlockKind::Paragraph); table.columns()]; rows.clamp(1, MAX_ROWS)];
+        let grid =
+            vec![vec![Block::new(BlockKind::Paragraph); table.columns()]; rows.clamp(1, MAX_ROWS)];
         Block::table_with_cells(table, grid)
     }
 
@@ -727,7 +731,12 @@ impl Block {
             .into_iter()
             .skip(rows.start)
             .take(rows.len())
-            .map(|row| row.into_iter().skip(columns.start).take(columns.len()).collect())
+            .map(|row| {
+                row.into_iter()
+                    .skip(columns.start)
+                    .take(columns.len())
+                    .collect()
+            })
             .collect();
         let widths = table.widths.as_ref().map(|w| {
             let raw: Vec<Option<f64>> = w[columns.clone()]
@@ -856,12 +865,12 @@ impl Block {
             return Ok(());
         };
         let id = self.id;
-        if !self
-            .text
-            .chars()
-            .all(|c| is_separator(c) || (c != '\t' && matches!(text::normalize_char(c), text::CharFix::Keep)))
-        {
-            return Err(format!("block {id}: table text holds a tab or a control character"));
+        if !self.text.chars().all(|c| {
+            is_separator(c) || (c != '\t' && matches!(text::normalize_char(c), text::CharFix::Keep))
+        }) {
+            return Err(format!(
+                "block {id}: table text holds a tab or a control character"
+            ));
         }
         let columns = table.columns();
         if !(1..=MAX_COLUMNS).contains(&columns) {
@@ -886,7 +895,9 @@ impl Block {
             if is_separator(c)
                 && runs::attrs_at(&self.runs, i).is_some_and(|a| *a != InlineAttrs::default())
             {
-                return Err(format!("block {id}: a separator of the table carries attributes"));
+                return Err(format!(
+                    "block {id}: a separator of the table carries attributes"
+                ));
             }
         }
         if table.aligns.contains(&Alignment::Justify) {
@@ -895,7 +906,9 @@ impl Block {
         if let Some(w) = &table.widths
             && !widths_are_valid(w, columns)
         {
-            return Err(format!("block {id}: the table's column widths are not valid"));
+            return Err(format!(
+                "block {id}: the table's column widths are not valid"
+            ));
         }
         if self.alignment != Alignment::Left || self.indent != 0 {
             return Err(format!("block {id}: a table has an alignment or an indent"));
@@ -907,6 +920,26 @@ impl Block {
     pub(crate) fn remove_in_table(&mut self, s: usize, e: usize) {
         let pieces = self.cell_pieces(s..e);
         for r in pieces.into_iter().rev() {
+            self.text.replace_range(r.clone(), "");
+            runs::remove(&mut self.runs, r);
+        }
+        self.mark_dirty();
+    }
+
+    /// Empties every cell of `rect` (clamped to the table), keeping its
+    /// shape and every separator: what a deletion across cells of one table
+    /// does (each covered cell whole, the cells outside the rectangle left
+    /// alone, so a cut removes exactly what its copy took).
+    pub(crate) fn empty_cells(&mut self, rect: &CellRect) {
+        let covered: Vec<Range<usize>> = self
+            .cells()
+            .filter(|(c, r)| rect.contains(*c) && !r.is_empty())
+            .map(|(_, r)| r)
+            .collect();
+        if covered.is_empty() {
+            return;
+        }
+        for r in covered.into_iter().rev() {
             self.text.replace_range(r.clone(), "");
             runs::remove(&mut self.runs, r);
         }
@@ -951,7 +984,6 @@ impl Block {
         self.mark_dirty();
         true
     }
-
 }
 
 /// The shape changes of a table. Each rebuilds the text and the runs
@@ -979,7 +1011,10 @@ impl Block {
             return 0;
         }
         let at = at.min(grid.len());
-        grid.splice(at..at, std::iter::repeat_n(vec![Piece::default(); columns], count));
+        grid.splice(
+            at..at,
+            std::iter::repeat_n(vec![Piece::default(); columns], count),
+        );
         self.compose(grid);
         count
     }

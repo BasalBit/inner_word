@@ -744,7 +744,8 @@ impl EditorState {
     }
 
     /// Byte ranges of the selection in every touched non-void block, in
-    /// order; code blocks are included only with `include_code`.
+    /// order (in a table one for each cell piece, never a separator); code
+    /// blocks are included only with `include_code`.
     pub(crate) fn selected_ranges(&self, include_code: bool) -> Vec<(usize, Range<usize>)> {
         let r = self.selection.range();
         let mut out = Vec::new();
@@ -763,9 +764,10 @@ impl EditorState {
             } else {
                 b.len()
             };
-            if from < to {
-                out.push((i, from..to));
-            }
+            // In a table, the part of each cell the range covers, never a
+            // separator (which keeps the default attributes): so "is all of
+            // it bold" reads the cells' text only.
+            out.extend(b.cell_pieces(from..to).into_iter().map(|r| (i, r)));
         }
         out
     }

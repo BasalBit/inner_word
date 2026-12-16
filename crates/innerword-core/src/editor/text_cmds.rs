@@ -457,9 +457,27 @@ impl EditorState {
     /// from its first row to the end's row) and keeps its shape, and the
     /// rest of the range is deleted without being merged into it. The
     /// caret then goes to the first emptied cell when the range starts in
-    /// a table.
+    /// a table. With both ends in one table, in two cells, the rectangle of
+    /// cells between them is emptied (each cell whole, nothing outside it:
+    /// what [`Document::fragment`](crate::document::Document::fragment)
+    /// copies), and the caret goes to its first cell.
     pub(crate) fn delete_range_impl(&mut self, s: Position, e: Position) -> Position {
         if s.block == e.block {
+            let b = &self.doc.blocks[s.block];
+            if let (Some((a, _)), Some((z, _))) = (b.cell_at(s.offset), b.cell_at(e.offset))
+                && a != z
+            {
+                // Two cells of one table: the rectangle of cells between
+                // them is emptied, each cell whole and nothing outside it,
+                // as a copy takes it; the caret to its first cell.
+                let rect = crate::table::CellRect::spanning(a, z);
+                let first = crate::table::Cell::new(rect.rows.start, rect.columns.start);
+                self.update_block(s.block, |b| b.empty_cells(&rect));
+                let at = self.doc.blocks[s.block]
+                    .cell_range(first)
+                    .map_or(s.offset, |r| r.start);
+                return Position::new(s.block, at);
+            }
             if s.offset < e.offset {
                 // In a table, `Block::remove` keeps every separator.
                 self.update_block(s.block, |b| b.remove(s.offset..e.offset));
@@ -627,8 +645,8 @@ impl EditorState {
     /// Never a block that stands apart: its callers ask first (a debug build
     /// asserts it), and were one ever asked, nothing is merged.
     fn merge_with_next(&mut self, i: usize) {
-        let stands_apart = self.doc.blocks[i].kind.stands_apart()
-            || self.doc.blocks[i + 1].kind.stands_apart();
+        let stands_apart =
+            self.doc.blocks[i].kind.stands_apart() || self.doc.blocks[i + 1].kind.stands_apart();
         debug_assert!(!stands_apart, "a merge reached a block that stands apart");
         if stands_apart {
             return;
@@ -705,7 +723,11 @@ impl EditorState {
         if self.doc.blocks[from].is_empty() {
             return self.edit(EditKind::Other, |ed| {
                 ed.splice(from, 1, Vec::new());
-                let block = if to.block > from { to.block - 1 } else { to.block };
+                let block = if to.block > from {
+                    to.block - 1
+                } else {
+                    to.block
+                };
                 ed.caret_to(Position::new(block, to.offset));
             });
         }
@@ -872,7 +894,8 @@ impl EditorState {
         }
         let pos = self.selection.head;
         let b = &self.doc.blocks[pos.block];
-        if b.is_void() || pos.offset >= b.len() || (b.kind.is_table() && at_cell_end(b, pos.offset)) {
+        if b.is_void() || pos.offset >= b.len() || (b.kind.is_table() && at_cell_end(b, pos.offset))
+        {
             return self.delete_forward();
         }
         // Never past the end of the cell.

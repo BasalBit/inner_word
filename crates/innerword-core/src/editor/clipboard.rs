@@ -80,7 +80,8 @@ impl EditorState {
     ///   that is one table goes in as a block of its own.
     /// - Into a table: the fragment goes into the caret's cell as running
     ///   text (several blocks joined by line breaks, a table's cells by
-    ///   spaces; void blocks left out), formatting kept.
+    ///   spaces), formatting kept; void blocks (a picture, a divider) go
+    ///   below the table, the caret onto the last of them.
     ///
     /// Comment anchors in the fragment are dropped. The caret ends after the
     /// pasted content.
@@ -100,8 +101,10 @@ impl EditorState {
         self.pending = None;
         let target = &self.doc.blocks[pos.block];
         if target.kind.is_table() {
+            let (voids, texts): (Vec<Block>, Vec<Block>) =
+                blocks.into_iter().partition(|b| b.is_void());
             let mut running = Block::new(crate::block::BlockKind::Paragraph);
-            for b in blocks.iter().filter(|b| !b.is_void()) {
+            for b in &texts {
                 if !running.text.is_empty() {
                     let at = running.len();
                     running.insert(at, "\n", &crate::attrs::InlineAttrs::default());
@@ -112,6 +115,14 @@ impl EditorState {
             self.update_block(pos.block, |b| b.insert_content(pos.offset, &running));
             let after = self.doc.blocks[pos.block].len();
             self.caret_to(Position::new(pos.block, pos.offset + after - before));
+            if !voids.is_empty() {
+                // A picture (or a divider) cannot go into a cell: it goes
+                // below the table, as a picture inserted there does, and
+                // the caret onto the last of them.
+                let last = pos.block + voids.len();
+                self.splice(pos.block + 1, 0, voids);
+                self.caret_to(Position::new(last, 0));
+            }
             return;
         }
         if target.kind.is_code() {

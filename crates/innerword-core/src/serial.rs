@@ -98,7 +98,9 @@
 //! not summing to 1000 are rescaled; a short row is padded with empty
 //! cells, a long one (or one past [`MAX_COLUMNS`](crate::table::MAX_COLUMNS))
 //! has its extra cells' text joined to its last cell with a space between;
-//! a cell that is a string is its text; a tab in a cell is a space and a
+//! a cell that is a string is its text, and a cell that is another value
+//! keeps what text it holds (a number or `true` as written, an array's
+//! texts joined with a space); a tab in a cell is a space and a
 //! separator in it is dropped as any control character is. More than
 //! [`MAX_ROWS`](crate::table::MAX_ROWS) rows are kept.
 //!
@@ -121,11 +123,11 @@ use crate::block::{Alignment, Block, BlockId, BlockKind, Image, ImageId, ImageWi
 use crate::comments::{CommentThread, Reply, ReplyId};
 use crate::document::Document;
 use crate::fragment::Fragment;
-use crate::table::{MAX_COLUMNS, Table};
 use crate::runs::{self, Run};
 use crate::settings::{
     DocumentSettings, Margins, Orientation, PageSetup, PaperSize, SpellingLanguage, Typography,
 };
+use crate::table::{MAX_COLUMNS, Table};
 
 /// The `"format"` tag of serialised documents. It and [`FRAGMENT_FORMAT`] keep the
 /// app's old name on purpose: every stored document carries them, so a rename would
@@ -810,17 +812,43 @@ fn parse_text_and_runs(o: &Map<String, Value>) -> Block {
 }
 
 /// A cell of a stored table: an object with `text` and `runs`, or a
-/// string that is its text; anything else is an empty cell. Repaired as a
-/// block's text is (a separator in it dropped as any control character).
+/// string that is its text. Anything else that holds text keeps it (a
+/// number or `true` as it is written, an array's texts joined with a
+/// space, an object whose `text` is not a string by that value); `null`
+/// and an object without `text` are an empty cell. Repaired as a block's
+/// text is (a separator in it dropped as any control character).
 fn parse_cell(v: &Value) -> Block {
     let mut cell = match v {
-        Value::Object(o) => parse_text_and_runs(o),
-        Value::String(text) => Block::paragraph(text),
-        _ => Block::new(BlockKind::Paragraph),
+        Value::Object(o) => match o.get("text") {
+            None | Some(Value::String(_)) => parse_text_and_runs(o),
+            Some(other) => Block::paragraph(&loose_text(other)),
+        },
+        Value::Null => Block::new(BlockKind::Paragraph),
+        other => Block::paragraph(&loose_text(other)),
     };
     // A paragraph is repaired into itself; nothing is split off.
     let _ = cell.repair();
     cell
+}
+
+/// The text a value that is not a cell's string holds: a string itself, a
+/// number or a boolean as JSON writes it, an array's texts joined with a
+/// space, an object's `text`, `null` nothing. So no text in a damaged cell
+/// is lost.
+fn loose_text(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::Array(a) => a
+            .iter()
+            .map(loose_text)
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+        Value::Object(o) => o.get("text").map(loose_text).unwrap_or_default(),
+    }
 }
 
 /// A table block, read leniently (see the module documentation): no cell's
@@ -861,7 +889,12 @@ fn parse_table(o: &Map<String, Value>) -> Block {
         }
     }
     let raw: Vec<Option<f64>> = (0..n)
-        .map(|c| columns.get(c).and_then(|col| col.get("width")).and_then(Value::as_f64))
+        .map(|c| {
+            columns
+                .get(c)
+                .and_then(|col| col.get("width"))
+                .and_then(Value::as_f64)
+        })
         .collect();
     if raw.iter().any(Option::is_some) {
         table.set_raw_widths(&raw);
@@ -874,8 +907,7 @@ fn parse_table(o: &Map<String, Value>) -> Block {
 }
 
 /// An empty JSON object, for a column that is not one.
-static EMPTY_OBJECT: std::sync::LazyLock<Map<String, Value>> =
-    std::sync::LazyLock::new(Map::new);
+static EMPTY_OBJECT: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::new(Map::new);
 
 fn parse_run(v: &Value) -> Option<Run> {
     let o = v.as_object()?;
@@ -1622,7 +1654,9 @@ mod tests {
         // An empty table: every cell `{}`.
         let empty = Document::from_blocks(vec![Block::table(2, 2, false)]);
         assert!(
-            empty.to_json().contains(r#""columns":[{},{}],"rows":[[{},{}],[{},{}]]"#),
+            empty
+                .to_json()
+                .contains(r#""columns":[{},{}],"rows":[[{},{}],[{},{}]]"#),
             "{}",
             empty.to_json()
         );
@@ -1657,7 +1691,9 @@ mod tests {
         b.set_column_widths(Some(&[200, 300, 500]));
         let json = Document::from_blocks(vec![b]).to_json();
         assert!(
-            json.contains(r#""columns":[{"width":200},{"width":300},{"width":500,"align":"center"}]"#),
+            json.contains(
+                r#""columns":[{"width":200},{"width":300},{"width":500,"align":"center"}]"#
+            ),
             "{json}"
         );
     }
@@ -1727,7 +1763,8 @@ mod tests {
         let read = |block: &str| {
             let d = Document::from_json(&format!(r#"{{"version":3,"blocks":[{block}]}}"#))
                 .unwrap_or_else(|e| panic!("{block}: {e}"));
-            d.check_invariants().unwrap_or_else(|e| panic!("{block}: {e}"));
+            d.check_invariants()
+                .unwrap_or_else(|e| panic!("{block}: {e}"));
             let b = d.blocks()[0].clone();
             assert!(b.is_table(), "{block}");
             // What is read is written back as read.
@@ -1750,8 +1787,12 @@ mod tests {
                 .collect()
         };
         // Short rows are padded with empty cells.
-        let b = read(r#"{"type":"table","columns":[{},{},{}],"rows":[["a"],["b","c"],["d","e","f"]]}"#);
-        assert_eq!(grid(&b), rows(&[&["a", "", ""], &["b", "c", ""], &["d", "e", "f"]]));
+        let b =
+            read(r#"{"type":"table","columns":[{},{},{}],"rows":[["a"],["b","c"],["d","e","f"]]}"#);
+        assert_eq!(
+            grid(&b),
+            rows(&[&["a", "", ""], &["b", "c", ""], &["d", "e", "f"]])
+        );
         // Long rows: the extra cells' text joined to the last cell.
         let b = read(r#"{"type":"table","columns":[{},{}],"rows":[["a","b","c","d"],["e"]]}"#);
         assert_eq!(grid(&b), rows(&[&["a", "b c d"], &["e", ""]]));
@@ -1775,40 +1816,62 @@ mod tests {
         // rounding's remainder goes to the last column.
         assert_eq!(&*w, &[428, 285, 287]);
         // Widths not summing to 1000, below the minimum, not numbers.
-        let b = read(r#"{"type":"table","columns":[{"width":100},{"width":300}],"rows":[["a","b"]]}"#);
+        let b =
+            read(r#"{"type":"table","columns":[{"width":100},{"width":300}],"rows":[["a","b"]]}"#);
         assert_eq!(&*b.as_table().unwrap().widths(), &[250, 750]);
-        let b = read(r#"{"type":"table","columns":[{"width":1},{"width":9000}],"rows":[["a","b"]]}"#);
+        let b =
+            read(r#"{"type":"table","columns":[{"width":1},{"width":9000}],"rows":[["a","b"]]}"#);
         assert_eq!(&*b.as_table().unwrap().widths(), &[25, 975]);
-        let b = read(r#"{"type":"table","columns":[{"width":"x"},{"width":-3}],"rows":[["a","b"]]}"#);
+        let b =
+            read(r#"{"type":"table","columns":[{"width":"x"},{"width":-3}],"rows":[["a","b"]]}"#);
         assert_eq!(&*b.as_table().unwrap().widths(), &[500, 500]);
         // More than 20 columns: the text of the rest joined into the 20th.
         let cells: Vec<String> = (1..=23).map(|i| format!("\"c{i}\"")).collect();
-        let b = read(&format!(r#"{{"type":"table","rows":[[{}]]}}"#, cells.join(",")));
+        let b = read(&format!(
+            r#"{{"type":"table","rows":[[{}]]}}"#,
+            cells.join(",")
+        ));
         assert_eq!(b.column_count(), MAX_COLUMNS);
         assert_eq!(grid(&b)[0][19], "c20 c21 c22 c23");
         let columns = vec!["{}"; 25].join(",");
-        let b = read(&format!(r#"{{"type":"table","columns":[{columns}],"rows":[["a"]]}}"#));
+        let b = read(&format!(
+            r#"{{"type":"table","columns":[{columns}],"rows":[["a"]]}}"#
+        ));
         assert_eq!(b.column_count(), MAX_COLUMNS);
-        // A cell as a string, one that is nothing, runs that do not fit, a
-        // separator and a tab in a cell's text, justify on a column, and a
-        // block-level alignment, indent and text that a table cannot have.
+        // A cell as a string, one as a number, one that is nothing, runs
+        // that do not fit, a separator and a tab in a cell's text, justify
+        // on a column, and a block-level alignment, indent and text that a
+        // table cannot have.
         let b = read(
             r#"{"type":"table","align":"right","indent":2,"text":"stray","runs":[{"len":5,"bold":true}],
                 "columns":[{"align":"justify"},{"align":"center"}],
                 "rows":[["plain",7],[{"text":"x\u001fy\u001ez\tw","runs":[{"len":99,"italic":true}]},null]]}"#,
         );
-        assert_eq!(grid(&b), rows(&[&["plain", ""], &["xyz w", ""]]));
+        assert_eq!(grid(&b), rows(&[&["plain", "7"], &["xyz w", ""]]));
         assert_eq!(b.alignment(), Alignment::Left);
         assert_eq!(b.indent(), 0);
         let t = b.as_table().unwrap();
         assert_eq!(t.aligns(), &[Alignment::Left, Alignment::Center]);
+        // A cell that is neither a string nor an object keeps its text.
+        let b = read(
+            r#"{"type":"table","rows":[[7,true,["nested",["deep"],null],{"text":"ok"},{"text":2.5},{}]]}"#,
+        );
+        assert_eq!(
+            grid(&b),
+            rows(&[&["7", "true", "nested deep", "ok", "2.5", ""]])
+        );
         // More rows than a table may get from the writer are kept.
         let many: Vec<&str> = vec![r#"["r"]"#; crate::table::MAX_ROWS + 5];
-        let b = read(&format!(r#"{{"type":"table","rows":[{}]}}"#, many.join(",")));
+        let b = read(&format!(
+            r#"{{"type":"table","rows":[{}]}}"#,
+            many.join(",")
+        ));
         assert_eq!(b.row_count(), crate::table::MAX_ROWS + 5);
         // A table in a fragment is read the same way.
-        let f = Fragment::from_json(r#"{"version":3,"blocks":[{"type":"table","rows":[["a","b"],["c"]]}]}"#)
-            .unwrap();
+        let f = Fragment::from_json(
+            r#"{"version":3,"blocks":[{"type":"table","rows":[["a","b"],["c"]]}]}"#,
+        )
+        .unwrap();
         assert_eq!(grid(&f.blocks()[0]), rows(&[&["a", "b"], &["c", ""]]));
     }
 }

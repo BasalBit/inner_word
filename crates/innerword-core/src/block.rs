@@ -847,19 +847,20 @@ impl Block {
             return;
         }
         let cleaned;
-        let text = if self.kind.is_table() && text.chars().any(|c| c == '\t' || table::is_separator(c)) {
-            cleaned = text
-                .chars()
-                .filter(|c| !table::is_separator(*c))
-                .map(|c| if c == '\t' { ' ' } else { c })
-                .collect::<String>();
-            if cleaned.is_empty() {
-                return;
-            }
-            cleaned.as_str()
-        } else {
-            text
-        };
+        let text =
+            if self.kind.is_table() && text.chars().any(|c| c == '\t' || table::is_separator(c)) {
+                cleaned = text
+                    .chars()
+                    .filter(|c| !table::is_separator(*c))
+                    .map(|c| if c == '\t' { ' ' } else { c })
+                    .collect::<String>();
+                if cleaned.is_empty() {
+                    return;
+                }
+                cleaned.as_str()
+            } else {
+                text
+            };
         let offset = text::floor_char_boundary(&self.text, offset);
         self.text.insert_str(offset, text);
         if self.kind.is_code() {

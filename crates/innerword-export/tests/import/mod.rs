@@ -37,6 +37,7 @@ fn describe_block(b: &Block) -> String {
             &image.id.to_string()[..4],
             image.width.thousandths()
         ),
+        BlockKind::Table(table) => format!("table({}x{})", b.row_count(), table.columns()),
     };
     if b.indent() > 0 {
         head.push_str(&format!("+{}", b.indent()));

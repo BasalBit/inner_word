@@ -511,6 +511,10 @@ impl<'a, 'p> Writer<'a, 'p> {
         let ordinals = ordinals(self.doc);
         let doc = self.doc;
         for (index, block) in doc.blocks().iter().enumerate() {
+            // A table is written as the paragraph of its flat text (cells
+            // between tabs, a row a line) until the export learns tables.
+            let flat = block.as_flat_paragraph();
+            let block: &Block = &flat;
             match block.kind() {
                 BlockKind::BulletItem | BlockKind::NumberedItem | BlockKind::TodoItem { .. } => {
                     self.list_item(index, block, ordinals[index]);

@@ -221,7 +221,8 @@ impl Measure {
             let width = f32::from(text_width(&metrics, column_width)).max(1.);
             let per_byte = (f32::from(metrics.font_size) * advance).max(0.01);
             let fit = (width / per_byte).max(1.);
-            let text = block.text();
+            // A table's flat text: its rows are lines (see `measure`).
+            let text = block.flat_text();
             if text.len() as f32 <= fit && !block.kind().is_code() {
                 // The common case needs no scan: one short line (a soft
                 // break in it is rare and only costs one row of error).
@@ -772,8 +773,12 @@ pub(crate) fn measure_block(
     }
     let runs = font_runs(block, style);
     let code = style.code_ranges(block);
+    // A table is shaped as the paragraph of its flat text (a cell edge a
+    // tab, a row edge a line break: the same offsets) until the editor
+    // learns tables, so no separator reaches the text system.
+    let flat = block.flat_text();
     let shaper = Shaper {
-        text: block.text(),
+        text: &flat,
         runs: &runs,
         font_size: metrics.font_size,
         text_width: text_width(&metrics, column_width),
@@ -883,8 +888,10 @@ impl BlockLayout {
                 let bottom = (baseline + down + pad).min(metrics.line_height);
                 layout.code_box = (top, (bottom - top).max(px(1.)));
             }
+            // A table's flat text, as in `measure`.
+            let flat = block.flat_text();
             let shaper = Shaper {
-                text: block.text(),
+                text: &flat,
                 runs: &runs,
                 font_size: metrics.font_size,
                 text_width,

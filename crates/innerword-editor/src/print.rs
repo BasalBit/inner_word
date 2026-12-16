@@ -467,6 +467,8 @@ impl PrintPass {
                 .is_some_and(|next| matches!(next.kind(), BlockKind::Quote));
 
         let mut sheets: Vec<Sheet> = Vec::with_capacity(starts.len() - 1);
+        // A table's flat text, as the layout shapes it (the same offsets).
+        let flat = block.flat_text();
         for (segment, rows) in starts.windows(2).enumerate() {
             let mut sheet = Sheet::default();
             // The block as it lies on this sheet.
@@ -603,7 +605,8 @@ impl PrintPass {
                 let mut piece_starts = Vec::with_capacity(pieces.len());
                 for piece in &pieces {
                     piece_starts.push(text.len());
-                    text.push_str(block.text().get(piece.clone()).unwrap_or(""));
+                    // A table's flat text, as the layout shaped it.
+                    text.push_str(flat.get(piece.clone()).unwrap_or(""));
                 }
                 // A byte of the block as a byte of the row's text.
                 let in_text = |byte: usize| -> usize {

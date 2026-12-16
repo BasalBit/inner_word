@@ -508,6 +508,9 @@ fn expected(doc: &Document, options: &MarkdownOptions) -> Vec<Line> {
             // A reference to the stored image: no test that compares with
             // this writes picture files.
             BlockKind::Image(image) => Kind::Image(format!("image:{}", image.id)),
+            // Written as the paragraph of its flat text until the export
+            // learns tables.
+            BlockKind::Table(_) => Kind::Para,
         };
         let text = match block.kind() {
             BlockKind::CodeBlock { .. } => {

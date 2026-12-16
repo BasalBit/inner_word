@@ -579,7 +579,9 @@ pub(crate) fn plan_block(sink: &mut impl DecorationSink, cx: &BlockContext) {
                 screen_only: true,
             });
         }
-        BlockKind::Paragraph | BlockKind::Heading { .. } => {}
+        // A table is drawn as the paragraph of its flat text until the editor
+        // learns tables: nothing to draw beside it.
+        BlockKind::Paragraph | BlockKind::Heading { .. } | BlockKind::Table(_) => {}
         // An image has no decoration: the picture itself is painted elsewhere.
         BlockKind::Image(_) => {}
     }

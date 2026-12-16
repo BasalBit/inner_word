@@ -517,7 +517,9 @@ fn render_block(b: &Block, caret: Option<usize>, anchor: Option<usize>) -> Strin
             }
             return out;
         }
-        BlockKind::Paragraph => {}
+        // A table reads as the paragraph of its text until Vim mode learns
+        // tables.
+        BlockKind::Paragraph | BlockKind::Table(_) => {}
         BlockKind::Heading { level } => {
             out.push_str(&"#".repeat(*level as usize));
             out.push(' ');

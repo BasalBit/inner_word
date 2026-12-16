@@ -484,9 +484,10 @@ fn kind_names(kind: Option<&BlockKind>) -> (&'static str, &'static str) {
         Some(BlockKind::TodoItem { .. }) => ("To-do list", "To-do"),
         Some(BlockKind::Quote) => ("Quote", "Quote"),
         Some(BlockKind::CodeBlock { .. }) => ("Code block", "Code"),
-        Some(BlockKind::Divider | BlockKind::PageBreak | BlockKind::Image(_)) => {
-            ("Turn into", "Turn into")
-        }
+        // A table is never turned into another kind: the menu's generic name.
+        Some(
+            BlockKind::Divider | BlockKind::PageBreak | BlockKind::Image(_) | BlockKind::Table(_),
+        ) => ("Turn into", "Turn into"),
     }
 }
 

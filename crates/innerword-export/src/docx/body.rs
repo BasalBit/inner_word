@@ -844,6 +844,10 @@ impl Builder<'_, '_> {
                 paras.push(para);
                 continue;
             }
+            // A table is written as the paragraph of its flat text (cells
+            // between tabs, a row a line) until the export learns tables.
+            let flat = block.as_flat_paragraph();
+            let block: &Block = &flat;
             let level = block.indent().min(8);
             let size = self.size(block);
             let bidi = starts_rtl(block.text());
@@ -876,7 +880,8 @@ impl Builder<'_, '_> {
             // `(text, colour, set flush right before the text)`.
             let mut literal_marker: Option<(String, &str, bool)> = None;
             match block.kind() {
-                BlockKind::Paragraph => para.indent = indented,
+                // (A table is its flat paragraph here, see above.)
+                BlockKind::Paragraph | BlockKind::Table(_) => para.indent = indented,
                 BlockKind::Heading { level: n } => {
                     para.style = Some(
                         [

@@ -176,6 +176,10 @@ fn document_chunks(doc: &Document, options: &PlainTextOptions, chunks: &mut Vec<
     // above the first text (`None`) do not count.
     let mut blank: Option<usize> = None;
     for (i, block) in doc.blocks().iter().enumerate() {
+        // A table is written as its flat text (cells between tabs, a row a
+        // line) until the export learns tables.
+        let flat = block.as_flat_paragraph();
+        let block: &Block = &flat;
         if options.empty_paragraphs && is_blank_text(block) && !is_list_item(block) {
             blank = blank.map(|n| n + 1);
             continue;

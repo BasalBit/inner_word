@@ -46,7 +46,8 @@ fn shows_title(doc: &Document, title: &str) -> bool {
     };
     let mut first_text = true;
     for b in doc.blocks() {
-        if b.text().trim().is_empty() {
+        // A title never comes from a table (`Document::title`).
+        if b.is_table() || b.text().trim().is_empty() {
             continue;
         }
         let is_heading = b.kind().heading_level().is_some();

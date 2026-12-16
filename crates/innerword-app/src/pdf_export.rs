@@ -564,7 +564,8 @@ pub fn shows_title(document: &Document, title: &str) -> bool {
     };
     let mut first_text = true;
     for block in document.blocks() {
-        if block.text().trim().is_empty() {
+        // A title never comes from a table (`Document::title`).
+        if block.is_table() || block.text().trim().is_empty() {
             continue;
         }
         let heading = block.kind().heading_level().is_some();

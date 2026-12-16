@@ -1110,3 +1110,113 @@ fn the_menu_and_the_other_tools(cx: &mut TestAppContext) {
     assert!(!tools.read_with(cx, |tools, _| tools.text_menu_open()));
     assert!(!cx.update(|window, cx| ContextMenu::is_open(window, cx)));
 }
+
+// --- Tables ----------------------------------------------------------------
+
+fn a_table_document() -> Document {
+    Document::from_blocks(vec![
+        Block::paragraph("Before the table"),
+        grid(&[&["Name", "Role"], &["Ada", "Maker"]], true),
+        Block::paragraph("After"),
+    ])
+}
+
+fn table_rows(tools: &Entity<EditorTools>, cx: &mut VisualTestContext) -> Vec<ContextMenuItem> {
+    item(tools, "Table", cx)
+        .submenu_items()
+        .expect("a submenu")
+        .to_vec()
+}
+
+#[gpui::test]
+fn the_text_menu_in_a_cell_has_the_table_submenu(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open_with_menus(a_table_document(), cx);
+
+    // Outside a table there is no such submenu.
+    right_click(&editor, 0, 3, cx);
+    assert!(!labels(&tools, cx).contains(&"Table".to_string()));
+    cx.simulate_keystrokes("escape");
+
+    // In a cell: the Table submenu follows Insert, a table is not turned
+    // into another kind and its columns are aligned from the submenu.
+    let at = cell_bytes(&editor, 1, 1, 1, cx).start + 2;
+    right_click(&editor, 1, at, cx);
+    let root = labels(&tools, cx);
+    let insert = root.iter().position(|label| label == "Insert").unwrap();
+    assert_eq!(root[insert + 1], "Table", "{root:?}");
+    assert!(!root.contains(&"Turn Into".to_string()), "{root:?}");
+    assert!(!root.contains(&"Align".to_string()), "{root:?}");
+    assert!(root.contains(&"Text Size".to_string()), "{root:?}");
+    let rows = table_rows(&tools, cx)
+        .iter()
+        .filter(|row| !row.is_separator())
+        .map(|row| row.title().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        [
+            "Insert Row Above",
+            "Insert Row Below",
+            "Insert Column Left",
+            "Insert Column Right",
+            "Delete Row",
+            "Delete Column",
+            "Delete Table",
+            "Header Row",
+            "Align Column",
+            "Left",
+            "Centre",
+            "Right",
+            "Wider Column",
+            "Narrower Column",
+            "Equal Column Widths",
+            "Select Table",
+            "Paragraph Above Table",
+            "Paragraph Below Table",
+        ]
+    );
+    // The paragraph rows of void blocks are not here: Enter is a line
+    // break in a cell.
+    assert!(!submenu_labels(&tools, "Insert", cx).contains(&"Paragraph Above".to_string()));
+    // Header Row is on, the column is aligned left.
+    assert_eq!(
+        item(&tools, "Table > Header Row", cx).is_checked(),
+        Some(true)
+    );
+    assert_eq!(item(&tools, "Table > Left", cx).is_checked(), Some(true));
+    assert_eq!(item(&tools, "Table > Centre", cx).is_checked(), Some(false));
+
+    // A row of the submenu does what its command does, in one undo step.
+    choose("Insert Row Below", cx);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.document().blocks()[1].row_count(), 3);
+    });
+    right_click(&editor, 1, at, cx);
+    choose("Centre", cx);
+    editor.read_with(cx, |editor, _| {
+        let table = editor.document().blocks()[1].as_table().unwrap().clone();
+        assert_eq!(table.align(1), Alignment::Center);
+        assert_eq!(table.align(0), Alignment::Left);
+    });
+    right_click(&editor, 1, at, cx);
+    assert_eq!(item(&tools, "Table > Centre", cx).is_checked(), Some(true));
+    assert_eq!(item(&tools, "Table > Left", cx).is_checked(), Some(false));
+    choose("Header Row", cx);
+    editor.read_with(cx, |editor, _| {
+        assert!(!editor.document().blocks()[1].as_table().unwrap().header());
+    });
+    right_click(&editor, 1, at, cx);
+    assert_eq!(
+        item(&tools, "Table > Header Row", cx).is_checked(),
+        Some(false)
+    );
+    choose("Delete Table", cx);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.document().block_count(), 2);
+    });
+    cx.simulate_keystrokes("cmd-z");
+    editor.read_with(cx, |editor, _| {
+        assert!(editor.document().blocks()[1].kind().is_table());
+    });
+}

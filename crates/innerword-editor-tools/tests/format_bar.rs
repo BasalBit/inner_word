@@ -9,7 +9,7 @@ use gpui::{
     Point, TestAppContext, VisualTestContext, point, px, size,
 };
 use innerword_core::{
-    Block, BlockKind, Document, Highlight, InlineAttrs, Position, Selection, TextRange,
+    Alignment, Block, BlockKind, Document, Highlight, InlineAttrs, Position, Selection, TextRange,
 };
 use innerword_editor::{
     CompactOptions, Editor, EditorConfig, PopupAnchor, PopupPlacement, actions as editor_actions,
@@ -1563,4 +1563,107 @@ fn the_buttons_have_tooltips_with_their_keys(cx: &mut TestAppContext) {
     assert!((tip.origin.x - pointer.x).abs() < px(40.));
     assert!(visible(&tools, cx));
     assert!(editor_focused(&editor, cx));
+}
+
+#[gpui::test]
+fn the_format_bar_over_cells_offers_the_table_menu(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open_with_menus(
+        Document::from_blocks(vec![
+            Block::paragraph("Before the table"),
+            grid(&[&["Name", "Role"], &["Ada", "Maker"]], true),
+            Block::paragraph("After"),
+        ]),
+        cx,
+    );
+    // A drag from the first cell to the last: the rectangle of cells.
+    let start = cell_bytes(&editor, 1, 0, 0, cx).start;
+    let end = cell_bytes(&editor, 1, 1, 1, cx).end;
+    drag(&editor, 1, start..end, cx);
+    assert!(visible(&tools, cx));
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(
+            editor.state().covered_cells().map(|(block, _)| block),
+            Some(1)
+        );
+    });
+
+    // "Turn into" is the table's menu there, and says so.
+    let turn = item(&tools, "format-bar-turn-into", cx);
+    assert!(turn.menu && turn.enabled);
+    assert_eq!(turn.detail.as_deref(), Some("Table"));
+    click_button("format-bar-turn-into", cx);
+    assert_eq!(
+        menu_labels(&tools, cx),
+        [
+            "Insert Row Above",
+            "Insert Row Below",
+            "Insert Column Left",
+            "Insert Column Right",
+            "Delete Row",
+            "Delete Column",
+            "Delete Table",
+            "Header Row",
+            "Wider Column",
+            "Narrower Column",
+            "Equal Column Widths",
+            "Select Table",
+            "Paragraph Above Table",
+            "Paragraph Below Table",
+            "Align Left",
+            "Align Centre",
+            "Align Right",
+        ]
+    );
+    assert_eq!(menu_item(&tools, "Header Row", cx).is_checked(), Some(true));
+    assert_eq!(menu_item(&tools, "Align Left", cx).is_checked(), Some(true));
+
+    // A row acts on the covered cells; the bar stays while the selection
+    // is still the bar's.
+    choose("Align Right", cx);
+    editor.read_with(cx, |editor, _| {
+        let table = editor.document().blocks()[1].as_table().unwrap().clone();
+        assert_eq!(
+            (table.align(0), table.align(1)),
+            (Alignment::Right, Alignment::Right)
+        );
+    });
+    assert!(visible(&tools, cx));
+    assert!(editor_focused(&editor, cx));
+
+    // The inline buttons work cell by cell and never touch a separator.
+    click_button("format-bar-bold", cx);
+    editor.read_with(cx, |editor, _| {
+        let block = &editor.document().blocks()[1];
+        for (row, column) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let cell = block
+                .cell_range(innerword_core::Cell::new(row, column))
+                .unwrap();
+            assert!(
+                block.attrs_at(cell.start).unwrap().bold,
+                "cell {row},{column} is bold"
+            );
+        }
+        assert_eq!(block.row_count(), 2);
+    });
+    assert_eq!(state(&tools, "format-bar-bold", cx), Mark::Check);
+
+    // A selection of text and a table is a selection of mixed blocks:
+    // "turn into" is the text's again.
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| {
+                state.set_selection(Selection::from_range(TextRange::new(
+                    Position::new(0, 3),
+                    Position::new(1, 2),
+                )))
+            },
+            cx,
+        )
+    });
+    tools.update_in(cx, |tools, window, cx| tools.show_format_bar(window, cx));
+    assert_eq!(
+        item(&tools, "format-bar-turn-into", cx).detail.as_deref(),
+        Some("Mixed")
+    );
 }

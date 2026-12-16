@@ -4,7 +4,9 @@ use std::{
 };
 
 use gpui::TestAppContext;
-use innerword_core::{Alignment, Block, BlockKind, Document, InlineAttrs, Position, Selection};
+use innerword_core::{
+    Alignment, Block, BlockKind, Cell as TableCell, Document, InlineAttrs, Position, Selection,
+};
 use innerword_editor::{InterceptPriority, KeyDisposition};
 use innerword_editor_tools::{ToolKind, actions::OpenInsertMenu, today_string};
 
@@ -31,6 +33,7 @@ fn slash_in_an_empty_block_opens_and_filters(cx: &mut TestAppContext) {
             "To-do list",
             "Quote",
             "Code block",
+            "Table",
             "Divider",
             "Page break",
             "Link",
@@ -40,7 +43,7 @@ fn slash_in_an_empty_block_opens_and_filters(cx: &mut TestAppContext) {
             "Heading 5",
             "Heading 6",
         ],
-        "the blocks asked for most come first; ten rows are in view"
+        "the blocks asked for most come first; ten rows are in view, the table the last of them"
     );
     assert_eq!(
         row(&tools, "Page break", cx).key_hint.as_deref(),
@@ -198,7 +201,7 @@ fn escape_keeps_the_text_and_deleting_the_slash_closes(cx: &mut TestAppContext) 
     assert_eq!(active(&tools, cx), Some(ToolKind::Insert));
     cx.simulate_keystrokes("backspace");
     assert_eq!(active(&tools, cx), Some(ToolKind::Insert));
-    assert_eq!(labels(&tools, cx).len(), 16);
+    assert_eq!(labels(&tools, cx).len(), 17);
     cx.simulate_keystrokes("backspace");
     assert_eq!(active(&tools, cx), None);
     assert_eq!(text(&editor, cx), "/hey\n");
@@ -313,7 +316,7 @@ fn the_command_opens_it_without_a_slash(cx: &mut TestAppContext) {
     cx.dispatch_action(OpenInsertMenu);
     assert_eq!(active(&tools, cx), Some(ToolKind::Insert));
     assert!(editor_focused(&editor, cx));
-    assert_eq!(labels(&tools, cx).len(), 16);
+    assert_eq!(labels(&tools, cx).len(), 17);
     // The typed filter is removed again when an item is applied.
     cx.simulate_input("quo");
     assert_eq!(text(&editor, cx), "Notequo");
@@ -585,4 +588,99 @@ fn only_a_typed_slash_opens_the_menu(cx: &mut TestAppContext) {
     cx.simulate_input("x");
     cx.simulate_keystrokes("backspace");
     assert_eq!(active(&tools, cx), None);
+}
+
+#[gpui::test]
+fn the_insert_menu_makes_a_table(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open(paragraphs(&["Intro", ""]), cx);
+    caret(&editor, 1, 0, cx);
+
+    cx.simulate_input("/");
+    assert_eq!(active(&tools, cx), Some(ToolKind::Insert));
+    let table = row(&tools, "Table", cx);
+    assert_eq!(table.detail.as_deref(), Some("3 \u{00D7} 3"));
+    assert_eq!(table.key_hint, None, "the table has no key of its own");
+    assert_eq!(
+        labels(&tools, cx)[7..9],
+        ["Code block", "Table"],
+        "after the code block"
+    );
+
+    // Found by its keywords, as the others are.
+    cx.simulate_input("grid");
+    assert_eq!(labels(&tools, cx), ["Table"]);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(active(&tools, cx), None);
+    editor.read_with(cx, |editor, _| {
+        let document = editor.document();
+        assert_eq!(document.block_count(), 3, "an empty line follows the table");
+        let block = &document.blocks()[1];
+        assert_eq!((block.row_count(), block.column_count()), (3, 3));
+        assert!(block.as_table().unwrap().header());
+        assert_eq!(block.text().matches('/').count(), 0, "no slash is left");
+        assert_eq!(
+            editor.table_at_caret().map(|table| table.cell),
+            Some(TableCell::new(0, 0)),
+            "the caret is in the first cell"
+        );
+        assert_eq!(document.blocks()[2].text(), "");
+    });
+    assert!(editor_focused(&editor, cx));
+
+    // The text typed after the slash and the table were one undo step.
+    cx.simulate_keystrokes("cmd-z");
+    editor.read_with(cx, |editor, _| {
+        let document = editor.document();
+        assert_eq!(document.block_count(), 2);
+        assert!(!document.blocks()[1].kind().is_table());
+        assert_eq!(document.blocks()[1].text(), "/grid");
+    });
+
+    // After text, the table goes below the block and the text stays.
+    caret(&editor, 0, 5, cx);
+    cx.simulate_input(" /");
+    assert_eq!(active(&tools, cx), Some(ToolKind::Insert));
+    cx.simulate_input("table");
+    cx.simulate_keystrokes("enter");
+    editor.read_with(cx, |editor, _| {
+        let document = editor.document();
+        assert_eq!(document.blocks()[0].text(), "Intro ");
+        assert!(document.blocks()[1].kind().is_table());
+    });
+}
+
+#[gpui::test]
+fn the_insert_menu_does_not_open_in_a_cell(cx: &mut TestAppContext) {
+    setup(cx);
+    let table = grid(&[&["a", "b"], &["c", "d"]], true);
+    let (tools, editor, cx) = open(
+        Document::from_blocks(vec![table, Block::paragraph("After")]),
+        cx,
+    );
+    caret_in_cell(&editor, 0, 0, 0, cx);
+
+    // A slash is a slash in a cell, at the start of one and after a space.
+    cx.simulate_input("/");
+    assert_eq!(active(&tools, cx), None);
+    cx.simulate_input(" /");
+    assert_eq!(active(&tools, cx), None);
+    editor.read_with(cx, |editor, _| {
+        let text = editor.document().blocks()[0]
+            .cell_content(TableCell::new(0, 0))
+            .unwrap()
+            .text()
+            .to_string();
+        assert_eq!(text, "a/ /");
+    });
+
+    // The command does not open it there either.
+    cx.dispatch_action(OpenInsertMenu);
+    assert_eq!(active(&tools, cx), None);
+    assert!(editor_focused(&editor, cx));
+
+    // Below the table it opens as ever.
+    caret(&editor, 1, 5, cx);
+    cx.simulate_input(" /");
+    assert_eq!(active(&tools, cx), Some(ToolKind::Insert));
 }

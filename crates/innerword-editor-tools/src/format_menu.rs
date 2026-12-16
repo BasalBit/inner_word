@@ -6,6 +6,12 @@
 //! binding); highlight colours and text colours, which have no action, go
 //! through `Editor::edit`.
 //!
+//! In a table (the selection's head is in a cell) the menu leads with a
+//! "Table" section, the commands of a table with Header Row and the
+//! column's alignment checked, and goes on with the inline formatting: no
+//! Turn Into rows (a table is never turned into another kind) and no
+//! Justify (a column is never justified).
+//!
 //! On a selected image (the caret is on its block) none of that applies,
 //! and the menu is the image's: its size (one step larger or smaller, the
 //! presets the page allows for this picture, its original size, with a
@@ -69,6 +75,8 @@ pub(crate) enum Section {
     ImageSize,
     /// What else there is to do with the selected image.
     Image,
+    /// The commands of the table the caret is in.
+    Table,
 }
 
 impl Section {
@@ -82,6 +90,7 @@ impl Section {
             Section::Size => "Text size",
             Section::ImageSize => "Size",
             Section::Image => "Image",
+            Section::Table => "Table",
         }
     }
 }
@@ -101,6 +110,16 @@ const BLOCK_FIRST: [Section; 6] = [
     Section::Text,
     Section::Highlight,
     Section::Color,
+];
+/// The menu in a table: its commands first, then the inline formatting and
+/// the text size. The Align rows are in the table's section, as the
+/// alignment of the column, and Turn Into has none.
+const TABLE_FIRST: [Section; 5] = [
+    Section::Table,
+    Section::Text,
+    Section::Highlight,
+    Section::Color,
+    Section::Size,
 ];
 /// The menu of a selected image.
 const IMAGE: [Section; 3] = [Section::ImageSize, Section::Align, Section::Image];
@@ -330,6 +349,15 @@ fn format_menu_content(state: &EditorState, cx: &App) -> (Vec<FormatItem>, &'sta
             .map_or(Alignment::Left, |block| block.alignment());
         return (image_items(state, image, alignment, cx), &IMAGE);
     }
+    if state.table_at_caret().is_some() {
+        let mut items = table_items(state, cx);
+        items.extend(
+            format_items(state, cx)
+                .into_iter()
+                .filter(|item| TABLE_FIRST.contains(&item.section)),
+        );
+        return (items, &TABLE_FIRST);
+    }
     let order: &'static [Section] = if state.selection().is_collapsed() {
         &BLOCK_FIRST
     } else {
@@ -468,6 +496,240 @@ fn image_items(
         Mark::None,
         action(Rc::new(editor::Backspace)),
     );
+    items
+}
+
+/// One command of a table as the menus name it.
+pub(crate) struct TableCommand {
+    /// The row's name in the format menu ("Insert row above").
+    pub(crate) label: &'static str,
+    /// The row's name where the menu is a submenu of tables ("Insert Row
+    /// Above", the names of Format > Table).
+    pub(crate) short: &'static str,
+    pub(crate) keywords: &'static str,
+    pub(crate) action: Rc<dyn Action>,
+    /// Header Row: the row of a switch.
+    pub(crate) header: bool,
+}
+
+/// The commands of a table in the groups Format > Table has them in
+/// (`docs/tables-design.md`, 5.3), without the column's alignment, which
+/// each menu words its own way.
+pub(crate) fn table_command_groups() -> Vec<Vec<TableCommand>> {
+    let command = |label, short, keywords, action: Rc<dyn Action>| TableCommand {
+        label,
+        short,
+        keywords,
+        action,
+        header: false,
+    };
+    vec![
+        vec![
+            command(
+                "Insert row above",
+                "Insert Row Above",
+                "table add new",
+                Rc::new(editor::InsertRowAbove),
+            ),
+            command(
+                "Insert row below",
+                "Insert Row Below",
+                "table add new",
+                Rc::new(editor::InsertRowBelow),
+            ),
+            command(
+                "Insert column left",
+                "Insert Column Left",
+                "table add new",
+                Rc::new(editor::InsertColumnLeft),
+            ),
+            command(
+                "Insert column right",
+                "Insert Column Right",
+                "table add new",
+                Rc::new(editor::InsertColumnRight),
+            ),
+        ],
+        vec![
+            command(
+                "Delete row",
+                "Delete Row",
+                "table remove",
+                Rc::new(editor::DeleteRow),
+            ),
+            command(
+                "Delete column",
+                "Delete Column",
+                "table remove",
+                Rc::new(editor::DeleteColumn),
+            ),
+            command(
+                "Delete table",
+                "Delete Table",
+                "remove",
+                Rc::new(editor::DeleteTable),
+            ),
+        ],
+        vec![TableCommand {
+            header: true,
+            ..command(
+                "Header row",
+                "Header Row",
+                "table heading title row",
+                Rc::new(editor::ToggleHeaderRow),
+            )
+        }],
+        vec![
+            command(
+                "Wider column",
+                "Wider Column",
+                "table width resize larger",
+                Rc::new(editor::WidenColumn),
+            ),
+            command(
+                "Narrower column",
+                "Narrower Column",
+                "table width resize smaller",
+                Rc::new(editor::NarrowColumn),
+            ),
+            command(
+                "Equal column widths",
+                "Equal Column Widths",
+                "table width automatic even distribute reset",
+                Rc::new(editor::EqualColumnWidths),
+            ),
+        ],
+        vec![
+            command(
+                "Select table",
+                "Select Table",
+                "cells",
+                Rc::new(editor::SelectTable),
+            ),
+            command(
+                "Paragraph above table",
+                "Paragraph Above Table",
+                "line before",
+                Rc::new(editor::ParagraphAboveTable),
+            ),
+            command(
+                "Paragraph below table",
+                "Paragraph Below Table",
+                "line after leave",
+                Rc::new(editor::ParagraphBelowTable),
+            ),
+        ],
+    ]
+}
+
+/// The alignments of the columns the selection acts on in the table the
+/// caret is in, each once: the caret's column, or the columns of the
+/// covered cells. Empty outside a table.
+pub(crate) fn column_alignments(state: &EditorState) -> Vec<Alignment> {
+    let Some((index, rect)) = state.table_target() else {
+        return Vec::new();
+    };
+    let Some(table) = state
+        .document()
+        .block(index)
+        .and_then(|block| block.as_table())
+    else {
+        return Vec::new();
+    };
+    let mut aligns = Vec::new();
+    for column in rect.columns {
+        let align = table.align(column);
+        if !aligns.contains(&align) {
+            aligns.push(align);
+        }
+    }
+    aligns
+}
+
+/// Whether the caret's table has its header row on.
+pub(crate) fn header_row_on(state: &EditorState) -> bool {
+    state
+        .table_at_caret()
+        .and_then(|(index, _)| state.document().block(index))
+        .and_then(|block| block.as_table())
+        .is_some_and(|table| table.header())
+}
+
+/// The rows of the format menu's "Table" section: the commands of a table
+/// with Header Row and the column's alignment marked. Nothing outside a
+/// table.
+pub(crate) fn table_items(state: &EditorState, cx: &App) -> Vec<FormatItem> {
+    if state.table_at_caret().is_none() {
+        return Vec::new();
+    }
+    let header = header_row_on(state);
+    let aligns = column_alignments(state);
+    let mut items = Vec::new();
+    for command in table_command_groups().into_iter().flatten() {
+        let mark = if command.header && header {
+            Mark::Check
+        } else {
+            Mark::None
+        };
+        items.push(FormatItem {
+            section: Section::Table,
+            label: command.label.into(),
+            short: command.short,
+            keywords: command.keywords,
+            detail: None,
+            mark,
+            swatch: None,
+            key_hint: KeyHint::for_action(command.action.as_ref(), cx),
+            effect: Effect::Editor(command.action),
+        });
+    }
+    let align_mark = |wanted: Alignment| match aligns.as_slice() {
+        [only] if *only == wanted => Mark::Check,
+        many if many.contains(&wanted) => Mark::Mixed,
+        _ => Mark::None,
+    };
+    let rows: [(
+        &'static str,
+        &'static str,
+        &'static str,
+        Alignment,
+        Rc<dyn Action>,
+    ); 3] = [
+        (
+            "Align column left",
+            "Align Left",
+            "",
+            Alignment::Left,
+            Rc::new(editor::AlignLeft),
+        ),
+        (
+            "Align column centre",
+            "Align Centre",
+            "center middle",
+            Alignment::Center,
+            Rc::new(editor::AlignCenter),
+        ),
+        (
+            "Align column right",
+            "Align Right",
+            "",
+            Alignment::Right,
+            Rc::new(editor::AlignRight),
+        ),
+    ];
+    for (label, short, keywords, alignment, action) in rows {
+        items.push(FormatItem {
+            section: Section::Table,
+            label: label.into(),
+            short,
+            keywords,
+            detail: None,
+            mark: align_mark(alignment),
+            swatch: None,
+            key_hint: KeyHint::for_action(action.as_ref(), cx),
+            effect: Effect::Editor(action),
+        });
+    }
     items
 }
 

@@ -317,8 +317,12 @@ impl EditorTools {
                 Choice::Mixed => (String::new(), true),
                 Choice::Same(None) => {
                     let range = selection.range();
+                    // Over several cells of a table nothing is prefilled
+                    // (its text is the cells', tab-separated): the address
+                    // is applied to each covered cell's text.
                     let short = range.start.block == range.end.block
-                        && range.end.offset - range.start.offset <= PREFILL_LIMIT;
+                        && range.end.offset - range.start.offset <= PREFILL_LIMIT
+                        && editor.state().covered_tables().is_empty();
                     let text = if short {
                         editor.state().selected_text()
                     } else {

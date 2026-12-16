@@ -690,3 +690,83 @@ fn a_filter_keeps_the_rows_that_belong_together_together(cx: &mut TestAppContext
     assert!(place("Align left") < place("Italic"));
     assert!(place("Italic") < place("Yellow highlight"));
 }
+
+#[gpui::test]
+fn the_format_menu_in_a_cell_leads_with_the_table(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open(
+        Document::from_blocks(vec![
+            Block::paragraph("Before"),
+            grid(&[&["Name", "Role"], &["Ada", "Maker"]], true),
+        ]),
+        cx,
+    );
+    caret_in_cell(&editor, 1, 1, 1, cx);
+
+    cx.simulate_keystrokes("cmd-.");
+    assert_eq!(active(&tools, cx), Some(ToolKind::Format));
+    let all = rows(&tools, cx);
+    assert!(all[0].header && all[0].label == "Table", "{all:?}");
+    let headers: Vec<&str> = all
+        .iter()
+        .filter(|row| row.header)
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(
+        headers,
+        ["Table", "Text", "Highlight", "Text colour", "Text size"],
+        "no Turn into and no Align: a table is not turned into another kind and a column is aligned from the table's rows"
+    );
+    let shown = labels(&tools, cx);
+    assert_eq!(
+        shown[..16],
+        [
+            "Insert row above",
+            "Insert row below",
+            "Insert column left",
+            "Insert column right",
+            "Delete row",
+            "Delete column",
+            "Delete table",
+            "Header row",
+            "Wider column",
+            "Narrower column",
+            "Equal column widths",
+            "Select table",
+            "Paragraph above table",
+            "Paragraph below table",
+            "Align column left",
+            "Align column centre",
+        ]
+    );
+    assert!(shown.contains(&"Align column right".to_string()));
+    assert!(shown.contains(&"Bold".to_string()));
+    assert!(!shown.contains(&"Justify".to_string()));
+    assert!(!shown.iter().any(|label| label.starts_with("Heading")));
+    assert_eq!(row(&tools, "Header row", cx).mark, Mark::Check);
+    assert_eq!(row(&tools, "Align column left", cx).mark, Mark::Check);
+    assert_eq!(row(&tools, "Align column right", cx).mark, Mark::None);
+
+    // Filtered, a row of the table runs its command.
+    cx.simulate_input("column right");
+    assert_eq!(selected(&tools, cx).as_deref(), Some("Insert column right"));
+    cx.simulate_keystrokes("enter");
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.document().blocks()[1].column_count(), 3);
+    });
+
+    // Align the column from the menu: the mark follows.
+    cx.simulate_keystrokes("cmd-.");
+    cx.simulate_input("align column right");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("cmd-.");
+    assert_eq!(row(&tools, "Align column right", cx).mark, Mark::Check);
+    assert_eq!(row(&tools, "Align column left", cx).mark, Mark::None);
+    cx.simulate_keystrokes("escape");
+
+    // Outside a table it is the text's menu as ever.
+    caret(&editor, 0, 3, cx);
+    cx.simulate_keystrokes("cmd-.");
+    assert_eq!(rows(&tools, cx)[0].label, "Turn into");
+    assert!(!labels(&tools, cx).contains(&"Header row".to_string()));
+}

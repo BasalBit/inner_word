@@ -1,10 +1,10 @@
 use std::{cell::Cell, time::Duration};
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext, px};
 use innerword_core::{
     Block, BlockKind, Document, InlineAttrs, Position, SearchOptions, Selection, TextRange,
 };
-use innerword_editor::Editor;
+use innerword_editor::{Autoscroll, Editor};
 use innerword_editor_tools::{
     EditorTools, FIND_BUTTONS, FIND_CURRENT_LAYER, FIND_FLASH_DURATION, FIND_LAYER, ToolKind,
 };
@@ -890,4 +890,215 @@ fn the_replace_key_on_an_open_bar_moves_to_the_replace_field(cx: &mut TestAppCon
         assert_eq!(tools.find_query(), "mat");
         assert_eq!(tools.find_replacement(cx), "");
     });
+}
+
+#[gpui::test]
+fn the_find_bar_takes_no_seed_from_several_cells(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open(
+        Document::from_blocks(vec![
+            Block::paragraph("Before"),
+            grid(&[&["cat", ""], &["dog", "bird"]], false),
+        ]),
+        cx,
+    );
+
+    // Two cells of a row, the second empty: the text of the cells is "cat"
+    // and a tab, which a query never is.
+    let (first, last) = (
+        cell_bytes(&editor, 1, 0, 0, cx).start,
+        cell_bytes(&editor, 1, 0, 1, cx).end,
+    );
+    select(&editor, TextRange::in_block(1, first, last), cx);
+    cx.simulate_keystrokes("cmd-f");
+    assert_eq!(active(&tools, cx), Some(ToolKind::Find));
+    tools.read_with(cx, |tools, _| assert_eq!(tools.find_query(), ""));
+    cx.simulate_keystrokes("escape");
+
+    // A rectangle of several rows and columns: no seed either.
+    let last = cell_bytes(&editor, 1, 1, 1, cx).end;
+    select(&editor, TextRange::in_block(1, first, last), cx);
+    cx.simulate_keystrokes("cmd-f");
+    tools.read_with(cx, |tools, _| assert_eq!(tools.find_query(), ""));
+    cx.simulate_keystrokes("escape");
+
+    // Inside one cell the selection seeds as ever.
+    let bird = cell_bytes(&editor, 1, 1, 1, cx);
+    select(&editor, TextRange::in_block(1, bird.start, bird.end), cx);
+    cx.simulate_keystrokes("cmd-f");
+    tools.read_with(cx, |tools, _| assert_eq!(tools.find_query(), "bird"));
+    assert_eq!(status(&tools, cx), "1 of 1");
+}
+
+/// A table of one row of three cells with `lines` lines each ("A1x" to
+/// "A150x" and so on), between two paragraphs.
+fn a_tall_row() -> Document {
+    let cell = |name: &str| {
+        let lines: Vec<String> = (1..=150).map(|n| format!("{name}{n}x")).collect();
+        lines.join("\n")
+    };
+    let (a, b, c) = (cell("A"), cell("B"), cell("C"));
+    Document::from_blocks(vec![
+        Block::paragraph("Before"),
+        grid(&[&[a.as_str(), b.as_str(), c.as_str()]], false),
+        Block::paragraph("After"),
+    ])
+}
+
+#[gpui::test]
+fn finding_a_match_in_the_second_column_of_a_tall_row_in_view_does_not_scroll(
+    cx: &mut TestAppContext,
+) {
+    setup(cx);
+    let (tools, editor, cx) = open(a_tall_row(), cx);
+    editor.update(cx, |editor, cx| editor.finish_layout(cx));
+    let tenth = editor.read_with(cx, |editor, _| {
+        editor.document().blocks()[1].text().find("A10x").unwrap()
+    });
+    // The view cuts through the row: it starts at the tenth line, the
+    // caret is above the table. What is typed into the bar is searched for
+    // as it is typed, which moves the view; so the view is put back after.
+    let view_at_the_tenth_line = |cx: &mut VisualTestContext| {
+        caret(&editor, 0, 0, cx);
+        editor.update(cx, |editor, cx| {
+            editor.scroll_to_position(Position::new(1, tenth), Autoscroll::Top, cx)
+        });
+        cx.run_until_parked();
+        editor.read_with(cx, |editor, _| editor.scroll_offset())
+    };
+
+    // A line of the second column that is in view: found and selected, and
+    // the view stays where it is.
+    cx.simulate_keystrokes("cmd-f");
+    cx.simulate_input("B12x");
+    assert_eq!(status(&tools, cx), "1 of 1");
+    let scrolled = view_at_the_tenth_line(cx);
+    assert!(scrolled > px(0.), "the view is scrolled into the row");
+    let found = {
+        let range = editor.read_with(cx, |editor, _| {
+            let text = editor.document().blocks()[1].text().to_string();
+            let start = text.find("B12x").unwrap();
+            TextRange::in_block(1, start, start + 4)
+        });
+        editor.read_with(cx, |editor, _| assert!(editor.is_on_screen(range)));
+        range
+    };
+    tools.update_in(cx, |tools, window, cx| tools.find_next(window, cx));
+    cx.run_until_parked();
+    assert_eq!(selection(&editor, cx), found);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.scroll_offset(), scrolled, "the view stayed");
+    });
+
+    // The same in the third column.
+    cx.simulate_keystrokes("cmd-f cmd-a");
+    cx.simulate_input("C15x");
+    assert_eq!(status(&tools, cx), "1 of 1");
+    let scrolled = view_at_the_tenth_line(cx);
+    tools.update_in(cx, |tools, window, cx| tools.find_next(window, cx));
+    cx.run_until_parked();
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.scroll_offset(), scrolled);
+    });
+
+    // A line of the first column far below the view is inside the range
+    // that holds every position on screen, and off the screen all the
+    // same: the view moves to it.
+    cx.simulate_keystrokes("cmd-f cmd-a");
+    cx.simulate_input("A145x");
+    assert_eq!(status(&tools, cx), "1 of 1");
+    let scrolled = view_at_the_tenth_line(cx);
+    tools.update_in(cx, |tools, window, cx| tools.find_next(window, cx));
+    cx.run_until_parked();
+    let late = selection(&editor, cx);
+    assert!(!late.is_empty());
+    editor.read_with(cx, |editor, _| {
+        assert_ne!(editor.scroll_offset(), scrolled, "the view went to it");
+        assert!(editor.is_on_screen(late));
+    });
+}
+
+#[gpui::test]
+fn replace_and_replace_all_in_cells_are_never_refused(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open(
+        Document::from_blocks(vec![
+            Block::paragraph("A cat before."),
+            grid(
+                &[
+                    &["cat", "cats and cat"],
+                    &["concat", "dog"],
+                    &["ca", "t"],
+                    &["one\ncat", ""],
+                ],
+                true,
+            ),
+            Block::paragraph("A cat after."),
+        ]),
+        cx,
+    );
+    let cell = |editor: &Entity<Editor>, row: usize, column: usize, cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            editor.document().blocks()[1]
+                .cell_content(innerword_core::Cell::new(row, column))
+                .unwrap()
+                .text()
+                .to_string()
+        })
+    };
+    let shape = |editor: &Entity<Editor>, cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            let block = &editor.document().blocks()[1];
+            (block.row_count(), block.column_count())
+        })
+    };
+
+    // "ca" and "t" in two cells are not "cat": five matches in the cells,
+    // two in the paragraphs.
+    cx.simulate_keystrokes("cmd-alt-f");
+    cx.simulate_input("cat");
+    assert_eq!(tools.read_with(cx, |tools, _| tools.find_match_count()), 7);
+
+    // One at a time: the replacement goes into the cell, longer than the
+    // match, and the shape stays.
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("kitten");
+    cx.simulate_keystrokes("shift-tab");
+    caret(&editor, 1, cell_bytes(&editor, 1, 0, 0, cx).start, cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("tab enter");
+    assert_eq!(cell(&editor, 0, 0, cx), "kitten");
+    assert_eq!(shape(&editor, cx), (4, 2));
+    editor.read_with(cx, |editor, _| editor.state().check_invariants().unwrap());
+
+    // All of them, as one undo step; a cell with a line break and cells
+    // that hold a part of the word are as they were.
+    cx.simulate_keystrokes("shift-tab");
+    cx.simulate_keystrokes("cmd-enter");
+    let notice = tools.read_with(cx, |tools, _| tools.find_status());
+    assert!(notice.starts_with("Replaced"), "{notice}");
+    assert_eq!(cell(&editor, 0, 0, cx), "kitten");
+    assert_eq!(cell(&editor, 0, 1, cx), "kittens and kitten");
+    assert_eq!(
+        cell(&editor, 1, 0, cx),
+        "konkitten".replace("konkitten", "conkitten")
+    );
+    assert_eq!(cell(&editor, 2, 0, cx), "ca");
+    assert_eq!(cell(&editor, 2, 1, cx), "t");
+    assert_eq!(cell(&editor, 3, 0, cx), "one\nkitten");
+    assert_eq!(cell(&editor, 3, 1, cx), "");
+    assert_eq!(shape(&editor, cx), (4, 2));
+    editor.read_with(cx, |editor, _| {
+        editor.state().check_invariants().unwrap();
+        assert_eq!(editor.document().blocks()[0].text(), "A kitten before.");
+        assert_eq!(editor.document().blocks()[2].text(), "A kitten after.");
+        assert!(editor.document().blocks()[1].as_table().unwrap().header());
+    });
+    assert_eq!(tools.read_with(cx, |tools, _| tools.find_match_count()), 0);
+
+    editor.update(cx, |editor, cx| editor.edit(|state| state.undo(), cx));
+    cx.run_until_parked();
+    assert_eq!(cell(&editor, 0, 1, cx), "cats and cat");
+    assert_eq!(cell(&editor, 3, 0, cx), "one\ncat");
+    assert_eq!(shape(&editor, cx), (4, 2));
 }

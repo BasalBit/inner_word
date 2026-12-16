@@ -786,6 +786,52 @@ pub(crate) fn range_pieces(doc: &Document, r: TextRange) -> Vec<(usize, Range<us
     out
 }
 
+/// Whether the characterwise range `r` (a motion's or a text object's)
+/// reaches into a table and is not inside one cell of it: an end in a table
+/// and the other end in another cell, another block or another table.
+/// Such a range goes by [`motion_pieces`] (see `Vim::delete_by_pieces`).
+pub(crate) fn crosses_a_cell_edge(doc: &Document, r: TextRange) -> bool {
+    let (s, e) = (doc.clamp_position(r.start), doc.clamp_position(r.end));
+    let (st, et) = (is_table(doc, s.block), is_table(doc, e.block));
+    if !st && !et {
+        return false;
+    }
+    if s.block != e.block {
+        return true;
+    }
+    let blk = &doc.blocks()[s.block];
+    blk.cell_at(s.offset).map(|(c, _)| c) != blk.cell_at(e.offset).map(|(c, _)| c)
+}
+
+/// The text a characterwise range of a motion or a text object covers,
+/// block by block: in a table the covered part of each cell
+/// (`Block::cell_pieces`: never a separator, never text before the range's
+/// start or after its end), in any other block the text between the ends.
+/// Empty pieces are left out. Unlike [`range_pieces`] (a Visual selection,
+/// which covers 3.5's rectangle of whole cells), only what the range names.
+pub(crate) fn motion_pieces(doc: &Document, r: TextRange) -> Vec<(usize, Range<usize>)> {
+    let (s, e) = (doc.clamp_position(r.start), doc.clamp_position(r.end));
+    let mut out = Vec::new();
+    for b in s.block..=e.block {
+        let from = if b == s.block { s.offset } else { 0 };
+        let to = if b == e.block { e.offset } else { len_of(doc, b) };
+        if from >= to {
+            continue;
+        }
+        if is_table(doc, b) {
+            out.extend(
+                doc.blocks()[b]
+                    .cell_pieces(from..to)
+                    .into_iter()
+                    .map(|p| (b, p)),
+            );
+        } else {
+            out.push((b, from..to));
+        }
+    }
+    out
+}
+
 /// The text pieces of `lines`, block by block: the text of the lines of
 /// code and cells, whole blocks (a table among them by its cells), and
 /// the cells of the covered rows. Empty pieces are left out.

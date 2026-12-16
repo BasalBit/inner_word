@@ -813,3 +813,78 @@ fn ctrl_r_of_lines_in_a_cell_types_them_into_the_cell() {
         c("|x\n▦ ab¦cd", "yyji<C-r>\"<Esc>", "x\n▦ x↵|ab¦cd"),
     ]);
 }
+
+/// A characterwise operator whose motion or text object crosses a cell edge
+/// takes the piece it covers of each cell and nothing more (the rule is at
+/// `Vim::delete_by_pieces`): a cell edge is a line end that is never joined.
+/// Each case: the buffer, the keys, what is left, the register.
+const ACROSS_CELL_EDGES: &[(&str, &str, &str, &str)] = &[
+    // `de` on a cell's last character goes into the next cell, as at the
+    // end of a line in Vim; `one tw` stays.
+    ("▦ one tw|o¦three", "de", "▦ one t|w¦", "▦ o¦three"),
+    ("▦ |ab cd¦ef gh", "d3w", "▦ |¦gh", "▦ ab cd¦ef "),
+    ("▦ ab¦c|d", "2db", "▦ |¦d", "▦ ab¦c"),
+    ("▦ ab. C|d¦ef. Gh", "d)", "▦ ab. |C¦Gh", "▦ d¦ef. "),
+    ("▦ a|b¦cd¦ef", "d/e<CR>", "▦ |a¦¦ef", "▦ b¦cd"),
+    ("▦ x|ab¦cd¦eb", "/b<CR>dn", "▦ x|a¦¦b", "▦ b¦cd¦e"),
+    ("▦ |(a¦b) c", "d%", "▦ |¦ c", "▦ (a¦b)"),
+    ("▦ x. A|b¦cd. y", "das", "▦ x.| ¦y", "▦ Ab¦cd. "),
+    ("▦ (a|b¦cd) e", "di(", "▦ |(¦) e", "▦ ab¦cd"),
+    ("▦ a|b¦cd\n\nx", "d}", "▦ |a¦\n\nx", "▦ b¦cd"),
+    ("▦ a|b↵c¦cd\n\nx", "d}", "▦ |a¦\n\nx", "▦ b↵c¦cd"),
+    ("x\n\n▦ ab¦c|d", "d{", "x\n▦ |¦d", "\n▦ ab¦c"),
+    // Over rows, in reading order: the cells beside the span stay.
+    ("▦ ab¦|cd‖ef¦gh", "d2e", "▦ ab¦|‖¦gh", "▦ ¦cd‖ef¦"),
+    // Vim makes an exclusive motion that ends at a line's start linewise:
+    // never whole cells or rows over a cell edge.
+    ("▦ a↵|b¦cd‖ef¦g", "d/e<CR>", "▦ a↵|¦‖ef¦g", "▦ b¦cd"),
+    // From a table into the text below and from above into a table: the
+    // text outside goes as text, nothing is merged, the rest of the rows
+    // stays.
+    ("▦ a|b\nxy", "d/y<CR>", "▦ |a\ny", "▦ b\nx"),
+    ("x|y\n▦ ab¦cd", "d/c<CR>", "|x\n▦ ¦cd", "y\n▦ ab"),
+    ("|xy\n▦ ab¦cd", "d/c<CR>", "▦ |¦cd", "xy\n▦ ab"),
+    ("|xy\n▦ ab¦cd", "d2e", "▦ |¦cd", "xy\n▦ ab"),
+];
+
+#[test]
+fn a_characterwise_operator_across_a_cell_edge_takes_only_what_it_spans() {
+    let cases: Vec<Case> = ACROSS_CELL_EDGES
+        .iter()
+        .map(|(buffer, keys, after, reg)| {
+            c(buffer, keys, after).regs(Box::leak(Box::new([('"', *reg)])))
+        })
+        .collect();
+    run(&cases);
+}
+
+#[test]
+fn a_change_a_yank_and_a_case_change_across_a_cell_edge_take_only_what_they_span() {
+    run(&[
+        c("▦ one tw|o¦three", "ceX<Esc>", "▦ one tw|X¦").regs(&[('"', "▦ o¦three")]),
+        // (`cw` is `ce`, as in Vim.)
+        c("▦ |ab cd¦ef gh", "c3wX<Esc>", "▦ |X¦ gh"),
+        c("▦ |ab cd¦ef gh", "y3w", "▦ |ab cd¦ef gh").regs(&[('"', "▦ ab cd¦ef ")]),
+        // 3.10: case changes go cell by cell over the covered parts.
+        c("▦ one tw|o¦three", "gUe", "▦ one tw|O¦THREE"),
+        c("▦ |ab cd¦ef gh", "g~3w", "▦ |AB CD¦EF gh"),
+        c("▦ ab¦c|d", "gU2b", "▦ |AB¦Cd"),
+        c("▦ (a|b¦cd) e", "gUi(", "▦ (|AB¦CD) e"),
+        c("▦ a|b¦ßd¦ef", "gU/e<CR>", "▦ a|B¦ẞD¦ef"),
+    ]);
+}
+
+#[test]
+fn an_operator_across_a_cell_edge_is_undone_in_one_step() {
+    for (buffer, keys, _, _) in ACROSS_CELL_EDGES {
+        let mut s = Session::new(buffer);
+        let before = s.text();
+        let depth = s.ed.undo_depth();
+        s.keys(keys);
+        assert_ne!(s.text(), before, "{buffer:?} {keys:?} changed nothing");
+        assert_eq!(s.ed.undo_depth(), depth + 1, "{buffer:?} {keys:?}: one undo step");
+        s.keys("u");
+        assert_eq!(s.text(), before, "{buffer:?} {keys:?} then u");
+        s.check_invariants().unwrap();
+    }
+}

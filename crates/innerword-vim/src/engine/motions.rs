@@ -696,7 +696,14 @@ impl Vim {
                     let start_in_indent = buf::line_start(doc, s) == su.start
                         && s.offset <= buf::first_non_blank(doc, s.block, su.start);
                     if start_in_indent && e.offset == eu.start {
-                        return Target::Lines(buf::lines_walked(doc, s, prev_end));
+                        let lines = buf::lines_walked(doc, s, prev_end);
+                        // (Not over a cell edge: whole cells or rows would
+                        // take more than the motion spans; the range stays
+                        // characterwise and goes by the cells' pieces,
+                        // `Vim::delete_by_pieces`.)
+                        if !matches!(lines, Lines::Cells { .. } | Lines::Mixed { .. }) {
+                            return Target::Lines(lines);
+                        }
                     }
                     // Otherwise the end moves to the end of the line before.
                     e = prev_end;
@@ -715,7 +722,10 @@ impl Vim {
         };
         let doc = cx.ed.document();
         let (s, e) = (r.start, r.end);
-        if buf::same_line(doc, s, e) {
+        // (Over a cell edge the lines would be whole cells or rows, more
+        // than the motion spans: it stays characterwise, by the cells'
+        // pieces, `Vim::delete_by_pieces`.)
+        if buf::same_line(doc, s, e) || buf::crosses_a_cell_edge(doc, *r) {
             return target;
         }
         let su = buf::unit_at(doc, s);

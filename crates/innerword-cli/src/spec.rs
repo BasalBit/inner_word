@@ -474,7 +474,11 @@ otherwise: quote enough of the words around it. It is matched against the text w
 --new is Markdown: plain words take the formatting of what they replace, an empty --new \
 deletes. Formatting and comments outside the replaced text stay as they are. An --old that runs \
 across an image is refused, so that no image goes unnoticed: replace the text before and after \
-it separately, or give --old as Markdown with the line of the image in it.",
+it separately, or give --old as Markdown with the line of the image in it. In a table --old has \
+to stay within one cell (in the plain text a row is a line and its cells are separated by tabs): \
+one that runs across cells, into a table or out of one is refused, so that no cell is emptied: \
+quote text within one cell, or give the whole table as Markdown as --old and the new table as \
+--new.",
         positionals: &[arg("document", DOCUMENT)],
         options: &[
             value(

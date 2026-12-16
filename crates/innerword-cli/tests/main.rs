@@ -15,4 +15,5 @@ mod suite {
     mod output;
     mod pages;
     mod review;
+    mod tables;
 }

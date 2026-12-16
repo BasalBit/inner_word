@@ -326,10 +326,23 @@ impl Vim {
                 if op_pending && buf::is_table(doc, b) {
                     // In a table `dj` takes the line `j` goes to: the next
                     // line of the cell, else the cell below (3.2), past the
-                    // table's edge the line beside it.
+                    // table's edge the line beside it, and from there on
+                    // the count goes on by lines (`d5j` takes five lines,
+                    // however few of them are in the table).
                     let mut p = origin;
                     for _ in 0..n {
-                        match buf::grid_line_step(doc, p, down) {
+                        let next = if buf::is_table(doc, p.block) {
+                            buf::grid_line_step(doc, p, down)
+                        } else {
+                            let u = buf::unit_at(doc, p);
+                            let v = if down {
+                                buf::unit_next(doc, u)
+                            } else {
+                                buf::unit_prev(doc, u)
+                            };
+                            v.map(|v| v.start_pos())
+                        };
+                        match next {
                             Some(q) => p = q,
                             None => break,
                         }

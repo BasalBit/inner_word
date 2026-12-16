@@ -912,3 +912,24 @@ fn colon_j_joins_the_caret_s_line_of_the_cell() {
         c("▦ a↵b¦|c↵d", ":j<CR>u", "▦ a↵b¦|c↵d"),
     ]);
 }
+
+#[test]
+fn a_count_of_j_or_k_from_a_table_goes_on_by_lines_past_its_edge() {
+    // `dNj` takes the N lines `Nj` passes over: by the grid in the table,
+    // then by lines; the rows reached are emptied, the paragraphs removed.
+    let buffer = "▦ |a‖b\np1\np2\np3";
+    run(&[
+        c(buffer, "d2j", "▦ |‖\np2\np3"),
+        c(buffer, "d3j", "▦ |‖\np3"),
+        c(buffer, "d4j", "▦ |‖"),
+        c(buffer, "d5j", "▦ |‖"),
+        c(buffer, "d3ju", buffer),
+        c(buffer, "gU3j", "▦ |A‖B\nP1\nP2\np3"),
+        c(buffer, "y3j", buffer).regs(&[('"', "▦ a‖b\np1\np2\n")]),
+        c("p1\np2\np3\n▦ a‖|b", "d2k", "p1\np2\n▦ |‖"),
+        c("p1\np2\np3\n▦ a‖|b", "d4k", "▦ |‖"),
+        c("p1\np2\np3\n▦ a‖|b", "gU3k", "p1\n|P2\nP3\n▦ A‖B"),
+        // A second table below: entered by lines, its rows to the line.
+        c("▦ |a‖b\np\n▦ c‖d", "d3j", "▦ |‖\n▦ ‖d"),
+    ]);
+}

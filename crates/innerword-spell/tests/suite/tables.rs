@@ -245,6 +245,50 @@ fn a_column_of_equal_cells_is_asked_about_once_and_an_edit_asks_for_the_cell(
 }
 
 #[gpui::test]
+fn a_table_checked_across_slices_keeps_every_line_in_the_cache(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    setup(cx);
+    // 2 ms a call, 40 different lines: no slice holds them all, so the
+    // table is checked in several slices.
+    let service = Rc::new(english().check_cost(Duration::from_millis(2)));
+    let words = [
+        "ship", "boats", "town", "quiet", "harbor", "weather", "morning",
+    ];
+    let lines: Vec<String> = (0..40)
+        .map(|i| format!("the {} {}", words[i % 7], words[i / 7]))
+        .collect();
+    let unique: std::collections::HashSet<&String> = lines.iter().collect();
+    assert_eq!(unique.len(), 40);
+    let rows: Vec<Vec<&str>> = lines
+        .chunks(4)
+        .map(|row| row.iter().map(String::as_str).collect())
+        .collect();
+    let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+    let (checker, editor, cx) = open(grid(&rows), &service, cx);
+    settle(&checker, cx);
+    let (slices, _) = checker.read_with(cx, |checker, _| checker.slice_stats());
+    assert!(slices >= 2, "the table took several slices ({slices})");
+    let asked = service.checked_texts();
+    assert_eq!(
+        asked.len(),
+        40,
+        "every line asked once: {asked:?} {lines:?}"
+    );
+
+    service.reset_calls();
+    let at = offset_of(&editor, &lines[17], cx) + lines[17].len();
+    caret(&editor, 0, at, cx);
+    cx.simulate_input("!");
+    wait(EDIT_PAUSE, cx);
+    settle(&checker, cx);
+    assert_eq!(
+        service.checked_texts(),
+        [format!("{}!", lines[17])],
+        "the lines of the earlier slices come from the cache"
+    );
+}
+
+#[gpui::test]
 fn a_correction_in_a_cell_is_never_refused(cx: &mut TestAppContext) {
     setup(cx);
     let service = Rc::new(english());

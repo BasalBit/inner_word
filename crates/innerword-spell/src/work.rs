@@ -585,13 +585,21 @@ impl SpellChecker {
         let (id, revision) = (block.id(), block.revision());
         let mut partial = match self.partial.take() {
             Some(partial) if partial.block == id && partial.revision == revision => partial,
-            _ => Partial {
-                block: id,
-                revision,
-                at: 0,
-                found: Vec::new(),
-                tag: None,
-            },
+            other => {
+                // An unfinished check that will not be taken up again:
+                // what its lines learned goes back to their block's cache.
+                if let Some(old) = other {
+                    self.cells.entry(old.block).or_default().extend(old.used);
+                }
+                Partial {
+                    block: id,
+                    revision,
+                    at: 0,
+                    found: Vec::new(),
+                    tag: None,
+                    used: HashMap::new(),
+                }
+            }
         };
         if let Some(text) = checkable_text(block) {
             let text: &str = &text;
@@ -603,7 +611,7 @@ impl SpellChecker {
             } else {
                 HashMap::new()
             };
-            let mut used: HashMap<String, CellResult> = HashMap::new();
+            let mut used = std::mem::take(&mut partial.used);
             while partial.at < text.len() {
                 if table && text.as_bytes()[partial.at] == b'\n' {
                     partial.at += 1;
@@ -684,8 +692,8 @@ impl SpellChecker {
                     && deadline.is_some_and(|deadline| Instant::now() >= deadline)
                 {
                     if table {
-                        cache.extend(used);
                         self.cells.insert(id, cache);
+                        partial.used = used;
                     }
                     self.partial = Some(partial);
                     return Checked::Interrupted;

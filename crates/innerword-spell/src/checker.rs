@@ -138,6 +138,11 @@ pub(crate) struct Partial {
     pub(crate) at: usize,
     pub(crate) found: Vec<Range<usize>>,
     pub(crate) tag: Option<Tag>,
+    /// A table: the lines of this text that were asked about or taken
+    /// from the cache in the earlier slices, the next ones' `used` goes
+    /// on from here. Without them the block's cache would keep only the
+    /// lines of its last slice.
+    pub(crate) used: HashMap<String, CellResult>,
 }
 
 /// The result of the block the caret is typing in: one word is not shown

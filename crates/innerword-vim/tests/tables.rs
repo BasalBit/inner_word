@@ -888,3 +888,27 @@ fn an_operator_across_a_cell_edge_is_undone_in_one_step() {
         s.check_invariants().unwrap();
     }
 }
+
+#[test]
+fn colon_j_joins_the_caret_s_line_of_the_cell() {
+    // `:j` is `J` (3.10): it addresses the line of the cell the caret is on,
+    // as `:d`, `:y`, `:>` and `:s` do, never the table's first line.
+    run(&[
+        c("▦ a↵b¦|c↵d", ":j<CR>", "▦ a↵b¦|c d"),
+        c("▦ |a↵b↵c¦d", ":j<CR>", "▦ |a b↵c¦d"),
+        c("▦ a↵|b↵c¦d", ":j<CR>", "▦ a↵|b c¦d"),
+        c("x\n▦ a¦b‖|c↵d¦e\ny", ":j<CR>", "x\n▦ a¦b‖|c d¦e\ny"),
+        // A count joins that many lines from the caret's.
+        c("▦ a↵|b↵c↵d¦e", ":j 3<CR>", "▦ a↵|b c d¦e"),
+        c("▦ a↵|b↵c↵d¦e", ":j3<CR>", "▦ a↵|b c d¦e"),
+        // A range counted from the caret.
+        c("▦ a↵|b↵c↵d¦e", ":.,.+1j<CR>", "▦ a↵|b c↵d¦e"),
+        c("▦ a↵|b↵c↵d¦e", ":.,.+2j<CR>", "▦ a↵|b c d¦e"),
+        // A cell's last line: nothing to join, the next cell is not a line.
+        c("▦ a↵b¦|c", ":j<CR>", "▦ a↵b¦|c"),
+        // `:j!` keeps the white space.
+        c("▦ x¦|c↵  d", ":j!<CR>", "▦ x¦|c  d"),
+        // Undo brings the line break back.
+        c("▦ a↵b¦|c↵d", ":j<CR>u", "▦ a↵b¦|c↵d"),
+    ]);
+}

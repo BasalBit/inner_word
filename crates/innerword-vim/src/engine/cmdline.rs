@@ -640,14 +640,47 @@ impl Vim {
                 };
                 self.leave_visual_quietly(cx);
                 // `:j N` joins N lines starting with the last of the range.
-                let (first, count) = match parsed.count {
-                    Some(n) => (r.end - 1, n.max(2)),
-                    None => (r.start, r.len().max(2)),
+                // In a table the lines are its cells' lines, addressed as
+                // `:d` addresses them: the caret's line, a line counted from
+                // it, or the lines of a range that names the table whole
+                // (from its first line).
+                let doc = cx.ed.document();
+                let (at, count) = match parsed.count {
+                    Some(n) => {
+                        let last = r.end - 1;
+                        let place = ends
+                            .iter()
+                            .copied()
+                            .filter(|p| p.block == last && buf::is_table(doc, last))
+                            .max()
+                            .map(|p| Position::new(last, buf::line_start(doc, p)));
+                        (place.unwrap_or(Position::new(last, 0)), n.max(2))
+                    }
+                    None if buf::is_table(doc, r.start) || buf::is_table(doc, r.end - 1) => {
+                        let lines = Self::ex_lines(cx, r.clone(), &ends, walked);
+                        let from = lines.start(doc);
+                        let from = Position::new(from.block, buf::line_start(doc, from));
+                        (from, lines.count(doc).max(2))
+                    }
+                    None => (Position::new(r.start, 0), r.len().max(2)),
                 };
-                let at = Position::new(first, 0);
-                // Vim goes to the first line and keeps the column.
-                self.hint_undo(cx, Position::new(first, origin.offset));
-                let has_next = first + 1 < cx.ed.document().block_count();
+                let first = at.block;
+                // Vim goes to the first line and keeps the column (in a
+                // table the caret's place on the line joined).
+                let hint = if buf::is_table(doc, first) {
+                    if buf::unit_at(doc, origin) == buf::unit_at(doc, at) {
+                        origin
+                    } else {
+                        at
+                    }
+                } else {
+                    Position::new(first, origin.offset)
+                };
+                self.hint_undo(cx, hint);
+                // (A table's lines join inside its cells: whether there is a
+                // line to join is the join's own answer.)
+                let has_next = first + 1 < cx.ed.document().block_count()
+                    || buf::is_table(cx.ed.document(), first);
                 // `:j!` adds and removes no spaces.
                 if has_next && self.join_lines(cx, at, count, !parsed.bang) {
                     // The cursor goes to the first non-blank of the line.

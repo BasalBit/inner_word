@@ -507,6 +507,12 @@ mod tests {
             "across cells, from text outside a table into it, out of it, or around a whole table \
              is refused (exit code 2, `find` marks such a place)",
             "give the whole table as Markdown as `--old` and the new table as `--new`",
+            "the lines of `--new` become line breaks inside that cell and a tab a space, and the \
+             cells beside it are never touched",
+            "keep the rows and cells you leave as they are, with their colours and comments, while \
+             the table keeps its columns, their alignments and its header row (rows can come and \
+             go); a table whose columns, alignments or header row change is made anew, and \
+             comments in it lose their place.",
             "The widths the writer gave the columns are kept while the number of columns stays; \
              you cannot set them.",
             "across cells of a table)",

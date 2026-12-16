@@ -8,6 +8,9 @@
 //! Files written: `sample.md`, `sample-footnotes.md`, `sample.txt`,
 //! `sample-social.txt`, `sample.docx`, `lists.docx` (one page of lists that
 //! restart in every way, small enough for a Quick Look thumbnail),
+//! `tables.docx`, `tables.md` and `tables.txt` (tables: a header, set and
+//! equal widths, alignments, formatting and a comment in a cell, a table
+//! with no header),
 //! `book.docx`, `chapter2.docx`, `book-mixed.docx`, `sample-restyled.docx`, `sample-en-GB.docx`
 //! and `book-languages.docx` (the proofing language), `book.md`, and `long.docx`: a book of 1,200 sections whose
 //! numbered items say their own number ("item 2"), which passes every
@@ -29,7 +32,7 @@ use std::collections::BTreeMap;
 use innerword_core::{
     Alignment, Block, BlockKind, Document, DocumentSettings, EditorState, Highlight, Image,
     ImageId, ImageWidth, InlineAttrs, InlineStyle, Margins, Orientation, PageSetup, PaperSize,
-    Position, Rgb, Selection, SpellingLanguage, Typography,
+    Position, Rgb, Selection, SpellingLanguage, Table, Typography,
 };
 use innerword_export::{
     DocxOptions, ExportFormat, ExportOptions, ExportSource, ImageData, ImageFileFormat,
@@ -472,6 +475,84 @@ fn image_samples(
     Ok(())
 }
 
+/// Tables, for looking at in Word and Pages: a header row with the three
+/// alignments and widths that were set, a table of equal columns with
+/// formatted cells, a line break and a comment in a cell, and one with no
+/// header, between paragraphs.
+fn tables() -> Document {
+    let cell = |text: &str| Block::paragraph(text);
+    let mut rich = Block::new(BlockKind::Paragraph)
+        .with_span("bold ", style(InlineStyle::Bold))
+        .with_span("italic ", style(InlineStyle::Italic))
+        .with_span("code", style(InlineStyle::Code));
+    rich = rich.with_span(
+        " and a link",
+        InlineAttrs {
+            link: Some("https://example.com".to_string()),
+            ..plain()
+        },
+    );
+    let priced = Table::new(3, true)
+        .with_align(1, Alignment::Right)
+        .with_align(2, Alignment::Center)
+        .with_widths(Some(&[500, 250, 250]));
+    let equal = Table::new(3, true);
+    let bare = Table::new(2, false).with_align(1, Alignment::Right);
+    let blocks = vec![
+        Block::with_text(BlockKind::heading(1), "Tables"),
+        Block::paragraph(
+            "A table with widths that were set (50, 25 and 25 percent), a header and three alignments:",
+        ),
+        Block::table_with_cells(
+            priced,
+            vec![
+                vec![cell("Item"), cell("Price"), cell("Note")],
+                vec![cell("Black ink"), cell("12.00"), cell("in stock")],
+                vec![
+                    cell("Fountain pen"),
+                    cell("149.50"),
+                    cell("a pipe | in a cell"),
+                ],
+                vec![cell("Paper"), cell("4.20"), cell("")],
+            ],
+        ),
+        Block::paragraph("Equal columns, formatted cells and a line break in one:"),
+        Block::table_with_cells(
+            equal,
+            vec![
+                vec![cell("One"), cell("Two"), cell("Three")],
+                vec![
+                    rich,
+                    cell("first line\nsecond line"),
+                    cell("commented words"),
+                ],
+                vec![cell("a"), cell("b"), cell("c")],
+            ],
+        ),
+        Block::paragraph("A table with no header row:"),
+        Block::table_with_cells(
+            bare,
+            vec![
+                vec![cell("left"), cell("right")],
+                vec![cell("alpha"), cell("1")],
+            ],
+        ),
+        Block::paragraph("Text after the last table."),
+        Block::table(2, 2, false),
+    ];
+    let mut ed = EditorState::new(Document::from_blocks(blocks));
+    // "commented words" in the second row of the second table.
+    let text = ed.document().blocks()[4].text().to_string();
+    let at = text.find("commented").unwrap();
+    ed.set_selection(Selection::new(
+        Position::new(4, at),
+        Position::new(4, at + "commented words".len()),
+    ));
+    ed.add_comment("A comment inside a table cell.", "Ada", 1)
+        .unwrap();
+    ed.into_document()
+}
+
 fn main() -> std::io::Result<()> {
     let dir = std::env::args().nth(1).unwrap_or_else(|| ".".to_string());
     let dir = std::path::Path::new(&dir);
@@ -510,6 +591,27 @@ fn main() -> std::io::Result<()> {
     std::fs::write(
         dir.join("lists.docx"),
         to_docx(&ExportSource::single("Lists", &lists), &docx),
+    )?;
+
+    let tables = tables();
+    let tables_source = ExportSource::single("Tables", &tables);
+    std::fs::write(
+        dir.join("tables.docx"),
+        to_docx(
+            &tables_source,
+            &DocxOptions {
+                comments: true,
+                ..docx.clone()
+            },
+        ),
+    )?;
+    std::fs::write(
+        dir.join("tables.md"),
+        to_markdown(&tables_source, &MarkdownOptions::default()),
+    )?;
+    std::fs::write(
+        dir.join("tables.txt"),
+        to_plain_text(&tables_source, &PlainTextOptions::default()),
     )?;
 
     let long = long_book(1200);

@@ -14,6 +14,12 @@
 //! - Fenced and indented code blocks; the first word after the fence is
 //!   the language.
 //! - Thematic breaks are dividers.
+//! - A GitHub table is a table of the document: its first row is the header
+//!   (unless every cell of it is empty, which is how the exporter says "no
+//!   header": then the row is left out and the table has none), the
+//!   delimiter row gives each column's alignment, every cell is inline text
+//!   with its formatting (`<br>` is a line break in it, `\|` a pipe), and no
+//!   column widths are set: the columns are equal shares.
 //! - A hard line break (a backslash or two spaces before the line end) is
 //!   a line break inside the block. A plain line end inside a paragraph is
 //!   a space, as in every Markdown renderer
@@ -50,7 +56,9 @@
 //! Each of these is kept as readable text and reported as an
 //! [`ImportWarning`]:
 //!
-//! - A table becomes a code block holding the table as aligned text.
+//! - A table inside a list item, a quote or a footnote, or with more than 20
+//!   columns or 1,000 rows, becomes a code block holding the table as
+//!   aligned text.
 //! - An image that nobody resolved (below) becomes a link to the image;
 //!   its text is the alternative text, or the address when there is none.
 //! - A footnote reference stays `[^1]` in the text, and the note becomes a
@@ -131,21 +139,23 @@
 //! use innerword_export::{ImportWarningKind, MarkdownImportOptions, from_markdown};
 //!
 //! let imported = from_markdown(
-//!     "Costs:\n\n| Item | Price |\n|------|------:|\n| Ink  | 12 |\n",
+//!     "Costs:\n\n- A list\n\n  | Item | Price |\n  |------|------:|\n  | Ink  | 12 |\n",
 //!     &MarkdownImportOptions::default(),
 //! );
-//! let table = &imported.document.blocks()[1];
+//! let table = &imported.document.blocks()[2];
 //! assert_eq!(table.kind(), &BlockKind::code());
 //! assert_eq!(table.text(), "| Item | Price |\n| ---- | ----: |\n| Ink  |    12 |");
 //! assert_eq!(imported.warnings[0].kind, ImportWarningKind::Table);
-//! assert_eq!(imported.warnings[0].line, 3);
+//! assert_eq!(imported.warnings[0].line, 5);
 //! ```
 
 use std::borrow::Cow;
 
 use innerword_core::{
     Alignment, Block, BlockKind, Document, DocumentSettings, Highlight, Image, ImageWidth,
-    InlineAttrs, MAX_INDENT, Rgb, text::normalize_input,
+    InlineAttrs, MAX_INDENT, Rgb, Table as DocumentTable,
+    table::{MAX_COLUMNS, MAX_ROWS},
+    text::normalize_input,
 };
 use pulldown_cmark::{
     Alignment as ColumnAlignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd,
@@ -407,6 +417,7 @@ pub fn from_markdown_with_images(
         if let Some(block) = draft.finish(options, opening) {
             opening &= !block.kind().is_list_item()
                 && !block.is_void()
+                && !block.is_table()
                 && !block.kind().is_code()
                 && block.text().trim().is_empty();
             blocks.push(block);
@@ -564,6 +575,8 @@ struct Draft {
     /// else, or the paragraph for the rest of a line that had no rest.
     /// Such a block is not part of the text.
     left_to_an_image: bool,
+    /// The cells of a table, row by row, when the block is one.
+    cells: Vec<Vec<Draft>>,
 }
 
 impl Draft {
@@ -575,6 +588,7 @@ impl Draft {
             spans: Vec::new(),
             keep_empty: false,
             left_to_an_image: false,
+            cells: Vec::new(),
         }
     }
 
@@ -609,14 +623,30 @@ impl Draft {
 
     /// Whether the block shows nothing: no text, or white space only.
     fn is_blank(&self) -> bool {
-        self.spans
-            .iter()
-            .all(|(text, attrs)| !attrs.code && text.chars().all(char::is_whitespace))
+        !self.kind.is_table()
+            && self
+                .spans
+                .iter()
+                .all(|(text, attrs)| !attrs.code && text.chars().all(char::is_whitespace))
     }
 
     /// The finished block, or `None` for a paragraph that ended up with
     /// nothing in it. `opening` says that the block opens the text.
     fn finish(mut self, options: &MarkdownImportOptions, opening: bool) -> Option<Block> {
+        if let BlockKind::Table(table) = &self.kind {
+            let rows: Vec<Vec<Block>> = std::mem::take(&mut self.cells)
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|cell| {
+                            cell.finish(options, false)
+                                .unwrap_or_else(|| Block::new(BlockKind::Paragraph))
+                        })
+                        .collect()
+                })
+                .collect();
+            return Some(Block::table_with_cells(table.clone(), rows));
+        }
         let mut block = Block::new(self.kind.clone())
             .with_indent(self.indent)
             .with_alignment(self.alignment);
@@ -1138,9 +1168,28 @@ struct Importer<'a> {
     align: Option<(Alignment, String)>,
     html_block: Option<(String, usize)>,
     in_code_block: bool,
+    /// The table being read, as aligned text: what becomes of one that the
+    /// document cannot hold.
     table: Option<Table>,
+    /// The same table as cells of formatted text, when it can be a table of
+    /// the document.
+    grid: Option<Grid>,
     /// The label of a footnote definition, to put before its first block.
     footnote: Option<String>,
+}
+
+/// A table that becomes a table block while it is read: its cells are
+/// drafts of paragraphs put at the end of the drafts as they begin, and
+/// taken out again when the table ends.
+struct Grid {
+    /// Where the first cell is among the drafts.
+    start: usize,
+    /// The number of cells of each row so far; the first row is the head.
+    rows: Vec<usize>,
+    /// Where the table begins in the source, for its warning.
+    offset: usize,
+    /// A cell is being read.
+    in_cell: bool,
 }
 
 impl<'a> Importer<'a> {
@@ -1179,6 +1228,7 @@ impl<'a> Importer<'a> {
             html_block: None,
             in_code_block: false,
             table: None,
+            grid: None,
             footnote: None,
         }
     }
@@ -1536,7 +1586,7 @@ impl<'a> Importer<'a> {
                     image,
                     width,
                     alignment,
-                } if self.image_can_stand_here() => {
+                } if !self.in_cell() && self.image_can_stand_here() => {
                     let linked = self.links.iter().any(|link| !link.is_empty())
                         || self.attrs(false).link.is_some();
                     Fate::Block(Box::new(Placed {
@@ -1776,8 +1826,20 @@ impl<'a> Importer<'a> {
 
     // ----- events ---------------------------------------------------------------------
 
+    /// Whether a cell of a table that becomes a table block is being read.
+    fn in_cell(&self) -> bool {
+        self.grid.as_ref().is_some_and(|grid| grid.in_cell)
+    }
+
     fn event(&mut self, event: Event<'_>, offset: usize) {
         if self.table.is_some() {
+            if self.grid.is_some() {
+                // The text of the table is kept beside its cells, for the
+                // case that it passes the limits at its end.
+                self.table_event(event.clone());
+                self.grid_event(event, offset);
+                return;
+            }
             // A table is kept as text, its images with it. The resolver is
             // asked all the same: it hears of every image of the text.
             if let Event::Start(Tag::Image { dest_url, .. }) = &event {
@@ -1792,6 +1854,94 @@ impl<'a> Importer<'a> {
             }
             return;
         }
+        self.content_event(event, offset);
+    }
+
+    /// An event inside a table that becomes a table block: its structure
+    /// makes the cells, the rest is the content of the cell, read as any
+    /// inline content is.
+    fn grid_event(&mut self, event: Event<'_>, offset: usize) {
+        match event {
+            Event::Start(Tag::TableHead | Tag::TableRow) => {
+                if let Some(grid) = &mut self.grid {
+                    grid.rows.push(0);
+                }
+            }
+            Event::Start(Tag::TableCell) => {
+                self.close_inline();
+                // A cell is a paragraph that is there whatever it holds.
+                let mut cell = Draft::new(BlockKind::Paragraph);
+                cell.keep_empty = true;
+                self.drafts.push(cell);
+                self.cur = Some(self.drafts.len() - 1);
+                if let Some(grid) = &mut self.grid {
+                    grid.in_cell = true;
+                    if let Some(n) = grid.rows.last_mut() {
+                        *n += 1;
+                    }
+                }
+            }
+            Event::End(TagEnd::TableCell) => {
+                self.close_inline();
+                if let Some(grid) = &mut self.grid {
+                    grid.in_cell = false;
+                }
+            }
+            Event::End(TagEnd::Table) => self.end_grid(),
+            Event::Start(Tag::Table(_)) | Event::End(TagEnd::TableHead | TagEnd::TableRow) => {}
+            event => self.content_event(event, offset),
+        }
+    }
+
+    /// The table that was read as cells ends: it is a table block, or, past
+    /// the limits of a table, the text it was kept as.
+    fn end_grid(&mut self) {
+        let (Some(grid), Some(text)) = (self.grid.take(), self.table.take()) else {
+            return;
+        };
+        self.close_inline();
+        let cells = self.drafts.split_off(grid.start);
+        if text.columns.len() > MAX_COLUMNS || grid.rows.len() > MAX_ROWS {
+            self.warn(ImportWarningKind::Table, grid.offset);
+            let block = self.start_block(BlockKind::code());
+            self.drafts[block].push(&text.render(), InlineAttrs::default());
+            self.close_inline();
+            return;
+        }
+        let mut cells = cells.into_iter();
+        let mut rows: Vec<Vec<Draft>> = grid
+            .rows
+            .iter()
+            .map(|n| cells.by_ref().take(*n).collect())
+            .collect();
+        // A head row with nothing in it is how Markdown says that the
+        // table has no header.
+        let empty_head = rows
+            .first()
+            .is_some_and(|row| row.iter().all(Draft::is_blank));
+        if empty_head {
+            rows.remove(0);
+        }
+        let mut table = DocumentTable::new(text.columns.len(), !empty_head);
+        for (column, alignment) in text.columns.iter().enumerate() {
+            table = table.with_align(
+                column,
+                match alignment {
+                    ColumnAlignment::Left => Alignment::Left,
+                    ColumnAlignment::Center => Alignment::Center,
+                    ColumnAlignment::Right => Alignment::Right,
+                    ColumnAlignment::None => Alignment::Left,
+                },
+            );
+        }
+        let mut draft = Draft::new(BlockKind::Table(table));
+        draft.keep_empty = true;
+        draft.cells = rows;
+        self.drafts.push(draft);
+    }
+
+    /// An event outside a table, or the content of a table's cell.
+    fn content_event(&mut self, event: Event<'_>, offset: usize) {
         match event {
             Event::Start(tag) => self.start(tag, offset),
             Event::End(tag) => self.end(tag),
@@ -1904,8 +2054,21 @@ impl<'a> Importer<'a> {
             }
             Tag::Table(columns) => {
                 self.close_inline();
-                self.warn(ImportWarningKind::Table, offset);
+                self.fresh_quote = false;
+                // A table inside a list item, a quote or a footnote cannot
+                // be a block of the document, and neither can one with more
+                // columns than a table has: it stays text.
+                let block = self.stack.is_empty() && (1..=MAX_COLUMNS).contains(&columns.len());
+                if !block {
+                    self.warn(ImportWarningKind::Table, offset);
+                }
                 self.note_quoted_block(offset);
+                self.grid = block.then(|| Grid {
+                    start: self.drafts.len(),
+                    rows: Vec::new(),
+                    offset,
+                    in_cell: false,
+                });
                 self.table = Some(Table {
                     columns,
                     rows: Vec::new(),

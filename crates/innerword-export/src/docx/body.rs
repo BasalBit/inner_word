@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use innerword_core::{
     Alignment, Block, BlockKind, Document, Image, ImageId, InlineAttrs, Margins, Orientation,
-    Typography,
+    Table, Typography,
 };
 
 use super::lang::Lang;
@@ -17,7 +17,9 @@ use super::styles::{
 };
 use super::xml::{DECLARATION, attr, text, uri};
 use super::{Comment, DocxOptions, FIRST_REL, FOOTER_REL, Metrics, R_NS, W_NS, WP_NS, page_twips};
-use crate::common::{first_comment_ranges, ordinals, part_needs_title, thread_entries};
+use crate::common::{
+    first_comment_ranges, ordinals, part_needs_title, table_cells, thread_entries,
+};
 use crate::{ExportPart, ExportSource, ImageFileFormat};
 
 /// A relationship of the document body that the text asks for: a
@@ -91,10 +93,16 @@ struct Para {
     /// Section properties, on the last paragraph of a section.
     section: Option<String>,
     content: String,
+    /// A body element that is not a paragraph (a table), written as it is.
+    /// Nothing else of the paragraph is used.
+    raw: Option<String>,
 }
 
 impl Para {
     fn xml(&self) -> String {
+        if let Some(raw) = &self.raw {
+            return raw.clone();
+        }
         // Children in schema order: pStyle, pageBreakBefore, numPr, pBdr,
         // tabs, bidi, spacing, ind, jc, rPr, sectPr.
         let mut p = String::new();
@@ -387,6 +395,36 @@ fn drawing_run(rel: &str, id: u32, file: &str, description: &str, (cx, cy): (i64
     )
 }
 
+/// The tint of a table's header row.
+const TABLE_HEADER_FILL: &str = "EFE9DF";
+
+/// What a table cell keeps clear of the grid, in twips: 6 points at the
+/// sides and 4 above and below, as the editor draws it.
+const CELL_MARGIN_SIDE: i32 = 120;
+const CELL_MARGIN_END: i32 = 80;
+
+/// The width of each column in twips, from the widths in thousandths of the
+/// table's width: they add up to `total`, the remainder going to the last
+/// column.
+fn column_twips(widths: &[u16], total: i32) -> Vec<i32> {
+    let sum: i32 = widths.iter().map(|w| i32::from(*w)).sum::<i32>().max(1);
+    let mut out = Vec::with_capacity(widths.len());
+    let mut done = 0i32;
+    let mut taken = 0i32;
+    for (i, w) in widths.iter().enumerate() {
+        let column = if i + 1 == widths.len() {
+            total - done
+        } else {
+            taken += i32::from(*w);
+            let edge = (i64::from(total) * i64::from(taken) / i64::from(sum)) as i32;
+            edge - done
+        };
+        done += column;
+        out.push(column.max(1));
+    }
+    out
+}
+
 struct Builder<'a, 's> {
     /// Where the bytes of the images are.
     source: &'a ExportSource<'s>,
@@ -526,6 +564,109 @@ impl Builder<'_, '_> {
             para.content.push_str(&m.xml);
         }
         para
+    }
+
+    /// A table as a `w:tbl`: the grid, the borders, one `w:tr` a row (kept
+    /// whole on a page when it fits) and one `w:tc` a cell, with one
+    /// paragraph in the column's alignment. The first row of a table with a
+    /// header is the header: tinted, with a double rule under it, and Word
+    /// repeats it at the top of every page the table runs onto.
+    fn table_xml(
+        &mut self,
+        block: &Block,
+        table: &Table,
+        markers: &[Marker],
+        width: f32,
+        page_break: bool,
+    ) -> String {
+        let size = self.size(block);
+        let total = page_twips(width).max(table.columns() as i32);
+        let columns = column_twips(&table.widths(), total);
+        let border = |side: &str, value: &str, sz: u32| {
+            format!(
+                "<w:{side} w:val=\"{value}\" w:sz=\"{sz}\" w:space=\"0\" w:color=\"{RULE_COLOR}\"/>"
+            )
+        };
+        let mut xml = String::from("<w:tbl><w:tblPr>");
+        xml.push_str(&format!("<w:tblW w:w=\"{total}\" w:type=\"dxa\"/>"));
+        xml.push_str("<w:tblBorders>");
+        for side in ["top", "left", "bottom", "right", "insideH", "insideV"] {
+            xml.push_str(&border(side, "single", 4));
+        }
+        xml.push_str("</w:tblBorders><w:tblLayout w:type=\"fixed\"/>");
+        xml.push_str(&format!(
+            "<w:tblCellMar><w:top w:w=\"{CELL_MARGIN_END}\" w:type=\"dxa\"/>\
+             <w:left w:w=\"{CELL_MARGIN_SIDE}\" w:type=\"dxa\"/>\
+             <w:bottom w:w=\"{CELL_MARGIN_END}\" w:type=\"dxa\"/>\
+             <w:right w:w=\"{CELL_MARGIN_SIDE}\" w:type=\"dxa\"/></w:tblCellMar>"
+        ));
+        xml.push_str("</w:tblPr><w:tblGrid>");
+        for width in &columns {
+            xml.push_str(&format!("<w:gridCol w:w=\"{width}\"/>"));
+        }
+        xml.push_str("</w:tblGrid>");
+        let header = table.header();
+        for (cell, range, content) in table_cells(block) {
+            if cell.column == 0 {
+                if cell.row > 0 {
+                    xml.push_str("</w:tr>");
+                }
+                xml.push_str(if header && cell.row == 0 {
+                    "<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>"
+                } else {
+                    "<w:tr><w:trPr><w:cantSplit/></w:trPr>"
+                });
+            }
+            let mut pr = format!(
+                "<w:tcW w:w=\"{}\" w:type=\"dxa\"/>",
+                columns.get(cell.column).copied().unwrap_or(1)
+            );
+            // The rule under the header is two hairlines; the row below
+            // says the same so that no reader takes the thinner one.
+            if header && cell.row <= 1 {
+                let side = if cell.row == 0 { "bottom" } else { "top" };
+                pr.push_str(&format!(
+                    "<w:tcBorders>{}</w:tcBorders>",
+                    border(side, "double", 4)
+                ));
+            }
+            if header && cell.row == 0 {
+                pr.push_str(&format!(
+                    "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{TABLE_HEADER_FILL}\"/>"
+                ));
+            }
+            // The comment marks that fall in this cell, counted from its
+            // start.
+            let inside: Vec<Marker> = markers
+                .iter()
+                .filter(|m| range.start <= m.offset && m.offset <= range.end)
+                .map(|m| Marker {
+                    offset: m.offset - range.start,
+                    end: m.end,
+                    xml: m.xml.clone(),
+                })
+                .collect();
+            let bidi = starts_rtl(content.text());
+            let mut para = Para {
+                bidi,
+                page_break: page_break && cell.row == 0 && cell.column == 0,
+                align: match (table.align(cell.column), bidi) {
+                    (Alignment::Center, _) => Some("center"),
+                    (Alignment::Right, false) => Some("right"),
+                    (Alignment::Right, true) => Some("left"),
+                    _ => None,
+                },
+                ..self.para(&BlockKind::Paragraph, size)
+            };
+            // The padding of the cell is the table's; the paragraph adds
+            // none.
+            para.space_before = Some(0);
+            para.space_after = Some(0);
+            para.content = self.runs(&content, &inside, size);
+            xml.push_str(&format!("<w:tc><w:tcPr>{pr}</w:tcPr>{}</w:tc>", para.xml()));
+        }
+        xml.push_str("</w:tr></w:tbl>");
+        xml
     }
 
     /// Registers the comments of `doc` and returns the range markers per
@@ -844,10 +985,25 @@ impl Builder<'_, '_> {
                 paras.push(para);
                 continue;
             }
-            // A table is written as the paragraph of its flat text (cells
-            // between tabs, a row a line) until the export learns tables.
-            let flat = block.as_flat_paragraph();
-            let block: &Block = &flat;
+            if let BlockKind::Table(table) = block.kind() {
+                let raw = self.table_xml(
+                    block,
+                    table,
+                    block_markers,
+                    text_area.0,
+                    std::mem::take(&mut pending_break),
+                );
+                // Two tables with nothing between them would be one table
+                // to Word.
+                if paras.last().is_some_and(|p| p.raw.is_some()) {
+                    paras.push(self.para(&body, None));
+                }
+                paras.push(Para {
+                    raw: Some(raw),
+                    ..Para::default()
+                });
+                continue;
+            }
             let level = block.indent().min(8);
             let size = self.size(block);
             let bidi = starts_rtl(block.text());
@@ -880,8 +1036,7 @@ impl Builder<'_, '_> {
             // `(text, colour, set flush right before the text)`.
             let mut literal_marker: Option<(String, &str, bool)> = None;
             match block.kind() {
-                // (A table is its flat paragraph here, see above.)
-                BlockKind::Paragraph | BlockKind::Table(_) => para.indent = indented,
+                BlockKind::Paragraph => para.indent = indented,
                 BlockKind::Heading { level: n } => {
                     para.style = Some(
                         [
@@ -945,8 +1100,8 @@ impl Builder<'_, '_> {
                     para.style = Some("ListParagraph");
                     para.indent = Some((item_left, gutter));
                 }
-                // (Both were written above.)
-                BlockKind::PageBreak | BlockKind::Image(_) => {}
+                // (All three were written above.)
+                BlockKind::PageBreak | BlockKind::Image(_) | BlockKind::Table(_) => {}
             }
             if block.kind().is_list_item() && !next_in_list {
                 // The last item of a list is followed by a paragraph's
@@ -983,6 +1138,11 @@ impl Builder<'_, '_> {
                 page_break: true,
                 ..self.para(&body, None)
             });
+        }
+        if paras.last().is_some_and(|p| p.raw.is_some()) {
+            // A table is never the last element of a section: the section
+            // properties and the end of the body want a paragraph.
+            paras.push(self.para(&body, None));
         }
         if paras.is_empty() {
             // A document without blocks is still a section.

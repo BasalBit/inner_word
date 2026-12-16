@@ -176,10 +176,6 @@ fn document_chunks(doc: &Document, options: &PlainTextOptions, chunks: &mut Vec<
     // above the first text (`None`) do not count.
     let mut blank: Option<usize> = None;
     for (i, block) in doc.blocks().iter().enumerate() {
-        // A table is written as its flat text (cells between tabs, a row a
-        // line) until the export learns tables.
-        let flat = block.as_flat_paragraph();
-        let block: &Block = &flat;
         if options.empty_paragraphs && is_blank_text(block) && !is_list_item(block) {
             blank = blank.map(|n| n + 1);
             continue;
@@ -190,6 +186,12 @@ fn document_chunks(doc: &Document, options: &PlainTextOptions, chunks: &mut Vec<
             // What the picture shows, on a line of its own; nothing for a
             // picture nobody described.
             BlockKind::Image(image) => image.description.trim().to_string(),
+            // The flat text of the table, character for character what
+            // `Document::plain_text` has for it (and so what an agent reads
+            // and what an edit matches): a tab between cells, a line break
+            // between rows, a space for a line break inside a cell. Nothing
+            // is trimmed: an empty cell is an empty cell.
+            BlockKind::Table(_) => block.flat_text().into_owned(),
             BlockKind::CodeBlock { .. } => {
                 let code = block.text().trim_end_matches(['\n', ' ', '\t']);
                 code.split('\n')

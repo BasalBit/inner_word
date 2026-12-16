@@ -18,6 +18,13 @@
 //! [`export_package`](crate::export_package) returns them. The width of an
 //! image is not written: Markdown has no syntax for it.
 //!
+//! A table is a GitHub table: one line a row, the delimiter row after the
+//! first with each column's alignment (`---`, `:---:`, `---:`), no padding.
+//! A table without a header row is written with an empty one (`|  |  |`),
+//! which the importer reads back as no header. A cell is inline Markdown,
+//! a line break in it `<br>`, a pipe `\|`. Column widths are not written:
+//! Markdown has no place for them.
+//!
 //! The output is tidy: one blank line between blocks, none between the
 //! items of a list, exactly one newline at the end. Literal text is escaped
 //! only where it would otherwise be read as markup (`[1]`, `5 * 3`,
@@ -55,10 +62,10 @@ mod inline;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use innerword_core::{Alignment, Block, BlockKind, CommentThread, Document, Image, ImageId};
+use innerword_core::{Alignment, Block, BlockKind, CommentThread, Document, Image, ImageId, Table};
 
 use crate::common::{
-    first_comment_ranges, is_blank_text, ordinals, part_needs_title, thread_entries,
+    first_comment_ranges, is_blank_text, ordinals, part_needs_title, table_cells, thread_entries,
 };
 use crate::{ExportAsset, ExportSource, PartTitles};
 use escape::{
@@ -511,10 +518,6 @@ impl<'a, 'p> Writer<'a, 'p> {
         let ordinals = ordinals(self.doc);
         let doc = self.doc;
         for (index, block) in doc.blocks().iter().enumerate() {
-            // A table is written as the paragraph of its flat text (cells
-            // between tabs, a row a line) until the export learns tables.
-            let flat = block.as_flat_paragraph();
-            let block: &Block = &flat;
             match block.kind() {
                 BlockKind::BulletItem | BlockKind::NumberedItem | BlockKind::TodoItem { .. } => {
                     self.list_item(index, block, ordinals[index]);
@@ -627,6 +630,67 @@ impl<'a, 'p> Writer<'a, 'p> {
         self.bare_todo = (text.is_empty() && !task.is_empty()).then_some(depth);
     }
 
+    /// A table as a GitHub table: a line a row, the delimiter row after the
+    /// first with each column's alignment, no padding. A table without a
+    /// header row is written with an empty one, which is how GFM says "no
+    /// header". A cell is the inline Markdown of its text, a line break in
+    /// it `<br>`, a pipe `\|`. The widths are not written: Markdown has no
+    /// place for them.
+    fn table(&self, index: usize, block: &Block, table: &Table) -> String {
+        let none = Vec::new();
+        let anchors = self.inline_anchors.get(&index).unwrap_or(&none);
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        for (cell, range, content) in table_cells(block) {
+            if cell.column == 0 {
+                rows.push(Vec::with_capacity(table.columns()));
+            }
+            // The comment marks that fall in this cell, counted from its
+            // start.
+            let inside: Vec<Anchor> = anchors
+                .iter()
+                .filter(|a| range.start <= a.offset && a.offset <= range.end)
+                .map(|a| Anchor {
+                    offset: a.offset - range.start,
+                    raw: a.raw.clone(),
+                })
+                .collect();
+            let text = render_inline(&content, &inside, self.options, false);
+            if let Some(row) = rows.last_mut() {
+                row.push(table_cell(&text));
+            }
+        }
+        let line = |cells: &[String]| {
+            let mut line = String::from("|");
+            for cell in cells {
+                line.push_str(&format!(" {cell} |"));
+            }
+            line
+        };
+        let delimiter: Vec<String> = table
+            .aligns()
+            .iter()
+            .map(|a| {
+                match a {
+                    Alignment::Center => ":---:",
+                    Alignment::Right => "---:",
+                    Alignment::Left | Alignment::Justify => "---",
+                }
+                .to_string()
+            })
+            .collect();
+        let mut lines: Vec<String> = Vec::with_capacity(rows.len() + 2);
+        let mut rows = rows.into_iter();
+        let head = if table.header() {
+            rows.next().unwrap_or_default()
+        } else {
+            vec![String::new(); table.columns()]
+        };
+        lines.push(line(&head));
+        lines.push(line(&delimiter));
+        lines.extend(rows.map(|row| line(&row)));
+        lines.join("\n")
+    }
+
     fn block(&mut self, index: usize, block: &Block) {
         let prefix = self.close_levels(block.indent());
         let depth = self.stack.len();
@@ -647,6 +711,7 @@ impl<'a, 'p> Writer<'a, 'p> {
             BlockKind::CodeBlock { language } => {
                 code_block(block.text(), language.as_deref(), &prefix)
             }
+            BlockKind::Table(table) => self.table(index, block, table),
             BlockKind::Image(image) => {
                 // One line. The width is not written: Markdown has no
                 // syntax for it.
@@ -731,6 +796,13 @@ impl<'a, 'p> Writer<'a, 'p> {
         self.push_other(text);
         self.last_list.truncate(depth);
     }
+}
+
+/// The text of one table cell as it stands between two pipes: a hard break
+/// is `<br>` (a row is one line) and a pipe is escaped, in text, in code and
+/// in a comment alike (GitHub unescapes `\|` before it reads the cell).
+fn table_cell(rendered: &str) -> String {
+    rendered.replace("\\\n", "<br>").replace('|', "\\|")
 }
 
 /// A fenced code block. The fence is longer than any run of backticks in

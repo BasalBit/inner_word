@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use innerword_core::{Block, BlockKind, CommentId, CommentThread, Document, TextRange};
+use std::ops::Range;
+
+use innerword_core::{Block, BlockKind, Cell, CommentId, CommentThread, Document, TextRange};
 
 use crate::{ExportPart, ExportSource, PartTitles};
 
@@ -109,10 +111,42 @@ pub(crate) fn ordinals(doc: &Document) -> Vec<Option<usize>> {
 }
 
 /// Whether the block has no visible text (void blocks are not "blank").
+/// A table is never blank, not even a table of one empty cell: it is a
+/// block of the document that the exports write and that an agent which
+/// writes back what it read must keep.
 pub(crate) fn is_blank_text(block: &Block) -> bool {
     !block.is_void()
+        && !block.is_table()
         && !matches!(block.kind(), BlockKind::CodeBlock { .. })
         && block.text().trim().is_empty()
+}
+
+/// The cells of a table in reading order: the cell, its byte range in the
+/// block's text and its content as a paragraph (the cell's text and
+/// formatting, offsets counted from the cell's start). One pass over the
+/// block, so a table of thousands of cells costs what its text does.
+pub(crate) fn table_cells(block: &Block) -> Vec<(Cell, Range<usize>, Block)> {
+    let spans: Vec<_> = block.text_spans().collect();
+    let mut next = 0;
+    let mut out = Vec::new();
+    for (cell, range) in block.cells() {
+        while next < spans.len() && spans[next].0.end <= range.start {
+            next += 1;
+        }
+        let mut content = Block::new(BlockKind::Paragraph);
+        let mut at = next;
+        while at < spans.len() && spans[at].0.start < range.end {
+            let (span, text, attrs) = &spans[at];
+            let from = range.start.max(span.start) - span.start;
+            let to = range.end.min(span.end) - span.start;
+            if from < to {
+                content = content.with_span(&text[from..to], (*attrs).clone());
+            }
+            at += 1;
+        }
+        out.push((cell, range, content));
+    }
+    out
 }
 
 /// Civil date and time (UTC) of a timestamp in milliseconds since the Unix

@@ -128,7 +128,10 @@ impl Imported {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum ImportWarningKind {
-    /// A table. Kept as an aligned text table in a code block.
+    /// A table that the document cannot hold: one inside a list item, a
+    /// quote or a footnote, or with more than 20 columns or 1,000 rows. Kept
+    /// as an aligned text table in a code block. Any other table becomes a
+    /// table of the document, without a warning.
     Table,
     /// An image that could not become an image of the document: it is at
     /// an address on the network (or one nobody resolved), or it stands
@@ -212,7 +215,7 @@ impl ImportWarningKind {
     pub fn description(self) -> &'static str {
         match self {
             ImportWarningKind::Table => {
-                "a table was kept as text in a code block (documents have no tables)"
+                "a table was kept as text in a code block (it was inside a list, a quote or a footnote, or had more than 20 columns or 1,000 rows)"
             }
             ImportWarningKind::Image => {
                 "an image was kept as a link to it (it is at an address on the network, or inside a heading, a quote or a table)"
@@ -257,7 +260,7 @@ impl ImportWarningKind {
         }
         let rest = match self {
             ImportWarningKind::Table => {
-                "tables were kept as text in code blocks (documents have no tables)"
+                "tables were kept as text in code blocks (they were inside lists, quotes or footnotes, or had more than 20 columns or 1,000 rows)"
             }
             ImportWarningKind::Image => {
                 "images were kept as links to them (they are at addresses on the network, or inside headings, quotes or tables)"
@@ -299,7 +302,8 @@ impl ImportWarningKind {
 /// One thing an importer could not bring over as it was written.
 ///
 /// `Display` gives a sentence with the line: `line 12: a table was kept as
-/// text in a code block (documents have no tables)`.
+/// text in a code block (it was inside a list, a quote or a footnote, or had
+/// more than 20 columns or 1,000 rows)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportWarning {
     /// What it is about.
@@ -387,7 +391,7 @@ mod tests {
         let one = w(ImportWarningKind::Table, 12);
         assert_eq!(
             one.to_string(),
-            "line 12: a table was kept as text in a code block (documents have no tables)"
+            "line 12: a table was kept as text in a code block (it was inside a list, a quote or a footnote, or had more than 20 columns or 1,000 rows)"
         );
         assert_eq!(one.message(), ImportWarningKind::Table.description());
         assert_eq!(ImportWarningKind::HtmlBlock.code(), "html_block");
@@ -452,7 +456,7 @@ mod tests {
             summarize_warnings(&warnings),
             [
                 "3 images were kept as links to them (they are at addresses on the network, or inside headings, quotes or tables): lines 3 and 9",
-                "a table was kept as text in a code block (documents have no tables): line 5",
+                "a table was kept as text in a code block (it was inside a list, a quote or a footnote, or had more than 20 columns or 1,000 rows): line 5",
             ]
         );
         let many: Vec<ImportWarning> = (1..=20)

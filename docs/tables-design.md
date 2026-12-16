@@ -7,12 +7,16 @@ table: a code block holding the table as aligned text, with a warning
 `ImportWarningKind::Table`, `crates/innerword-export/src/import/mod.rs:132`).
 
 With this feature a document holds **tables**: a grid of cells in the column of text, each
-cell holding a line or a few lines of formatted text, an optional header row, an alignment
-per column and a width per column. A table is made from the insert menu, the palette, the
-menu bar, by pasting cells copied from a spreadsheet, by typing `| a | b |` and Enter, by
+cell holding a line or a few lines of formatted text, an optional header row (drawn again
+at the top of every later sheet the table runs onto), an alignment per column and column
+widths the writer sets by dragging a column border or with a command. A table is made from
+the insert menu, the palette, the menu bar, by pasting cells copied from a spreadsheet, by
 an agent's Markdown and by an answer of the assistant; it is written to Markdown as a
 GitHub table, to DOCX as a Word table, to plain text as tab-separated rows, and to paper as
 page view shows it.
+
+This is the design as revised after a review against the code and the user's answers to
+the questions of its first version (section 10).
 
 What does not change: the product rules of CLAUDE.md (keyboard and mouse are equals, few
 menus in the window, one source of truth for shortcuts, never lose text); a document is an
@@ -31,20 +35,22 @@ This is a design for several builders working in sequence and in parallel (secti
 | # | Question | Decision |
 |---|---|---|
 | 1 | How a table is represented | **One block per table**: `BlockKind::Table(Table)`. The block's text holds every cell in reading order, cells of a row separated by U+001F (unit separator), rows by U+001E (record separator); the formatting and comment anchors of the cells are the block's runs. Every invariant of a table is an invariant of one block (section 1). |
-| 2 | What `Table` holds | The columns (a width in thousandths of the table's width, summing to 1000, and an alignment: left, centre or right) and whether the first row is a header row. The number of rows is in the text. |
+| 2 | What `Table` holds | Each column's alignment (left, centre or right), the column widths when the writer set them (thousandths of the table's width, summing to 1000; none set means equal shares) and whether the first row is a header row. The number of rows is in the text. |
 | 3 | Stored form | Document format **version 3**, written only when a table is present (as version 2 is only when an image is). On disk a table is structured JSON, `"rows": [[{"text", "runs"}, ...], ...]`: the separators are an in-memory detail and never reach a file. |
 | 4 | Older versions | A library takes **schema 6** lazily, in the transaction of the first content that holds a table (as whiteboards take 5), so 0.12 refuses a library with a table instead of showing its JSON as text. The live channel goes to **protocol 5**. |
-| 5 | Width | Always the full width of the text column. Column widths are stored: equal when made in the app, from the length of the cells when read from Markdown; "Wider column", "Narrower column" and "Even column widths" change them. No drag of a column border in this version. |
+| 5 | Width | Always the full width of the text column. A table starts with equal columns and no widths stored. **Dragging a column border** (a resize cursor over the border, a preview while it moves, one undo step on release, `escape` to give up) or "Wider Column" / "Narrower Column" from the keyboard stores widths; "Equal Column Widths" goes back. DOCX writes them; Markdown has no place for them (dropped when written, equal when read); agents see them only in the stored JSON and cannot set them (4.11). |
 | 6 | Header row | On by default. Drawn with a tint and a heavier rule under it; its text is not drawn bold (bold is an attribute the writer sets, and the exports would disagree with the screen). |
 | 7 | Keys | **No new default key.** In a table `tab` / `shift-tab` go to the next / previous cell (`tab` in the last cell adds a row), `alt-up` / `alt-down` move rows, `cmd-enter` makes a paragraph below the table, and the alignment keys align columns: the commands that have those keys do the table's thing in a table, as `cmd-shift-.` is "Larger text or image" today. Their titles say both. |
 | 8 | Enter | A line break inside the cell (Word, Pages and Google Docs do the same). `shift-enter` too. |
-| 9 | Deleting | **Text deletion never changes the shape of a table.** Backspace at a cell's start and Delete at its end do nothing; a selection with an end inside the table clears the cells it covers. A table is removed only by "Delete table" or by a selection that covers it from outside (both ends outside it). |
+| 9 | Deleting | **Text deletion never changes the shape of a table.** Backspace at a cell's start and Delete at its end do nothing; a selection with an end inside the table clears the cells it covers. A table is removed only by "Delete table" or by a selection that covers it from outside (both ends outside it; an end at the table's very start counts as before it and one at its very end as after it, so Select All and Delete empty a document that begins or ends with a table, 3.4). |
 | 10 | Selection across cells | Both ends in one table, in different cells: the rectangle of cells between them, each cell whole. One end outside: the whole rows from the inside end's row to the table's edge. Formatting, comments, copy and clearing work cell by cell. |
 | 11 | Clipboard | Copy of cells is a table fragment (with the cells as tab-separated rows as its text for other apps). Pasting a table fragment or tab-separated text into a cell fills the grid from that cell and grows rows and columns as needed: nothing pasted is dropped. |
 | 12 | Commands | 15 new commands, all without a default key, in a palette category "Table", the menu bar (Insert > Table, Format > Table), the text's context menu (a Table submenu), the format menu (`cmd-.`) and a status bar item "Table" with the same menu. Outside a table those that need one say "Put the caret in a table first." |
-| 13 | Page view and paper | A table row moves to the next sheet whole when it fits on one; a row taller than a sheet breaks between its lines. The header row is not repeated on the next sheet in this version. Paper is what page view shows. |
+| 13 | Page view and paper | A table row moves to the next sheet whole when it fits on one; a row taller than a sheet breaks between its lines. **The header row is drawn again at the top of every later sheet** the table runs onto, in page view, in print and in the PDF export: a picture of the header, never a place for the caret (a click on it goes to the row below it); not repeated when it is taller than a third of the sheet's text area (4.10). Paper is what page view shows. |
 | 14 | Agents | Markdown in and out as GFM tables. `edit` works inside a cell and refuses a text that runs across cells, except a whole table given as Markdown. No new tool. |
-| 15 | Stages | 1: the model (core). Then in parallel: 2a the editing engine (core), 2b export and import, 2c the store, 2d layout and painting (editor). Then 3a interaction (editor) beside 3b agents. Then 4a tools, 4b spelling, 4c Vim in parallel. 5: the app and CLAUDE.md (section 8). |
+| 15 | Flat text | A table read as one string is the same everywhere (the library's search, agents' matching, the plain text agents read, the plain-text export, the clipboard's text): a tab between cells, a line break between rows, a space for a line break inside a cell, as many bytes as the block's text (1.3). |
+| 16 | Not wanted | The input rule that would make a table of a typed line of pipes and Enter (the user's answer, section 10). |
+| 17 | Stages | 1: the model (core). Then in parallel: 2a the editing engine (core), 2b export and import, 2c the store, 2d layout, painting and paper (editor). Then 3a interaction (editor) beside 3b agents. Then 4a tools, 4b spelling, 4c Vim, 4d comments in parallel. 5: the app and CLAUDE.md (section 8). |
 
 ## 1. The representation
 
@@ -92,8 +98,9 @@ What that gives, with the code it rests on:
   `editor/mod.rs:695`). Consecutive edits of one block keep one old copy per transaction
   (`push_op`, `history.rs:121`).
 - **Block commands treat the table as one thing**: move, duplicate, delete, drag between
-  blocks (`move_block_to`, `editor/blocks.rs:662`), Vim's linewise operations across
-  blocks. Readers that walk blocks (the exporters, the agents' `rewrite_blocks`,
+  blocks (`move_block_to`, `editor/blocks.rs:662`), Vim's linewise operations over a
+  range that runs past the table on both sides (inside a table Vim's lines are the cells'
+  lines, 3.10). Readers that walk blocks (the exporters, the agents' `rewrite_blocks`,
   `crates/innerword-agent/src/rewrite.rs:190`, the assistant's `insert_fragment`,
   `crates/innerword-app/src/assistant/apply.rs:235`, the version preview) meet one item.
 - **Positions, runs, comments, find and spelling keep their per-block meaning.** A
@@ -124,13 +131,17 @@ bound it, and stage 5 measures it (section 9, risk 4).
 
 ### 1.3 What a table is to code that reads text
 
-Several readers take a block's text as text. Each gets the cells in a form that keeps byte
-offsets where offsets are kept:
+Several readers take a block's text as text. **A table read as one string has one form
+everywhere**, its *flat text*: U+001F reads as a tab, U+001E as a line break, and a soft
+break inside a cell as a space. Each is one byte for one byte, so the flat text of a table
+is exactly as long as the block's text and every offset maps one to one. A table's text
+holds no tab (2.2), so a tab in the flat text is always a cell edge, and a line break
+always a row edge: the flat text is tab-separated rows that a spreadsheet reads as cells.
 
 | Reader | What a table is there |
 |---|---|
-| `Document::plain_text` (`document.rs:426`: the library's search index, agents' matching `Flat`, `crates/innerword-agent/src/matching.rs:27`) and `Document::text_in` (`document.rs:351`) | U+001F reads as `\t`, U+001E as `\n`: same length, so `flat_offset` (`document.rs:404`) and agents' `Flat::position` stay exact. A soft break inside a cell stays `\n`. A table's text holds no tab (2.2), so a tab there is always a cell edge. |
-| `Fragment::to_plain_text` (`fragment.rs:72`: the clipboard's text for other apps) and the plain-text export | Tab-separated rows: one line per row, cells separated by a tab, a soft break inside a cell written as a space (a spreadsheet reads such text as cells; a line break inside a cell would start a new row there). |
+| `Document::plain_text` (`document.rs:426`: the library's search index, agents' matching `Flat`, `crates/innerword-agent/src/matching.rs:27`) and `Document::text_in` (`document.rs:351`) | The flat text, so `flat_offset` (`document.rs:404`) and agents' `Flat::position` stay exact. |
+| `Fragment::to_plain_text` (`fragment.rs:72`: the clipboard's text for other apps), the plain-text export (`crates/innerword-export/src/plain.rs`) and through it **the plain text agents read** (`innerword get --format text`, `read_document` as text: `render`, `crates/innerword-agent/src/write_text.rs:46`, runs the plain-text exporter) | The flat text, character for character. CLAUDE.md's rule "the plain text an agent reads is the text that is matched" holds for tables because the exporter and `Document::plain_text` write a table the same way, not by a second rule (a test of stage 3b holds the two equal, 6.6). The one place a line break inside a cell is written as a line break is where a format has one of its own: `<br>` in Markdown, `w:br` in a DOCX, `\n` in the stored JSON. |
 | `Stats::of_text` (`stats.rs:33`) | Separators are not characters. The change is in `of_text` itself: no other text holds a separator, so its other callers count as before. A table counts as one paragraph, as a code block of many lines does. |
 | `Document::title` (`document.rs:449`) | A table never gives the title: a document whose first text is a table takes its title from the first heading or line after it. |
 | `text::line_start` / `line_end` (`text.rs:218`, `:224`) and `Block::line_range` (`block.rs:753`) | A separator is a line edge as `\n` is: Home and End, `ctrl-a` / `ctrl-e`, the inline input rules (which look back to the line's start), the line deletes and Vim's `0` / `$` stay inside the cell. |
@@ -156,16 +167,23 @@ pub const COLUMN_WIDTH_STEP: u16 = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Table {
-    columns: Vec<Column>,
+    /// Each column's alignment: Left, Center or Right; never Justify (as an
+    /// image's). Its length is the number of columns.
+    aligns: Vec<Alignment>,
+    /// The widths the writer set, one per column, in thousandths of the
+    /// table's width, summing to 1000. `None`: no width set, every column an
+    /// equal share; what every new table has.
+    widths: Option<Box<[u16]>>,
     header: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Column {
-    /// Thousandths of the table's width; the columns of a table sum to 1000.
-    pub width: u16,
-    /// Left, Center or Right; never Justify (as an image's).
-    pub align: Alignment,
+impl Table {
+    /// The widths in force: the ones set, or equal shares (1000 / n each,
+    /// the remainder to the last column). The one answer the layout, the
+    /// DOCX writer and the shape commands use.
+    pub fn widths(&self) -> Cow<'_, [u16]>;
+    /// Whether the writer set the widths.
+    pub fn widths_set(&self) -> bool;
 }
 
 /// A cell's place: row and column from 0.
@@ -180,14 +198,17 @@ pub struct CellRect { pub rows: Range<usize>, pub columns: Range<usize> }
 On `BlockKind` (`block.rs:330`): the variant `Table(Table)`, `is_table()`, `table()`,
 `name()` "table" (`block.rs:441`), `same_type` (`:429`) true for two tables, `is_void()`
 false. A new `BlockKind::stands_apart()` is true for void blocks and tables: the blocks
-that are never merged with a neighbour (`join`, `crates/innerword-core/src/editor/clipboard.rs:16`;
-`merge_with_next`, `editor/text_cmds.rs:497`; the merge in `delete_range_impl`, `:423`).
+that are never merged with a neighbour, never split and never sliced by bytes. Every place
+of the engine that merges, splits or slices a block asks it; section 2.7 lists each one
+and what it does with a table.
 
-On `Block`: `Block::table(rows, columns, header)` (empty cells, equal widths),
+On `Block`: `Block::table(rows, columns, header)` (empty cells, no widths set),
 `as_table()`, `row_count()`, `cell_at(offset) -> Option<(Cell, Range<usize>)>`,
-`cell_range(Cell)`, `cells()`, and the shape changes, each of which rebuilds text and runs
-together so they cannot disagree: `insert_rows`, `remove_rows`, `insert_columns`,
-`remove_columns`, `move_rows`, `set_column_widths`, `set_column_align`, `set_header`,
+`cell_range(Cell)`, `cells()`, `cell_pieces(range) -> Vec<Range<usize>>` (the part of each
+cell a byte range covers, in reading order, never a separator), and the shape changes,
+each of which rebuilds text and runs together so they cannot disagree: `insert_rows`,
+`remove_rows`, `insert_columns`, `remove_columns`, `move_rows`, `set_column_widths`
+(`Some(widths)` or `None` for equal shares), `set_column_align`, `set_header`,
 `fill_cells` (a grid of fragments from a cell on, growing the table). The cell ranges are
 computed from the text on demand (a scan of the block's bytes); a cache inside `Block` is
 added only if stage 5's measurements ask for it.
@@ -199,14 +220,15 @@ because stages 2a, 2b and 2d build on them.
 
 | Invariant | Held by |
 |---|---|
-| The text has `rows - 1` row separators and, in each row, `columns.len() - 1` cell separators; at least one row; 1 to `MAX_COLUMNS` columns. | `Block::check` (debug, after every edit); `Block::repair` (on reading); the shape methods of 2.1, the only writers of separators. |
+| The text has `rows - 1` row separators and, in each row, one cell separator fewer than the table has columns; at least one row; 1 to `MAX_COLUMNS` columns. | `Block::check` (debug, after every edit); `Block::repair` (on reading); the shape methods of 2.1, the only writers of separators. |
 | A separator carries default attributes: no formatting, no link, no comment. | `Block::check`; `Block::apply_attrs` (`block.rs:945`) leaves separator bytes alone on a table, so formatting a range across cells formats the cells and never the edges; `Block::insert` gives an inserted separator nothing (it never inserts one: 2.1). |
 | A table's text holds no `\t`. A tab in text inserted into a cell becomes a space. | `Block::check`; `Block::insert` and `insert_content` (`block.rs:813`, `:833`) on a table. (So the tab of 1.3 always means a cell edge.) |
-| Removing text never removes a separator. `Block::remove` (`block.rs:856`) and `replace_text` (`:872`) on a table remove the text of the cells the range covers and keep every separator in it. | `Block::remove` itself: it is the chokepoint every deletion goes through, so no path of the engine can merge two cells by mistake. |
-| A table's kind never changes and no other block becomes one: `set_kind` (`block.rs:779`) to or from a table does nothing; `split_off` (`:902`) and `append` (`:921`) are never called on a table. | `set_kind` (refuses); `debug_assert!` in `split_off` and `append`; `stands_apart` keeps the engine's merges and splits away (2.1). |
-| Widths are at least `MIN_COLUMN_WIDTH` each and sum to 1000; each column's alignment is Left, Center or Right. | `Block::check`; `set_column_widths` (rescales and rounds, the remainder to the last column); `repair`. |
+| Removing text never removes a separator. `Block::remove` (`block.rs:856`) on a table removes the text of the cells the range covers and keeps every separator in it. | `Block::remove` itself: it is the chokepoint every deletion goes through, so no path of the engine can merge two cells by mistake. |
+| **Replacing text never moves text between cells.** `Block::replace_text` (`block.rs:872`) on a table, for a range that crosses a cell edge, replaces cell by cell when the new text lines up with the old character for character (a separator of the old text faces a character of the new one that is dropped: the tab or line break of the flat text, 1.3), each cell's characters keeping their attributes as today; otherwise it changes nothing. Today it would `remove` the range (which keeps the separators) and then `insert` the whole replacement at the start, piling every cell's text into the first cell (the review's B1). | `replace_text` itself, and `EditorState::replace_range` (`editor/search_cmds.rs:25`, which normalises the replacement at `:29`, dropping any separator) returns `false` when nothing changed. Callers that change text across cells with another length (Vim's case changes, where `ß` becomes `SS`) go cell by cell (`cell_pieces`, 2.1; 3.10). |
+| A table's kind never changes and no other block becomes one: `set_kind` (`block.rs:779`) to or from a table does nothing. A table is never split, merged or sliced by bytes. | `set_kind` (refuses); `debug_assert!` in `split_off` (`:902`) of a table, `append` (`:921`) to or of a table and `insert_content` (`:833`) of a table into any block (a paragraph's content into a cell is what a paste does, 3.6); `slice` (`:928`) of a table gives a paragraph when the range lies in one cell and is never asked for more; every caller asks `stands_apart` first (2.7). |
+| Widths, when set, are one per column, each at least `MIN_COLUMN_WIDTH`, summing to 1000. A shape change keeps the state: a table without widths stays without; with widths, a new column takes an equal share (1000 / n) and the others give way in proportion, a removed column's share goes to the others in proportion. Each column's alignment is Left, Center or Right. | `Block::check`; `set_column_widths` (rescales and rounds, the remainder to the last column); the shape methods; `repair`. |
 | The block's own alignment is Left and its indent 0; its text size (`Block::text_size`) is the size of every cell. | `Block::check`; a `hold_table_invariants` beside `hold_image_invariants` (`block.rs:766`), called by `set_alignment`, `set_indent` and `set_text_size`. |
-| **A table is never an empty block.** `Block::is_empty()` (`block.rs:689`) is false for a table, even a 1 x 1 table with an empty cell (whose text is `""`). | `is_empty` itself. Without it, Backspace below an empty 1 x 1 table would remove it as "an empty block above text" (`backspace_at_block_start`, `text_cmds.rs:563`), the assistant's apply would replace it as an empty block (`apply.rs`, `replaces_empty`), and the agents' rewrite would take it for a blank line (`rewrite.rs:140`, `is_blank`). A table whose cells are all empty is asked about with a new `Block::has_text()`. |
+| **A table is never an empty block and never a blank line.** `Block::is_empty()` (`block.rs:689`) is false for a table, even a 1 x 1 table with an empty cell (whose text is `""`); a table whose cells are all empty is asked about with a new `Block::has_text()`. | `is_empty` itself, against the engine: without it Backspace below an empty 1 x 1 table would remove it as "an empty block above text" (`backspace_at_block_start`, `text_cmds.rs:563`), and the assistant's apply would replace it as an empty block (`apply.rs`, `replaces_empty`). And the exporters' own test, `is_blank_text` (`crates/innerword-export/src/common.rs:111`: not void, not code, `text().trim().is_empty()`), which would take an empty 1 x 1 table for a blank line: the Markdown and plain-text exports would leave it out, and an agent that writes back what it read would delete it. `is_blank_text` is false for a table (stage 2b). The agents' rewrite needs nothing: its `is_blank` (`rewrite.rs:140`) asks for `BlockKind::Paragraph` first. |
 
 There is no invariant across blocks. In particular a table may be the last block of a
 document: inserting one keeps a paragraph after it (3.9), `cmd-enter` in a table makes one
@@ -226,8 +248,10 @@ document: inserting one keeps a paragraph after it (3.9), `cmd-enter` in a table
 - `rows` is an array of rows, each an array of cells; a cell has `text` and `runs` as a
   block has them (`serial.rs:1-35`), both omitted when empty (an empty cell is `{}`). A
   soft break in a cell is `\n` in its `text`. `size` is the table's text size, as on any
-  block. `header` is omitted when false, `align` when left. `width` is always written.
-  A table block has no `text`, `runs`, `align` or `indent` of its own.
+  block. `header` is omitted when false, `align` when left. `width` is written on every
+  column when the widths are set and on none when they are not (`"columns": [{}, {"align":
+  "right"}]`: equal shares). A table block has no `text`, `runs`, `align` or `indent` of
+  its own.
 - **Why not the in-memory text with the separators in it**: the file stays free of control
   characters (they would be `\u001f` escapes in every stored document and version, in the
   clipboard's metadata and in `innerword get --format json`), and the separators remain an
@@ -250,8 +274,10 @@ document: inserting one keeps a paragraph after it (3.9), `cmd-enter` in a table
 Reading never fails because of a table and never drops a cell's text (product rule 4):
 
 - `rows` missing or not an array: one row of empty cells.
-- `columns` missing: as many columns as the longest row, equal widths. Widths that are not
-  numbers, below the minimum or not summing to 1000: rescaled (`set_column_widths`).
+- `columns` missing: as many columns as the longest row, no widths set. A `width` on no
+  column: none set. On some columns only: the others get an equal share and all are
+  rescaled. Widths that are not numbers, below the minimum or not summing to 1000:
+  rescaled (`set_column_widths`).
 - A row shorter than the others: padded with empty cells. A row longer than the columns:
   its extra cells' text is joined to its last cell with a space between. More than
   `MAX_COLUMNS` columns: the same, at column 20.
@@ -276,7 +302,7 @@ table past the limits as today's code block, with its warning.
 | Who | Meets | What happens |
 |---|---|---|
 | This version | a library without a table | opens it as it is: schema 5 (or 4) stays until a table is written. |
-| This version | the first content that holds a table, written by any writer of `documents.content` or `versions.content` | the library takes schema 6 in the same transaction. |
+| This version | the first document content that holds a table, written by `create_document` or `save_document` | the library takes schema 6 in the same transaction. |
 | 0.12 (app or tool) | a library at schema 6 | refuses it ("This library was made by a newer version", `StoreError::SchemaTooNew`). |
 | 0.12 app | a fragment of version 3 on the clipboard | reads the clipboard's text: the cells as tab-separated rows. |
 | 0.12 app | a shortcuts file with the new commands | keeps the entries it does not know and writes them back (CLAUDE.md, "Storage"). |
@@ -288,12 +314,25 @@ table past the limits as today's code block, with its warning.
 tables refuses the library instead of opening a document as text (`load_document`,
 `crates/innerword-app/src/document_io.rs`, shows content it cannot read as plain text and
 keeps a version before saving over it: the writer would see JSON). It is taken in the
-transaction of the first write of content that holds the token `"type":"table"`: the
-store looks for it in every writer of document content (`create_document`,
-`save_document`, `crates/innerword-store/src/documents.rs:443`, the version kept by
-`snapshot`, an import), because a version can hold a table before any save did (the
-version history keeps the current text before a restore, and that text may not be saved
-yet). `take_steps_above_open` (`schema.rs:241`) becomes `take_steps_up_to(tx, target)`:
+transaction of the first write of document content that holds the token
+`"type":"table"`. Only two functions of the store write content they are handed:
+`create_document` (`crates/innerword-store/src/documents.rs:374`, through `insert_item`,
+`:329`; the app's new documents, the importer's and agents' alike) and `save_document`
+(`:443`, its two `UPDATE`s at `:481` and `:494`; every save of the app's autosave, its
+flush, an agent's change and a restored version's content alike). Both write rows of kind
+`text` only (`DocumentKind::Text`, stored as `'text'`, `documents.rs:45`; `save_document`
+refuses another kind with `WrongKind`), so one helper called by those two looks for the
+token, and **the content of a page or a whiteboard is never looked at**: a page's
+manifest or a whiteboard's scene can hold the characters `"type":"table"` (a page's text,
+a label) and must not move the schema; `create_page`, `save_page`, `create_board` and
+`save_board` (`:639`, `:678`, `:804`, `:864`) do not call it. Every other write of content
+copies content the store already holds, which held a table only if the library took the
+step when it was first written: a version is always a copy of the document's stored row
+(`insert_snapshot`, `crates/innerword-store/src/snapshots.rs:152`, `INSERT INTO snapshots
+… SELECT … content FROM documents`; `create_snapshot` and `create_labeled_snapshot`,
+`:197`, `:212`, take no content), and so are `duplicate_document` (`documents.rs:595`) and
+a duplicated folder's documents (`crates/innerword-store/src/folders.rs:314`). None of them
+looks. `take_steps_above_open` (`schema.rs:241`) becomes `take_steps_up_to(tx, target)`:
 a whiteboard takes the library to 5 and no further, a table to 6. Without that, making a
 whiteboard in this version would take a library to 6 and lock 0.12 out of a library with
 no table in it. Why not an eager step at open, as images had (schema 3): a library nobody
@@ -306,6 +345,37 @@ block and answer "done": the same reason version 2 was taken for pictures ("an a
 version 1 would have taken a request with a picture, kept the image as a link and
 answered done"). With the number changed the two refuse each other whole. The cost is
 small: the tool and the app ship together in one bundle.
+
+### 2.7 Every merge, split and slice of the engine, and what it does with a table
+
+`Block::append`, `split_off`, `insert_content` and `slice` are where two blocks become one
+or one becomes two. The review found two callers the first version missed (the inline
+paste and Turn Into over a selection), so this is the whole list, taken from the code
+(`grep` for `.append(`, `.split_off(`, `insert_content(` and `.slice(` in
+`crates/innerword-core/src`, tests left out). Stage 1 adds the `stands_apart` checks
+(nothing can then merge into a table even before stage 2a) with the test
+`no_merge_split_or_slice_reaches_into_a_table`, one case for each row below; stage 2a adds
+the table's own paths.
+
+| Caller | What it does today | With a table |
+|---|---|---|
+| `join` (`editor/clipboard.rs:16`, its `append` at `:33`), used by the multi-block paste | merges two neighbouring blocks unless one is void | asks `stands_apart` where it asks `is_void`: a table is never merged; an empty paragraph beside it gives way to it, as beside an image. |
+| `paste_impl`'s inline path (`clipboard.rs:105-110`): one block that is not void goes into the caret's block with `insert_content` | would put a copied table (a fragment of one table block, 3.6) into a paragraph: its separators in a paragraph's text, which `Block::check` rejects in a debug build and `repair` drops in a release one, running the cells together (B2) | the path is taken only when the one block does not stand apart. A fragment of one table goes down the multi-block path; with the caret in a table, 3.6's grid paste comes first and this code is never reached. |
+| `paste_impl`'s split of the caret's block (`clipboard.rs:113`, `left.split_off(pos.offset)`) | splits the block the paste goes into | never reached with the caret in a table (3.6 comes first). |
+| `paste_impl`'s last block (`clipboard.rs:127-138`, `m.append(&right)` at `:137`) | appends the tail of the caret's block to the fragment's last block unless that is void or empty | a last block that stands apart is placed as a void one is: the table, then the tail of the caret's block as its own block, the caret at the tail's start. |
+| `Fragment::is_inline` (`crates/innerword-core/src/fragment.rs:84`), read by the assistant's apply (`crates/innerword-app/src/assistant/apply.rs:242`) and the quick chat's (`crates/innerword-assistant-quick/src/apply.rs:109`) | one block that is not void counts as running text | one block that does not stand apart: a table is never running text, so an answer that is one table goes in as a block. |
+| `convert_blocks` (`editor/blocks.rs:145`), Turn Into over a selection; to a code block it merges each run of neighbouring blocks into one (`:158-166`, `last.append(&nl); last.append(b)`) | a void block ends the run and stays as it is | a table does the same: it ends the run, stays a table and is not counted as changed. Without that a table inside the run was appended into the code block, and a table opening the run (`set_kind` refusing to make it code) took the next blocks appended into it (B3). The format menu does not offer Turn Into in a table, but the palette and the menu bar run it over any selection (3.8). |
+| `split_pieces` (`editor/text_cmds.rs:63`, `split_off` at `:87`), behind `insert_paragraph_break` | Enter splits the block | never called for a table: Enter in a table is a line break in the cell, and at the start of a table that opens the document a paragraph is inserted above (3.2), before this function. |
+| `delete_range_impl` (`text_cmds.rs:423`): the merge of the first and last block of a range (`slice` at `:468`, `append` at `:469`) | trims both and merges them | 3.4's rule decides first: a table at an end of the range is either covered from outside (removed whole) or has its covered rows emptied, and is never merged; the merge is left to two blocks that do not stand apart. |
+| `merge_with_next` (`text_cmds.rs:497`, `append` at `:500`), behind Backspace at a block's start and Delete at its end | merges the next block into this one | never reached with a table on either side: 3.2's rows (into the last cell, into the first cell, nothing at a cell edge) come first. |
+| `delete_forward`'s removal of an empty block above text (`text_cmds.rs:649`) | Delete at the end of an empty block removes that block when the next one has text | in a table Delete at a cell's end does nothing (3.2), so an empty 1 x 1 table with text below is not removed as "an empty block above text"; above a table, the empty block goes and the caret goes into the first cell (3.2). |
+| `Block::replace_text`'s same-length branch (`block.rs:892`, `insert_content`) | keeps each character's attributes | per cell on a table (2.2). |
+| `Fragment` from a range (`fragment.rs:131-139`, `slice` of the first, middle and last block) | slices the blocks a copy covers | a table at either end is copied through the cells the selection covers (3.6): a range inside one cell slices to a paragraph, a rectangle or a run of rows becomes a table block of those cells; a table in the middle is cloned whole. |
+| `convert_blocks`' split of a code block into lines (`blocks.rs:187`, `slice`) | slices a code block | only ever a code block. |
+
+Code outside the engine builds documents from blocks it makes itself (the importer, the
+agents' rewrite, the assistant's apply) and calls none of these on a table; stage 3b's and
+stage 5's tests hold their outputs to `Block::check`.
 
 ## 3. Editing
 
@@ -326,7 +396,7 @@ by the cell (a separator is neither).
 | `tab` | Indent (`actions.rs:322`) | Next cell, the caret at the end of its text. In the last cell: a new row, the caret in its first cell (one undo step). In a full table (2.5) nothing, and a toast. |
 | `shift-tab` | Outdent | Previous cell, the caret at the end of its text. In the first cell: nothing. |
 | `cmd-]` / `cmd-[` | Indent / Outdent | The same as `tab` / `shift-tab` (they are the same commands). |
-| `enter` | New paragraph | A line break in the cell. At the start of the first cell of a table that is the document's first block: an empty paragraph above the table (Word's rule; the only way to the line above such a table besides "Paragraph above table"). After a line of pipes, the input rule of 3.3. |
+| `enter` | New paragraph | A line break in the cell. At the start of the first cell of a table that is the document's first block: an empty paragraph above the table (Word's rule; the only way to the line above such a table besides "Paragraph above table"). |
 | `shift-enter` | Soft line break | A line break in the cell. |
 | `cmd-enter` | Page break (`actions.rs:280`) | An empty paragraph below the table, the caret in it. (A page break cannot stand in a table; a second `cmd-enter` there makes one.) |
 | `alt-up` / `alt-down` | Move block up / down (`actions.rs:325`) | Move the rows the selection covers one row up / down. With every row covered (after "Select table") the table moves as a block. |
@@ -337,14 +407,14 @@ by the cell (a separator is neither).
 | `ctrl-a` / `ctrl-e` | Paragraph start / end | Cell start / end (a cell is the paragraph). |
 | `pageup` / `pagedown` | By the window's height less a line (`Editor::rows_in_a_page`, `movement.rs:378`) | The same, the table's rows counted by height (4.6). |
 | `backspace` | Deletes back; at a block's start merges or changes kind | Deletes back inside the cell. At a cell's start: nothing (a cell edge is a wall, as in Word and Pages). |
-| `delete` | Deletes forward; at a block's end merges | Inside the cell; at a cell's end nothing. |
+| `delete` | Deletes forward; at a block's end merges | Inside the cell; at a cell's end nothing, the end of the last cell included: an empty 1 x 1 table above text is not removed as "an empty block above text" (`delete_forward`, `text_cmds.rs:649`; 2.7). |
 | `alt-backspace`, `cmd-backspace`, `ctrl-k` and the other word and line deletes | Delete to a word or line edge | The same, never past the cell's edge; at the edge nothing. |
 | `backspace` at the start of the paragraph below a table | (merges with the block above) | The caret goes to the end of the table's last cell; an empty paragraph it was in goes in the same step (as with an image above, `select_image_beside`, `text_cmds.rs:551`). Nothing is merged. |
 | `delete` at the end of the block above a table | (merges the next block in) | The caret goes to the start of the first cell; an empty block it was in goes in the same step. |
 | `cmd-shift-l` / `e` / `r` | Align the blocks | Align the columns the selection covers. |
 | `cmd-shift-j` | Justify | Nothing in a table (a column is never justified; the format menu leaves it out there). |
 | `cmd-shift-.` / `cmd-shift-,` | Larger / smaller text (or image) | The table's text size, all its cells. |
-| `cmd-a` | Select all | Select all (unchanged). |
+| `cmd-a` | Select all (`EditorState::select_all`, `editor/mod.rs:316`: the document's start to its end) | Unchanged. Its ends lie at a table's very start or very end when the document begins or ends with one, and those count as before and after the table (3.4), so the selection covers every table from outside: Delete, Cut or typing leave an empty document, not an empty table. In a document that is one table and nothing else, both ends are in that table, and Select All is Select Table (its cells are emptied, 3.4). |
 | `/` | Insert menu at a block's start or after a space | Typed. Every row of the insert menu but two makes a block, which a cell cannot hold. |
 
 So the table needs no key of its own and no new key context: tab, shift-tab, the arrows,
@@ -371,14 +441,9 @@ of the text first"); in Insert mode `tab` reaches Indent and goes to the next ce
   back to the line's start, which a cell edge is (1.3), and a quote at a cell's start opens.
 - **Block rules** never run in a table: they run only in a paragraph
   (`try_block_rule`, `rules.rs:136`).
-- **A new rule, on Enter**: a paragraph (not indented, input rules on) whose whole text is a
-  line of pipes with at least two cells, `| Item | Price |`, becomes a table with that line
-  as its header row and one empty row, the caret in its first empty cell. The cells are
-  read as the importer reads a GitHub row (trimmed, `\|` is a pipe). It is one undo step,
-  and the first `cmd-z` gives back the line as typed with the caret at its end, as the
-  other rules do ("one undo gives back the literally typed characters"). The rule is new in
-  kind (the others run after a typed character); it lives in `rules.rs` and is called from
-  `insert_paragraph_break` (`text_cmds.rs:267`).
+- **No rule makes a table.** A typed line of pipes and Enter stays a line of text and a new
+  paragraph (the user's answer, section 10): `insert_paragraph_break`
+  (`text_cmds.rs:267`) and `rules.rs` do not change for tables.
 
 ### 3.4 Deleting: one rule
 
@@ -397,6 +462,25 @@ by a selection that covers it from outside.
 - A selection with both ends outside a table, the table among the blocks between them: the
   table is removed as any block in the middle of a range is (`delete_range_impl`,
   `text_cmds.rs:423`).
+
+**What "inside" is.** A position in a table block is in a cell, and a caret there types
+into that cell, the table's very first position (offset 0, the start of the first cell)
+and its very last (the end of the last cell) included. For a *range* whose other end lies
+outside the table those two count as outside: an end at offset 0 is **before the table**,
+an end at the block's length is **after it**. So a range from offset 0 of a table to text
+below covers the table from outside and removes it, and so does a range from text above to
+a table's end; a range from text above to offset 0 of a table stops before it and leaves
+it alone, and one from a table's end to text below starts after it. With both ends in the
+same table the rule does not apply (the rectangle of 3.5, "Select Table" among them). This
+is what makes Select All, whose ends are the document's start and end
+(`editor/mod.rs:316`), cover a table that opens or closes the document (3.2's `cmd-a`). It
+also agrees with `delete_range_impl`'s whole-blocks path (`text_cmds.rs:446`: `s.offset ==
+0 && e.offset == 0` removes the blocks before the last and keeps the last whole): a range
+from offset 0 of a table to the start of the paragraph after it removes the table and keeps
+the paragraph; one from the start of a paragraph to offset 0 of a table removes the
+paragraph and keeps the table. Stage 2a puts the classification of each end (before,
+inside, after) at the top of `delete_range_impl` and of `covered_cells`, so a deletion and
+the drawing of the selection (4.4) always agree.
 
 The chokepoint is `Block::remove` (2.2): whatever the engine hands it, a table keeps its
 separators. The engine decides where a deletion goes; the block makes sure no deletion
@@ -419,7 +503,8 @@ table is read from them:
   cell's end takes the next cell whole; `shift-down` the cell below. A drag with the pointer
   does the same.
 - **One end outside the table**: the whole rows from the inside end's row to the table's
-  edge on the side of the outside end (Word, Google Docs). The rows are drawn selected.
+  edge on the side of the outside end (Word, Google Docs). The rows are drawn selected. An
+  end at the table's very start or very end with the other end outside is outside (3.4).
 - **Both ends outside**: the whole table, as a block in the middle of a selection.
 
 `EditorState::selected_ranges` (`editor/mod.rs:748`), the chokepoint of formatting,
@@ -429,11 +514,31 @@ comment added over a rectangle anchors in each cell's text: one thread, several 
 (1.2). `EditorState::covered_cells() -> Option<(usize, CellRect)>` tells the editor what to
 draw (4.4) and the commands what they act on.
 
+**Readers of the selection's text.** Every reader that takes the text between anchor and
+head as "what is selected" is wrong for a rectangle: the byte range from the anchor's cell
+to the head's runs through every cell between them in reading order, including the cells
+of other columns that the rectangle leaves out. The review named five; each reads the
+covered pieces instead (`EditorState::selected_ranges`, the cells' parts in reading order):
+
+| Reader | Today | With cells covered |
+|---|---|---|
+| `EditorState::selected_text` (`editor/mod.rs:506`, `text_in(selection.range())`) | the text between anchor and head | the covered cells' text as tab-separated rows (the flat text of those cells, 1.3); stage 2a. |
+| `EditorState::selection_stats` (`editor/mod.rs:511`; the status bar's count of a selection) | counts the text between anchor and head | counts the pieces only; stage 2a. |
+| The find bar's query seeded from the selection (`crates/innerword-editor-tools/src/find.rs:316`) | `selected_text()` when it is one line and short | no seed when cells are covered (a query never spans cells, 1.2); a selection inside one cell seeds as today; stage 4a. |
+| The link popover's text (`crates/innerword-editor-tools/src/link.rs:323`) | `selected_text()` when the range is in one block and short | in one cell as today; over several cells no text is prefilled and the address is applied to each covered cell's text through `selected_ranges`, as it is to a selection over several blocks; stage 4a. |
+| The comment composer's quote and its "is there any text" test (`crates/innerword-comments/src/panel/compose.rs:70`, `document.text_in(range)` and `quote(document, &[range])`) | the selection's one range | the covered pieces (`quote` already takes a list of ranges); stage 4d. |
+| The comments' tracked range and its text (`crates/innerword-comments/src/track.rs:138`, `self.text = document.text_in(self.range)`) | one range, mapped through edits | the list of pieces, each mapped through edits, its text the pieces' text as the quote shows it; stage 4d. |
+
+The quick chat's capture (`innerword-assistant-quick`, `capture.rs`) reads the same pieces
+(stage 5, 6.7). `innerword-comments` had no stage in the first version of this design; it
+has stage 4d now, and nobody else works in it.
+
 ### 3.6 The clipboard
 
 - **Copy** of a selection inside one cell is text, as today. Copy of a rectangle of cells
   is a fragment holding one table block made of those cells (their columns' widths
-  rescaled to 1000, their alignment, the header flag when the first row is among them),
+  rescaled to 1000 when the table has widths set, none set when it has none, their
+  alignment, the header flag when the first row is among them),
   with the tab-separated rows as its text for other apps (1.3). A selection that runs out
   of a table copies the text around it and the covered rows as a table block.
 - **Cut** is copy and then 3.4's deletion: cells are emptied, never removed.
@@ -452,9 +557,15 @@ draw (4.4) and the commands what they act on.
   - A picture: goes below the table, as a picture with the caret on any block that is not
     an empty paragraph does (`insert_image`, `editor/blocks.rs:493`, after the touched
     blocks).
-- **Paste outside a table** of a fragment that holds a table: the table comes in as a block
-  (the multi-block paste of `paste_impl`, `clipboard.rs:87`, with `stands_apart` keeping it
-  from being joined to the text around it).
+- **Paste outside a table** of a fragment that holds a table, cells copied here among
+  them (a fragment of one table block): the table comes in as a block. Today's
+  `paste_impl` (`clipboard.rs:87`) would send a fragment of one block that is not void
+  down its inline path into the caret's paragraph, separators and all, and the multi-block
+  path would append the text after the caret to a table that ends the fragment; 2.7 says
+  how each of the three places changes. With the caret in the middle of a paragraph the
+  paragraph is split around the table; at its start or end, or in an empty paragraph, the
+  table goes before, after or in place of it, as a pasted image does. The caret goes to
+  the start of the text after the table.
 - **Paste as plain text** into a cell: the text alone, a tab still making cells.
 - Compact editors (a comment being written) take plain text only (`images/insert.rs:444`):
   a table pasted there is its tab-separated text, as from any other app.
@@ -475,8 +586,8 @@ keeps the caret in a sensible cell:
 | Delete row / column | The rows / columns covered. Deleting every row or every column deletes the table (the same step). |
 | Delete table | Removes the block. The caret goes to the start of the block after it, or the end of the block before it; a document left empty gets an empty paragraph. |
 | Header row | Turns the header flag on or off (checked in menus while on). |
-| Wider column / Narrower column | The covered columns by `COLUMN_WIDTH_STEP` (5 % of the table), taken from or given to the other columns in proportion to what they have above the minimum. At the limit nothing. |
-| Even column widths | Every column of the table the same width. |
+| Wider column / Narrower column | The caret's column, or the covered columns, by `COLUMN_WIDTH_STEP` (5 % of the table), taken from or given to the other columns in proportion to what they have above the minimum. A table without widths set starts from its equal shares and has them set afterwards. At the limit nothing, and a toast says why. (A drag of a border trades between the two columns beside it only, 4.11: a border is between two columns, a command names one.) |
+| Equal column widths | Removes the widths that were set: every column an equal share again, as a new table has. The way back from a drag. |
 | Align column left / centre / right | The align commands, in a table (3.2). |
 | Move rows up / down | The move block commands, in a table (3.2). |
 | Select table | The rectangle of every cell. |
@@ -485,7 +596,9 @@ keeps the caret in a sensible cell:
 ### 3.8 Block commands on a table
 
 - **Turn Into** (`set_block_kind`, `convert_blocks`, `editor/blocks.rs:105`, `:145`) leaves
-  a table as it is; in a selection of several blocks the others change. The format menu
+  a table as it is; in a selection of several blocks the others change, and Turn Into >
+  Code block over a selection with a table in it makes the code block of the blocks before
+  the table and another of those after it, never one through it (2.7). The format menu
   and the format bar do not offer it in a table; from the palette and the menu bar it
   changes nothing and the app says "A table cannot be turned into another kind of block."
   (section 5.5).
@@ -508,7 +621,6 @@ keeps the caret in a sensible cell:
   which is where a writer starts. When the table is then the last block, an empty
   paragraph is added after it in the same step, so the writer can always click or arrow
   below it.
-- **The input rule** of 3.3.
 - **A paste** of a table fragment or of tab-separated text into a cell (3.6). Tab-separated
   text pasted outside a table stays text (as today); making it a table is not in this
   version.
@@ -528,13 +640,51 @@ keeps the caret in a sensible cell:
 - **The title** never comes from a table (1.3).
 - **The version history** shows a table as its rows, one line each, the cells separated by
   `" | "` (`crates/innerword-app/src/version_history.rs:554` builds the preview's lines).
-- **Vim** (stage 4c): a cell's lines are lines (`text::line_start`, 1.3; Vim's `buf.rs`
-  asks core), so `0`, `$`, `dd` (which empties the line and never removes a separator:
-  2.2), `o` / `O` (a line break in the cell), `J` (stops at the cell's last line), `ip`
-  (the cell) stay in a cell; `j` / `k` go through the layout trait and move as `up` /
-  `down` do (3.2); Visual mode's selection is 3.5's. A separator is never a character the
-  Normal-mode caret stands on: at a cell's end it stands on the last character, as at a
-  line's end.
+- **Vim** (stage 4c, with the core half in stage 2a). Today Vim's line unit is a whole
+  block for every block but a code block (`unit_at`, `crates/innerword-vim/src/buf.rs:298`;
+  `lines_between`, `:413`, answers `Lines::Blocks(a.block..b.block + 1)` at `:424`). On a
+  table that is wrong twice over (the review's B1): `dd` takes `Lines::Blocks` to
+  `delete_blocks` (`crates/innerword-vim/src/engine/operators.rs:91-97`, `select_blocks`
+  and `delete_blocks`), which reaches `EditorState::delete_blocks`
+  (`crates/innerword-core/src/editor/blocks.rs:435`, a `splice`) and removes the whole
+  table without `Block::remove` ever seeing it, and `:d` does the same
+  (`engine/cmdline.rs:605-618`); and `gUU`, `g~~` and `~` replace the whole unit with
+  `replace_range`, whose text crosses every cell edge (2.2's replacement row). So:
+  - **A table's line units are the hard lines of its cells**, as a code block's are its
+    hard lines: `unit_at` of a position in a table is the line of its cell between
+    `text::line_start` and `line_end` (which stop at separators, 1.3); `unit_next` and
+    `unit_prev` step through them in reading order. `lines_between` gets two answers for a
+    table: `Lines::Cell { block, start, end }` for lines of one cell (as `Lines::Code`)
+    and `Lines::Cells { block, rect }` for ends in two cells (3.5's rectangle, each cell
+    whole). A linewise range with one end in a table and the other outside never answers
+    `Lines::Blocks` over the table: it answers the blocks outside and the table's rows from
+    the inside end to the table's edge, and the operator empties those rows (3.4); only a
+    range whose both ends are outside the table (a count of `dd` that starts above it and
+    ends below it) takes the table whole, as 3.4's covered-from-outside rule does.
+  - **Linewise delete in a table empties lines, never the table**: `dd` on one line of a
+    cell of several removes that line with one line break, as in a code block; on a cell's
+    only line it empties the cell; over `Lines::Cells` it empties the cells. Every one goes
+    through `Block::remove`, so a separator never goes. `:d` the same. `:m` and `:t` move
+    or copy whole blocks: with a range in a table they change nothing and Vim's command
+    line says "Not in a table" (a range from outside to outside moves the table as a
+    block). `yy` yanks the cell's line as text; `p` of a linewise register in a cell puts
+    its text as lines of the cell below the current line, as in a code block, and a
+    register of whole blocks goes below the table.
+  - **Case changes and `r` go cell by cell**: `gU`, `gu`, `g~`, `~` and `r` over a range
+    that crosses a cell edge call `replace_range` once per piece (`Block::cell_pieces`,
+    2.1), so a case change that changes the length (`ß` to `SS`) stays in its own cell.
+    Core refuses a replacement across cells that does not line up (2.2), so nothing Vim
+    forgets can pile cells together.
+  - **`J` stops at a cell's last line.** `join_lines`
+    (`crates/innerword-vim/src/engine/operators.rs:701`) looks for the end of the next
+    line with `nt[next_start..].find('\n')` over the next block's whole text (the review's
+    N3): in a table that search runs past separators into the next cells. It looks for the
+    line's end with `text::line_end` instead, which stops at a separator, and `J` on a
+    cell's last line does nothing, as on an image.
+  - `0`, `$`, `o` / `O` (a line break in the cell) and `ip` (the cell) stay in a cell;
+    `j` / `k` go through the layout trait and move as `up` / `down` do (3.2); Visual mode's
+    selection is 3.5's. A separator is never a character the Normal-mode caret stands on:
+    at a cell's end it stands on the last character, as at a line's end.
 - **The library's search and stored text**: `plain_text` (1.3), so a word of a cell finds
   the document, and the snippet shows tabs as spaces.
 - **An agent's change taken over by the editor** (`Editor::adopt_document`,
@@ -547,9 +697,11 @@ keeps the caret in a sensible cell:
 
 - As wide as the text column: the 700-point column of flow view (growing with the zoom as
   the column does), the text area of the sheet in page view and on paper.
-- Column `j` is `width_j / 1000` of that width (rounded so the columns sum to the table's
-  width). A cell's text has 6 points of room on each side and 4 above and below
-  (`TABLE_PAD_X`, `TABLE_PAD_Y` in `layout/style.rs`); a cell whose room is narrower than a
+- Column `j` is `width_j / 1000` of that width, the widths in force being `Table::widths`
+  (the ones set, or equal shares; rounded so the columns sum to the table's width), or
+  during a drag of a border the preview's (4.11). A cell's text has 6 points of room on
+  each side and 4 above and below (`TABLE_PAD_X`, `TABLE_PAD_Y` in `layout/style.rs`);
+  a cell whose room is narrower than a
   glyph still wraps (a glyph to a line), and the wrapper breaks a word wider than the cell
   as it breaks a word wider than the column today.
 - The text is the document's body font and size, or the table's text size, at the body's
@@ -571,7 +723,8 @@ table has one size):
   is the block offset where each starts (a cell's start, or after a soft break in it).
 - **Rows** (`Row`, `block.rs:321`) are the visual rows of the cells' lines, in reading
   order (table row by table row, cell by cell, line by line), so they stay sorted by offset
-  as every row query (`row_of_offset` and the others, `block.rs:1374-1620`) assumes. Each
+  as every row query (`row_for_offset` and the others, `block.rs:1374-1620`) assumes;
+  section 4.9 says what that costs the code that walks rows by y. Each
   row has its own `y` (the table row's top, the cell's top padding and the row's index in
   the cell times the line height) and `dx` (the cell's left edge, its padding and the
   column's alignment shift), which rows already carry.
@@ -579,7 +732,8 @@ table has one size):
   whole table. Table row `r` has as many bands as its tallest cell has lines; a row's band
   is the first band of its table row plus its index in its cell. For every other block
   `band` equals the row's index, so nothing changes for them. Bands are what is vertical in
-  a table: two rows side by side share a band.
+  a table: two rows side by side share a band. Beside the rows a table's layout keeps the
+  **band index** (4.9): each band's y and the rows standing in it.
 - **Reuse.** The previous layout of the block (`shape` takes `previous`, `block.rs:815`, as
   the long paragraph's pieces are taken over today) gives its cells' shaped lines to every
   cell with the same text, runs and width, so a keystroke shapes one cell. GPUI's own
@@ -599,38 +753,50 @@ A new `place_table_paged` beside `place_paged` (`pages.rs:219`) takes the table'
 heights:
 
 - A table starts on a sheet when its first row fits under the block before it (its `lead`,
-  so a heading that keeps with the next block keeps with the table's first row).
+  so a heading that keeps with the next block keeps with the table's first row); with a
+  header row, when the header row and the first line of the row after it fit, so a header
+  never stands alone at the foot of a sheet (4.10).
 - **A table row that does not fit in what is left of a sheet moves to the next sheet
   whole**, when it fits on a sheet; a row taller than a sheet's text area breaks between its
   bands, filling each sheet (Word's rule for a row that cannot be kept). The breaks are
-  `RowShift`s (`pages.rs:122`) whose `first_row` counts bands.
+  `RowShift`s (`pages.rs:122`) whose `first_row` counts bands. On a later sheet the room is
+  the text area less the repeated header (4.10), and the shift of the first band there
+  carries the header's height, so the rows start below it.
 - `Placed::row_top` (`layout/mod.rs:1460`) becomes `top + rows[row].y + shift(rows[row].band)`;
   `row_at` (`:1547`), which divides by a uniform line height, gets a sibling
   `row_at_point(x, y)` (4.5) and, for a table, finds the band by its top among the
-  bands' tops; `segment_starts` and `segments` (`:1510`, `:1526`) and `on_sheet` (`:1489`)
-  count bands. For every block that is not a table, `band == row` and the functions answer
-  what they answer today: a test holds every placement of the existing sample documents
-  and of the generated book equal before and after (section 8, stage 2d).
-- Flow view places a table as any block (`place_flow`, `pages.rs:202`): no shifts.
-- The header row is not repeated on the next sheet in this version (section 7).
+  bands' tops; `segment_starts` and `segments` (`:1510`, `:1526`), `on_sheet` (`:1489`),
+  `row_page` (`:1470`) and `bottom` (`:1571`) count bands. For every block that is not a
+  table, `band == row` and the functions answer what they answer today: a test holds every
+  placement of the existing sample documents and of the generated book equal before and
+  after (section 8, stage 2d). Section 4.9 lists every caller and what it does in a table.
+- Flow view places a table as any block (`place_flow`, `pages.rs:202`): no shifts, and no
+  repeated header (there are no sheets).
 
 ### 4.4 Painting, decorations and paper
 
 - **Text** is painted row by row at `row_top` and `dx`, as every block's is; culling by
-  what is on screen goes by band.
+  what is on screen goes by band (the rows of the bands in view, 4.9).
 - **The grid** is planned by `plan_block` (`crates/innerword-editor/src/decorations.rs:354`)
   as rectangles, per segment (a table split over two sheets is two closed grids, as the
   code panel is drawn per segment, `decorations.rs:488`): the outer border, the rules
-  between columns and rows, the header's tint and its rule. The same plan draws on screen
-  and on paper (the print pass calls `plan_block`, `crates/innerword-editor/src/print.rs`),
-  so the PDF is page view's grid. No crate draws a GPUI path (CLAUDE.md); hairlines are
-  quads one device pixel thick on screen, as the quote bar and the divider are.
+  between columns and rows, the header's tint and its rule, and on a later sheet the
+  repeated header's grid and tint (4.10). The same plan draws on screen and on paper (the
+  print pass calls `plan_block`, `crates/innerword-editor/src/print.rs`), so the PDF is
+  page view's grid. No crate draws a GPUI path (CLAUDE.md); hairlines are quads one device
+  pixel thick on screen, as the quote bar and the divider are.
 - **The selection of cells** (3.5) is drawn as the cells' boxes, tinted with the selection
   colour, not as text rectangles; it is the window's and never on paper.
 - **The caret** is the row's line box, as anywhere.
-- **Print and the PDF export** need nothing of their own: the print pass lays out with the
-  editor's layout and walks rows with `row_top` and `for_each_glyph`. The "rows off" check
-  (CLAUDE.md, "Printing") compares each cell's rows as any row.
+- **Print and the PDF export change too**, in `crates/innerword-editor/src/print.rs` (the
+  first version of this design said they needed nothing; the review showed why they do).
+  The pass hands out a block's rows sheet by sheet: `placed.segment_starts()` (`:448`) and
+  `for row_ix in rows[0]..rows[1]` (`:552-560`) take a sheet's rows as a contiguous range
+  of row indices, which a table row broken between its bands is not (4.9). The pass asks
+  `Placed::sheet_rows(segment)` instead, draws the repeated header's rows at its place on
+  each later sheet (4.10), and so has on paper exactly what page view has on that sheet.
+  The "rows off" check (CLAUDE.md, "Printing") compares each cell's rows, the repeated
+  header's among them, as any row.
 
 ### 4.5 Hit-testing and the pointer
 
@@ -639,14 +805,20 @@ heights:
   by y, the column by x, the row of that cell in that band, or the cell's last row when the
   cell has fewer lines (a click under a short cell's text goes to its end), or the nearest
   band when y is in a padding. Then `offset_for_x` as today. `position_under_point` the
-  same.
+  same. Over a repeated header (4.10) `row_at_point` answers the first line of the row
+  below it on that sheet, in the column at x, and `position_under_point` answers nothing
+  (no link opens from it).
 - A click in a cell puts the caret there; a drag inside a cell selects text; a drag that
   leaves the cell selects the rectangle (3.5); a double click selects a word, a triple
   click the cell's text (the triple click selects "the paragraph", which a cell is).
 - A right-click in a cell opens the text menu with the Table submenu (5.3).
 - Dropping picture files on a table: 3.8.
-- No pointer handle on the grid in this version (no drag of a border, no row handle): the
-  menus reach every command (5.3).
+- **Over an inner column border** the pointer is the resize cursor and a press starts a
+  drag of that border (4.11). That is the one handle on the grid; rows have none (the
+  menus and `alt-up` / `alt-down` move them).
+- **Cursors over a table**: the I-beam over cells, `CursorStyle::ResizeColumn` within 3
+  pixels of an inner column border (on every sheet the table is on, the repeated header
+  included), the arrow over a repeated header elsewhere (it is not text).
 
 ### 4.6 Caret movement
 
@@ -657,8 +829,9 @@ heights:
   / below in the same column (its last / first row); past the table's first / last row,
   none, and `move_rows` goes on to the block above / below as today. For other blocks it is
   `row ± 1`.
-- `rows_within` (`:281`), `visible_rows` and `rows_in_a_page` (`:378`) measure by
-  `row_top`, which is band-aware (4.3), and order rows by band in a table.
+- `rows_within` (`:281`), `visible_rows` (`:158`) and `rows_in_a_page` (`:378`) measure by
+  `row_top`, which is band-aware (4.3), take a table's rows by band (4.9) and order them
+  top to bottom, then left to right.
 - The caret kept in view while typing, the sideways scroll of a wide sheet and
   `scroll_by_pixels` go through `caret_bounds`, which is the row's box: nothing to change.
 
@@ -685,6 +858,174 @@ at every zoom (`tests/zoom.rs`) gets a table.
   editor's state, not from a key context the editor would set when the caret enters a
   table, so a key pressed before the next frame cannot reach the wrong command
   (gpui-notes, "Actions and keys", on `dispatch_tree.context_stack`; section 5.2).
+- **A cursor style is set per hitbox in the frame** (`window.set_cursor_style`, as
+  `element.rs:1267-1291` sets the I-beam, the arrow and the pointing hand, and `:1062` the
+  image's resize cursors): the border zones and the repeated headers are hitboxes of the
+  frame's plan, so the cursor is right from the frame that draws them.
+
+### 4.9 Rows in reading order, and every caller that walks rows by y
+
+A table's rows stay in reading order, by byte offset (4.2), because every offset query of
+the layout is a `partition_point` on `Row::range.start` (`row_for_offset`,
+`layout/block.rs:1374`; `row_for_caret`, `:1384`; the early stop of `rects_for_range`,
+`:1578`), and rows sorted by band would break each of them. What is vertical is the band.
+So a stretch of height (a sheet, the viewport) holds a set of bands, and in a table that
+set is **not a contiguous range of row indices** once a table row has more than one line:
+on a sheet that a tall row breaks across, the first lines of each of its cells are there
+and their later lines are not, and in reading order those later lines lie between them; in
+a viewport that cuts through a tall row, the rows in view are a few lines of each cell. The
+first version of this design assumed contiguous ranges in places that take them (the
+review's S1), and the repeated header (4.10) adds rows drawn where no index range puts
+them.
+
+What the layout gives instead, for a table:
+
+- **The band index**, kept in `BlockLayout` beside the rows: for each band its y (from the
+  block's top) and the indices of the rows in it, at most one per column, left to right.
+  For any other block band `b` is row `b` and nothing is stored.
+- **`RowWindow`**, what a question for "the rows between two heights" answers: a
+  `Range<usize>` for every block but a table (exactly the rows of today), and for a table
+  the rows of the bands it covers, in reading order, with a `contains(row)` that the code
+  walking byte ranges asks. `Placed::rows_between(top, bottom)` answers it for a stretch of
+  content, `Placed::sheet_rows(segment)` for one sheet.
+
+Every caller that takes a range of rows from a height, or iterates one, and what it does in
+a table (the list was made by `grep` for `row_at(`, `segment_starts()`, `segments()` and
+`row_top(` in `crates/innerword-editor/src`):
+
+| Caller | Today | In a table |
+|---|---|---|
+| The rows planned on screen (`element.rs:509`): `placed.row_at(view_top)..placed.row_at(view_bottom) + 1`, handed to `plan_block`, the text rows (`element.rs:729-736`) and the selection's `row_rects` (`element.rs:650`) | a contiguous range | `rows_between(view_top, view_bottom)`; the three take the window. |
+| A selection that runs on into the next block (`element.rs:666-669`, `*row + 1 == block_layout.rows.len()`) | "this block's last row" | the table's last band (its bottom), which need not hold the last row in reading order. |
+| The print pass (`print.rs:448`, `segment_starts()`; `:552-560`, `for row_ix in rows[0]..rows[1]`) | each sheet's rows as a contiguous range | `sheet_rows(segment)`, and the repeated header's rows at its place (4.4, 4.10). |
+| `visible_rows` (`movement.rs:158-200`; `row_at` at `:177`, the loop at `:180`, the fallback at `:191`) | the rows between `row_at(top)` and `row_at(bottom)` | `rows_between`, ordered top to bottom, then left to right (Vim's `H`, `M`, `L` read them in that order). |
+| `rows_within` and `move_rows` (`movement.rs:281-316`, `:211`) | `row ± 1` | `vertical_neighbour` (4.6). |
+| `segment_starts` (`layout/mod.rs:1510`), `segments` (`:1526`, a segment's bottom is `row_top(rows.end - 1)` at `:1536`), `on_sheet` (`:1489`), `row_page` (`:1470`) | row indices of the shifts | band indices: `RowShift::first_row` counts bands (4.3), a segment's bottom is the bottom of its last band, `row_page(row)` looks up `rows[row].band`; `segments` also says where a repeated header stands (4.10). |
+| `row_at` (`layout/mod.rs:1547`) | divides a height by one line height | the band at or above the height (a binary search in the band tops); the callers that want a row and not a band ask `row_at_point(x, y)` (4.5): hit-testing (`geometry.rs:234`, `:259-260`), the start or end of the row at a height (`geometry.rs:288`, which takes the first column), the zoom's anchor under the pointer (`zoom.rs:261`). |
+| `Placed::bottom` (`layout/mod.rs:1571`, `row_top(last row)`) | the last row's bottom | the last band's: in reading order the last row is the last cell's last line, which is not the lowest when another cell of the last table row has more lines. |
+| `rects_for_range` (`layout/block.rs:1578`): rows from `row_for_offset(start)` to the window's end, stopping at the first row that starts past the range | needs rows in byte order | the same walk, still in byte order, keeping the rows the window `contains`. |
+| `row_top` of one row (`scroll.rs:369`, `stats.rs:89`, `decorations.rs:374`, `element.rs:733`, `:948`, `movement.rs:294`, `:316`) | that row's top | unchanged: `row_top` is band-aware (4.3). |
+
+Stage 2d makes these changes and holds them with
+`the_viewport_paints_every_visible_line_of_a_tall_row` (a row of three cells, forty lines
+each, scrolled so the view cuts through it), `a_row_broken_over_two_sheets_has_each_line_on_one_sheet`
+(screen and print alike) and the placements of documents without tables unchanged.
+
+### 4.10 The header row on later sheets
+
+In page view, in print and in the PDF export, a table with a header row that runs onto
+another sheet shows its header row again at the top of each later sheet, as Word does with
+"repeat as header row" and as the DOCX asks Word to (6.3). Flow view has no sheets and
+never repeats it.
+
+- **What the copy is: a picture of the header, drawn only.** It is not text of the
+  document and not a row of the layout. It is never a caret position, no movement stops on
+  it (`up` from the first row below it goes to the last row of the sheet before, as without
+  it), nothing is drawn on it but the header itself: no selection tint (the header row may
+  be selected, the copy shows it plain), no find marks, no spelling marks, no comment
+  tints, no hover. Links in it are drawn as links and open nothing.
+- **The pointer on it**: the arrow cursor (it is not text), the resize cursor over its
+  column borders, which drag as anywhere on the table (4.11). A press on it acts as a
+  press on the first line of the row below it on that sheet, at the same x: a click puts
+  the caret there, a drag selects from there, a right-click opens the table's menu for that
+  cell. It does not go to the real header row: that is pages back, and the caret going
+  there would scroll the view away from where the writer is. A writer who wants to change
+  the header's words edits them in the header row itself, where they change on every copy.
+- **Where it goes, and the bands.** The copy is as tall as the header row: its bands times
+  the line height, its paddings and the double rule under it. `place_table_paged` (4.3)
+  takes the height on each later sheet: the room for rows there is the sheet's text area
+  less the copy, and the `RowShift` that moves the table's first band on that sheet down
+  carries the copy's height on top of what it carried, so that band's `row_top` is the
+  text area's top plus the copy. Whether a row fits on a sheet is judged against that room
+  (a row "fits" when it is no taller than the text area less the copy). `Placed::segments`
+  says, for each later segment, the y where its copy stands; the grid (4.4), the text (the
+  header row's own shaped rows, painted at the copy's y instead of their own) and the hit
+  zones (4.5, 4.11) take it from there. The text area does not change for the blocks after
+  the table: they follow the table's last band as before.
+- **Kept with the row after it**: a table with a header row starts on a sheet only where
+  the header row and the first line of the row after it fit (4.3), so a header never stands
+  at the foot of a sheet with its copy at the head of the next.
+- **A header too tall to repeat.** A header row taller than **a third of the sheet's text
+  area** is not repeated anywhere in that table (on A4 that is eight or nine lines of body
+  text at the default size): repeating it would leave less than two thirds of every
+  later sheet for rows, and a header taller than a sheet would need a sheet of its own each
+  time. The rule is per table, so the sheets of one table never differ; a header row that
+  shrinks below the third (a line removed) is repeated again at the next layout. A table
+  without a header row, or with nothing but a header row, has no copy.
+- **Paper is page view**: the print pass draws the copy where page view does (4.4), so a
+  PDF's text has the header's words at the top of each later sheet of the table, as page
+  view's sheet has, and the print tests' contract ("on each page the text page view has on
+  it") holds with the copy in it.
+- **Zoom** is free (4.7): the copy is placed in layout points like everything else.
+
+Stage 2d places and paints the copy (screen and paper), stage 3a gives it its pointer.
+
+### 4.11 Column widths: the drag and its keys
+
+The model's side is 2.1 and 2.2: widths in thousandths of the table's width, as an
+image's width is thousandths of the column (`ImageWidth`), the same share in flow view, on
+a sheet, on paper and in a DOCX. None set means equal shares, which is what a new table, a
+table read from Markdown and "Equal Column Widths" give. Why equal shares and not columns
+sized to their contents (Apple Notes, a web page): a keystroke never moves a column's
+edge, so typing reshapes the caret's cell only (4.2, risk 4), the rule needs no font and
+reads the same on screen, on paper, in Word and after a round trip through Markdown, and it
+is what Word ("AutoFit to Window"), Pages and Google Docs give a new table. Columns sized
+to their contents are not in this version (section 7, and a question in section 10).
+
+**With the pointer** (`crates/innerword-editor/src/mouse.rs`, beside the image's resize;
+the precedent in every part):
+
+- **Where**: an inner column border, the rule between column `j` and `j + 1`, over the
+  table's whole height on every sheet it is on (the repeated header included), within 3
+  window pixels of the rule at any zoom. The table's outer edges have no zone: a table is
+  always as wide as the column.
+- **The cursor** over the zone is `CursorStyle::ResizeColumn` (4.5); the zone wins over the
+  I-beam of the text under it, as an image's handles win over the picture.
+- **A press in the zone** starts a drag of that border; it does not move the caret or the
+  selection, and a selection stays as it was.
+- **During the drag** the border follows the pointer, trading width between columns `j`
+  and `j + 1` only: the columns to the left and right of the pair do not move, so the
+  writer sees the one edge they hold move. Each of the two keeps `MIN_COLUMN_WIDTH`; the
+  share moves in steps of 5 thousandths and snaps to where the border stands under equal
+  shares when it comes within the image's `SNAP_DISTANCE` (6 pixels, `mouse.rs:80`) of
+  it. A chip near the pointer says the two shares
+  ("35 % · 15 %"), as the image's chip says its width.
+- **A preview, not an edit**: the layout lays the table out at the dragged widths
+  (`DocumentLayout::set_table_preview(Some((block id, widths)), document)`, beside
+  `set_image_preview`, `crates/innerword-editor/src/layout/mod.rs:971`, and built the same
+  way: the block's cached layout is dropped and it is laid out again, what comes after it
+  is placed again), and the cells of the two columns wrap anew and the text below follows.
+  The document is not touched: nothing is edited, saved or added to the undo history while
+  the drag lasts. A table that started without widths is previewed from its equal shares.
+- **On release**, when the widths changed, one transaction sets them
+  (`EditorState::set_column_widths(block, Some(widths))`): one undo step, and `cmd-z` puts
+  the border back (to equal shares, for a table that had none set). Released where it
+  started, nothing happens and no step is added.
+- **`escape` during the drag** ends it with nothing changed: the editor's interceptor of
+  `escape` for the length of a drag (`mouse.rs:84`, `watch_escape` at `:759`) does for the
+  border what it does for an image. A drag that loses its button outside the window ends
+  as a release does, as an image's resize does.
+- **Vim mode** changes nothing of it (it is the pointer's), and a compact editor has no
+  tables.
+
+**With the keyboard** (product rule 1), on the caret's column or the covered columns:
+"Wider Column" and "Narrower Column" (5 % of the table, taken from or given to the other
+columns in proportion, 3.7) and "Equal Column Widths" (back to equal shares), from the
+palette, Format > Table, the text menu's Table submenu, the format menu and the status
+bar's Table menu (5.3). **No default key**: the honest chords are taken. `cmd-alt-left` /
+`cmd-alt-right` widen and narrow the library sidebar (`crates/innerword-app/src/actions.rs:208`),
+`cmd-shift-,` / `cmd-shift-.` are the text size, which a table keeps (3.2), and `alt-left`
+/ `alt-right` are word moves; a key for a column's width is one the writer can give it
+("Changing keys"). The two are each one undo step per press, as the image's sizes are.
+
+**What carries the widths elsewhere**: a DOCX writes them (the `w:gridCol` of each column
+and the `w:tcW` of each cell, from `Table::widths`, so a table without widths set is written
+with equal columns, 6.3). Markdown has no place for a width: they are dropped when a table
+is written (6.1) and a table read from Markdown has none set (6.2). Agents see them only in
+`--format json`, the stored JSON (2.3), and cannot set them; a rewrite keeps them while the
+number of columns stays and drops them when it changes (6.6). The plain text has no
+widths. A scripted run sets them with `table:widths:<w1>,<w2>,…` or `table:widths:equal`
+(stage 5), there being no pointer steps.
 
 ## 5. Commands, keys, menus
 
@@ -704,9 +1045,9 @@ category "Table" (`crates/innerword-editor/src/commands.rs`), with no default ke
 | `DeleteColumn` | Delete Column | table, remove |
 | `DeleteTable` | Delete Table | remove |
 | `ToggleHeaderRow` | Header Row | table, heading, title row |
-| `WidenColumn` | Wider Column | table, width |
-| `NarrowColumn` | Narrower Column | table, width |
-| `EvenColumnWidths` | Even Column Widths | table, distribute, equal |
+| `WidenColumn` | Wider Column | table, width, resize, larger |
+| `NarrowColumn` | Narrower Column | table, width, resize, smaller |
+| `EqualColumnWidths` | Equal Column Widths | table, width, automatic, even, distribute, reset |
 | `SelectTable` | Select Table | cells |
 | `ParagraphAboveTable` | Paragraph Above Table | line, before |
 | `ParagraphBelowTable` | Paragraph Below Table | line, after, leave |
@@ -724,6 +1065,12 @@ shortcuts finds a command by its title (the precedent is "Larger Text or Image",
 | `InsertPageBreak` (`cmd-enter`) | Page Break | Page Break or Paragraph Below Table |
 
 The menu bar keeps its labels ("Indent", "Move Block Up", "Page Break").
+
+The user's answers to the first version change no count: the input rule that is gone was
+no command, the drag of a border is the pointer's way to what "Wider Column" and "Narrower
+Column" already did, and the way back to equal widths is the command the first version
+called "Even Column Widths", renamed "Equal Column Widths" (it now removes the widths that
+were set, 3.7). The repeated header is how page view lays a table out, not a command.
 
 ### 5.2 Default keys and collisions
 
@@ -753,7 +1100,7 @@ so such a key works in the text and, outside a table, says what it needs (5.5).
   Break, `menus.rs:345`); Format > Table, a submenu after Image (`menus.rs:315`): Insert Row
   Above, Insert Row Below, Insert Column Left, Insert Column Right, separator, Delete Row,
   Delete Column, Delete Table, separator, Header Row, separator, Wider Column, Narrower
-  Column, Even Column Widths, separator, Select Table, Paragraph Above Table, Paragraph
+  Column, Equal Column Widths, separator, Select Table, Paragraph Above Table, Paragraph
   Below Table. Column alignment is Format > Align. GPUI's menu items carry no check marks
   (CLAUDE.md, "Mouse"): Header Row is not checked there; the context menu and the format
   menu check it.
@@ -785,8 +1132,9 @@ so such a key works in the text and, outside a table, says what it needs (5.5).
 
 - The 15 commands are rows "In the text" and entries of the shortcuts file (each one key
   context, `Editor`). Expected: 458 rows with the assistant (443 + 15), 427 without
-  (412 + 15), 440 entries (425 + 15). Stage 5 counts them in a scripted run as before
-  (`keys:cmd-/; state` with and without `INNER_WORD_ASSISTANT_FAKE=ready`, and the file
+  (412 + 15), 440 entries (425 + 15), the same as before the revision (5.1). Stage 5
+  counts them in a scripted run as before (`keys:cmd-/; state` with and without
+  `INNER_WORD_ASSISTANT_FAKE=ready`, and the file
   written by "Export…") and writes the numbers into CLAUDE.md and the tests
   (`tests/suite/keybindings.rs`).
 - No new key context, so `every_key_of_the_keymap_is_a_row_and_an_entry_of_the_file` and
@@ -828,7 +1176,12 @@ commands to the text with the other commands of the text.
   context) and a line break as `<br>`. Leading and trailing spaces of a cell are not
   written (GFM trims them).
 - Comments in cells, written as HTML comments or footnotes as elsewhere, stay inline.
-- Widths are not written: Markdown has no place for them (agents' rewrites keep them, 6.6).
+- Widths are not written: Markdown has no place for them (agents' rewrites keep them while
+  the number of columns stays, 6.6).
+- An empty table is written, as a table of empty cells: `is_blank_text`
+  (`crates/innerword-export/src/common.rs:111`), which leaves blank lines out, is false for
+  a table (2.2), so neither this exporter nor the plain-text one drops an empty 1 x 1 table
+  and an agent that writes back what it read keeps it.
 
 ### 6.2 Markdown in (`crates/innerword-export/src/import/markdown.rs`)
 
@@ -839,9 +1192,10 @@ commands to the text with the other commands of the text.
   such row). Alignment from the delimiter row. `<br>` in a cell is a line break (the
   importer reads `<br>` already, `:1453`). An image in a cell stays a link with the
   `Image` warning, as an image in a heading or a quote does (`markdown.rs:86`).
-- Widths: each column's share is its longest cell line in characters (at least 3), the
-  shares made thousandths and held to the minimum. A rough picture of what the writer
-  meant; "Even column widths" is one command away.
+- Widths: none set, so the columns are equal shares (4.11). (The first version of this
+  design guessed widths from the length of the cells; a table that comes from Markdown now
+  reads the same whether it was written here or elsewhere, and the writer drags a border
+  where a column should be wider.)
 - A table inside a list item or a quote (GFM allows both) cannot be one block of the
   document: it is kept as today, a code block of aligned text with the `Table` warning, as
   is a table past the limits of 2.5. `ImportWarningKind::Table`
@@ -853,30 +1207,45 @@ commands to the text with the other commands of the text.
 
 A `w:tbl` with `w:tblPr` (width 100 % of the text, `w:tblLayout w:type="fixed"`, single
 borders of half a point in the theme's border grey on Paper, cell margins matching 4.1),
-`w:tblGrid` with a `w:gridCol` per column in twips of the text width, and per row a `w:tr`
+`w:tblGrid` with a `w:gridCol` per column in twips of the text width, from the widths in
+force (`Table::widths`: the ones the writer set, or equal shares), and per row a `w:tr`
 with `w:cantSplit` (Word then keeps a row on one page when it fits, which is 4.3's rule)
 and, on the header row, `w:tblHeader` and a `w:shd` tint. A cell is a `w:tc` with its
 `w:tcW` and one `w:p` aligned as its column, whose runs are written as a paragraph's are
 (soft breaks as `w:br`, comments as comment ranges, the table's text size on every run),
 with no space before or after the paragraph. `w:tblHeader` makes Word repeat the header
-row on every page, which page view does not do (section 7).
+row on every page, as page view does (4.10); Word repeats a header that page view finds too
+tall to repeat (over a third of a sheet), which the document can do nothing about and
+section 7 lists for a person to look at.
 
 ### 6.4 Plain text, and the copies
 
-`crates/innerword-export/src/plain.rs:184-216`: a table is its tab-separated rows (1.3), a
-soft break in a cell a space. "Copy as plain text" and "Copy as Markdown" in the export
-picker write the same as the files.
+`crates/innerword-export/src/plain.rs:184-216`: a table is its flat text (1.3), byte for
+byte what `Document::plain_text` has for it: a tab between cells, a line break between
+rows, a space for a line break inside a cell. That is also the plain text agents read
+(6.6). An empty table is written (6.1, `is_blank_text`). "Copy as plain text" and "Copy as
+Markdown" in the export picker write the same as the files.
 
 ### 6.5 PDF and print
 
-The pages Print makes (section 4.4); nothing of their own. A folder's PDF and its DOCX and
+The pages Print makes (section 4.4), the repeated header on each later sheet of a table
+among them (4.10); the PDF export makes nothing of its own. A folder's PDF and its DOCX and
 Markdown exports go through the same exporters.
 
 ### 6.6 Agents (`innerword-agent`, `innerword-mcp`, `innerword-cli`, `innerword-agent-setup`)
 
 - **Reading**: `innerword get` gives Markdown with GFM tables (6.1); `--format text` the
-  plain text, in which a row is a line and its cells are separated by tabs (1.3);
-  `--format json` the stored JSON (2.3).
+  plain text, in which a row is a line, its cells are separated by tabs and a line break
+  inside a cell is a space (the flat text, 1.3); `--format json` the stored JSON (2.3),
+  the one place an agent sees column widths.
+- **The plain text an agent reads is the text `edit` matches.** `render`
+  (`crates/innerword-agent/src/write_text.rs:46`) makes the plain text with the plain-text
+  exporter, and `edit` and comments match in `Document::plain_text` (`Flat::of`,
+  `matching.rs:35`). The first version of this design had the exporter write a line break
+  inside a cell as a space and `plain_text` keep it as `\n` (the review's S4): an agent that
+  quoted a cell it had read would not have been found. Both now write the flat text of 1.3,
+  and stage 3b's `the_plain_text_an_agent_reads_of_a_table_is_the_text_it_matches` holds
+  them equal over tables with line breaks in cells, empty cells and formatting.
 - **Writing**: `append`, `insert`, `replace-section`, `set` and the MCP tools that take
   Markdown make tables from GFM tables (`markdown_in::read_against`,
   `crates/innerword-agent/src/markdown_in.rs:54`, over the importer).
@@ -895,19 +1264,24 @@ Markdown exports go through the same exporters.
   cells changed is edited cell by cell with the word-by-word rule of paragraphs
   (`edit_block`, `rewrite.rs:422`, applied to each cell's range), so the cells that did not
   change keep their colours, fonts and comments; one whose shape changed is replaced, its
-  widths kept when its number of columns stayed. A replaced table's comment threads lose
-  their anchors, as a replaced paragraph's do.
+  widths kept when its number of columns stayed and none set when it changed (a rewrite
+  cannot tell which column was added or removed, so it does not guess). A replaced table's
+  comment threads lose their anchors, as a replaced paragraph's do.
+- **Widths are not an agent's to set** in this version: Markdown has no place for them and
+  no tool takes them (section 7). An agent's table comes in with equal columns; the writer
+  drags.
 - **The live channel** goes to protocol 5 (2.6). Every operation on a document with a
   table runs both ways in the suites of `innerword-agent` and `innerword-cli`, and the two
   libraries are compared row by row, as for every operation today.
 - **The skill** (`crates/innerword-agent-setup/src/skill_body.md`, after "Images", `:72`)
   gets a paragraph "Tables": as Markdown a table is a GitHub table, one without a header row
   has an empty first row; a cell holds one line of formatted text and `<br>` for a line
-  break; in the plain text a row is a line and its cells are separated by tabs; `edit`
-  changes the text inside one cell, and to change a table's shape you give the whole table
-  as Markdown as `--old` and the new table as `--new`; widths are kept when the number of
-  columns stays. A test holds what the paragraph has to say, and its example runs against
-  the built tool.
+  break; in the plain text a row is a line, its cells are separated by tabs and a line
+  break inside a cell reads as a space; `edit` changes the text inside one cell, and to
+  change a table's shape you give the whole table as Markdown as `--old` and the new table
+  as `--new`; the writer's column widths are kept when the number of columns stays, and an
+  agent cannot set them. A test holds what the paragraph has to say, and its example runs
+  against the built tool.
 - **No new tool and no new exit code**; the MCP server keeps 41 tools.
 
 ### 6.7 The assistant
@@ -916,11 +1290,14 @@ Markdown exports go through the same exporters.
   `crates/innerword-app/src/assistant/apply.rs:60`): tables are GFM tables in it. The
   prompts are not changed: the models read and write GFM tables without being told.
 - **The quick chat** is sent the selected text: in a table, the covered cells as
-  tab-separated rows (1.3).
+  tab-separated rows (1.3), read from the covered pieces (3.5), not from the byte range
+  between anchor and head.
 - **Applying an answer** with the caret in a table goes the way a paste goes (3.6), as an
   answer in a code block does today (`insert_fragment`, `apply.rs:235`, its `in_code`
   branch). An answer that holds a GFM table, applied outside a table, brings the table in
-  as a block.
+  as a block (with equal columns, 6.2); an answer that is nothing but one table is not
+  running text (`Fragment::is_inline` is false for it, 2.7), so it is never put into the
+  paragraph at the caret.
 - Drawings and whiteboards: nothing changes.
 
 ### 6.8 The library
@@ -936,9 +1313,15 @@ the words of cells (1.3). Nothing else of the library changes.
 - Merged cells; a table inside a cell; lists, headings, quotes, code blocks, dividers or
   images inside a cell (GFM's cells are inline, and Markdown is how agents and the
   assistant read).
-- Dragging a column border or a row with the pointer; a handle on the grid.
-- The header row repeated at the top of the next sheet in page view and on paper (a DOCX
-  does repeat it, through `w:tblHeader`).
+- Dragging a row (to move it or to set its height) or the table's outer edges; a handle on
+  the grid other than the inner column borders (4.11).
+- Columns sized to their contents (Apple Notes, a web page): columns are equal until the
+  writer sets them (4.11).
+- Column widths from agents or from Markdown (no syntax carries them).
+- A switch per table for the repeated header row: a header row is repeated on later sheets
+  whenever it is no taller than a third of the sheet (4.10); more than one header row.
+- An input rule that makes a table of a typed line of pipes (`| a | b |` and Enter): not
+  wanted (the user's answer, section 10).
 - Cell shading, border styles, colours of the grid, vertical alignment other than top, a
   height for a row, cell padding the writer chooses, table styles.
 - A table narrower than the column, or aligned or indented in the column.
@@ -960,10 +1343,17 @@ the words of cells (1.3). Nothing else of the library changes.
 - Pasting from Numbers, Excel and Google Sheets (what they put on the pasteboard: text with
   tabs, quoted cells with line breaks), and pasting a table here into Numbers, Pages and
   Word.
-- A DOCX with tables opened in Word, Pages and LibreOffice: widths, borders, the header row
-  repeated, a row kept on a page.
+- A DOCX with tables opened in Word, Pages and LibreOffice: widths set and equal, borders,
+  the header row repeated (and a header taller than a third of a page, which Word repeats
+  and page view does not), a row kept on a page.
 - Dragging across cells with a real pointer; a right-click in a cell; the status bar
   item's menu.
+- Dragging a column border with a real pointer and a trackpad: the resize cursor where the
+  zone begins, the chip, the snap, `escape` mid-drag, a release outside the window, a drag
+  on a repeated header (the editor's tests call what the listeners call, as for an image's
+  resize; no scripted run has pointer steps).
+- The repeated header in a real print panel's preview and in Preview.app's view of an
+  exported PDF; the arrow cursor over it.
 - The print panel with a table (as every print panel: CLAUDE.md, "Printing").
 - Everything on an Intel Mac.
 
@@ -971,49 +1361,60 @@ the words of cells (1.3). Nothing else of the library changes.
 
 Each stage is a set of crates one agent owns alone, with its deliverables, the tests that
 hold them, and a gate: `cargo test -p <crate>` for each of its crates
-(`CARGO_TARGET_DIR=target-pure` for the pure ones), and for a GPUI crate also
-`cargo build -p innerword-app`. Every stage commits its milestones as CLAUDE.md says
-("Commits are incremental"), checks `df -h .` before a large build ("The disk is the
-limit"), and leaves no placeholder behaviour behind except the one stage 1 names. The
-importer makes tables from stage 2b on, so between 2b and 2d a document an agent or an
-import made can hold a table that the editor shows with stage 1's fallback (its cells as
-lines of a paragraph). That is a state of the main branch for a few days, never of a
-release: nobody ships between stages, and Insert Table reaches the menus only in stage 5.
+(`CARGO_TARGET_DIR=target-pure` for the pure ones), and `cargo build -p innerword-app`
+for every stage (the app links every crate of the plan). Every stage
+commits its milestones as CLAUDE.md says ("Commits are incremental"), checks `df -h .`
+before a large build ("The disk is the limit"), and leaves no placeholder behaviour behind
+except the one stage 1 names. The importer makes tables from stage 2b on, so between 2b
+and the later stages a document an agent or an import made can hold a table that the
+editor shows with stage 1's fallback (its cells as lines of a paragraph) and that Vim's
+`dd` would remove whole (until 4c). That is a state of the main branch for a few days,
+never of a release: nobody ships between stages, and Insert Table reaches the menus only
+in stage 5.
 
 ```
-1  core: the model ───────────────┬─> 2a core: editing engine ──┬─> 3a editor: interaction ─┬─> 4a editor-tools ─┐
-                                  ├─> 2b export                 │                           ├─> 4b spell         ├─> 5 app, CLAUDE.md
-                                  ├─> 2c store                  ├─> 3b agents (after 2a,2b,2c) ──────────────────┤
-                                  └─> 2d editor: layout, paint ─┘                           └─> 4c vim ──────────┘
+1 core: the model ──┬─> 2a core: editing engine ────┬─> 3a editor: interaction ──┬─> 4a editor-tools ─┐
+                    ├─> 2b export                   │                            ├─> 4b spell         │
+                    ├─> 2c store                    │                            ├─> 4c vim           ├─> 5 app, CLAUDE.md
+                    └─> 2d editor: layout, paper ───┘                            └─> 4d comments      │
+                        2a, 2b and 2c done ─────────────> 3b agents ────────────────────────────────┘
 ```
 
 ### Stage 1: the model and its format (`innerword-core`; alone in the workspace)
 
-Deliverables: `table.rs` (2.1), `BlockKind::Table`, the block's table methods and
-invariants (2.2) in `check`, `repair`, the mutators and `is_empty`; JSON version 3 (2.3,
-2.4); `plain_text`, `text_in`, `Fragment::to_plain_text`, `Stats::of_text`,
-`Document::title` (1.3); `text::line_start` / `line_end` / `char_class` (1.3);
-`Document::moved` word moves by cell (3.2); `BlockKind::stands_apart` used by `join`,
-`merge_with_next` and `delete_range_impl` (so no merge reaches a table before stage 2a
-exists). The new arms of every `match` on `BlockKind` outside the crate (the exporters,
-`decorations.rs:584`, `layout/style.rs:397`, `format_bar.rs:480`, `pdf_export.rs`, the
-examples and test harnesses): the honest fallback until their stage, the cells' text as
-tab-separated lines in the exporters, and in the editor a paragraph's metrics with the
-text shaped in its `plain_text` form (a separator as a tab or a line break, the same
-offsets), so no control character reaches the text system. That is the
-one placeholder of the plan, unreachable from the app, and each later stage replaces its
-own.
+Deliverables: `table.rs` (2.1: the alignments, the widths as `Option`, `Table::widths`),
+`BlockKind::Table`, the block's table methods (`cell_pieces` among them) and invariants
+(2.2) in `check`, `repair`, the mutators and `is_empty`; `replace_text` on a table, cell by
+cell or nothing (2.2); JSON version 3 with widths written only when set (2.3, 2.4); the
+flat text (1.3) in `plain_text`, `text_in` and `Fragment::to_plain_text`; `Stats::of_text`,
+`Document::title`, `text::line_start` / `line_end` / `char_class` (1.3);
+`Document::moved` word moves by cell (3.2); `BlockKind::stands_apart` and every guard of
+2.7 that keeps a merge, a split or a slice away from a table (`join`, the inline paste and
+`Fragment::is_inline`, the paste's last block, `convert_blocks`' code run,
+`merge_with_next`, `delete_range_impl`'s merge) with the debug assertions of 2.2, so no
+merge reaches a table before stage 2a exists. The new arms of every `match` on `BlockKind`
+outside the crate (the exporters, `decorations.rs:584`, `layout/style.rs:397`,
+`format_bar.rs:480`, `pdf_export.rs`, the examples and test harnesses): the honest fallback
+until their stage, the cells' flat text in the exporters, and in the editor a paragraph's
+metrics with the text shaped in its flat form (the same offsets), so no control character
+reaches the text system. That is the one placeholder of the plan, unreachable from the
+app, and each later stage replaces its own.
 
 Tests (`crates/innerword-core`): `a_table_reads_back_as_written`,
+`a_table_without_widths_is_written_without_them_and_reads_back_without_them`,
 `a_document_with_a_table_is_version_3_and_one_without_is_written_as_before`,
 `an_older_reader_refuses_version_3`, `reading_a_damaged_table_keeps_the_text_of_every_cell`
-(short rows, long rows, missing columns, widths that do not sum, more than 20 columns),
-`typed_pasted_and_imported_text_never_makes_a_separator`,
+(short rows, long rows, missing columns, widths on some columns only, widths that do not
+sum, more than 20 columns), `typed_pasted_and_imported_text_never_makes_a_separator`,
 `removing_text_across_cells_keeps_the_shape`, `formatting_never_lands_on_a_separator`,
+`a_replacement_across_cells_that_lines_up_keeps_each_cell_and_its_formatting`,
+`a_replacement_across_cells_that_does_not_line_up_changes_nothing`,
 `a_tab_in_a_cell_becomes_a_space`, `a_one_by_one_empty_table_is_not_an_empty_block`,
-`the_plain_text_of_a_table_has_the_length_of_its_text`, `the_title_never_comes_from_a_table`,
+`the_flat_text_of_a_table_has_the_length_of_its_text` (a line break in a cell is a space
+in it), `the_title_never_comes_from_a_table`,
 `a_table_counts_its_words_and_not_its_separators`, `a_search_never_matches_across_a_cell_edge`,
-`left_and_right_cross_a_cell_edge_in_one_step`, `no_merge_reaches_into_a_table`.
+`left_and_right_cross_a_cell_edge_in_one_step`, `a_fragment_of_one_table_is_not_inline`,
+`no_merge_split_or_slice_reaches_into_a_table` (one case for each row of 2.7).
 
 Gate: `CARGO_TARGET_DIR=target-pure cargo test -p innerword-core`;
 `CARGO_TARGET_DIR=target-pure cargo build -p innerword-cli`; `cargo build -p innerword-app`.
@@ -1021,97 +1422,148 @@ Gate: `CARGO_TARGET_DIR=target-pure cargo test -p innerword-core`;
 ### Stage 2a: the editing engine (`innerword-core`)
 
 After stage 1; beside 2b, 2c and 2d. Deliverables: 3.1 to 3.9 in `EditorState`: next and
-previous cell in `indent` / `outdent`, Enter and soft breaks in a cell, the input rule,
-3.4's deletion rule, 3.5's coverage (`covered_cells`, `selected_ranges`), copy, cut and
-paste with grid filling and growth, the shape commands with their limits, alignment of
-columns, move rows, insert table and where it goes, paragraphs above and below, the edges
-of Backspace and Delete next to a table, `inherited_attrs` by cell. Commit first what
-stage 3a asks of the engine (`covered_cells`, `table_at_caret`, the shape commands'
-signatures), so the editor can build against it while the rest is finished.
+previous cell in `indent` / `outdent`, Enter and soft breaks in a cell, 3.4's deletion
+rule with its definition of "inside" at the top of `delete_range_impl` and
+`covered_cells`, Select All over a table that opens or closes the document, 3.5's coverage
+(`covered_cells`, `selected_ranges`) and the readers of the selection that are the engine's
+(`selected_text`, `selection_stats`), copy, cut and paste with grid filling and growth, the
+paste of a table outside a table (2.7), Turn Into over a selection with a table in it, the
+shape commands with their limits, the three width commands and the widths kept through
+every shape change (2.2, 3.7), alignment of columns, move rows, insert table and where it
+goes, paragraphs above and below, the edges of Backspace and Delete next to a table,
+`inherited_attrs` by cell, `replace_range` answering `false` when a replacement across
+cells is refused. Commit first what stage 3a asks of the engine (`covered_cells`,
+`table_at_caret`, `set_column_widths`, the shape commands' signatures), so the editor can
+build against it while the rest is finished.
 
 Tests: `tab_walks_the_cells_and_adds_a_row_at_the_end`,
 `shift_tab_in_the_first_cell_changes_nothing`, `enter_in_a_cell_is_a_line_break_in_it`,
 `enter_at_the_start_of_a_table_that_opens_the_document_makes_a_paragraph_above`,
+`a_typed_line_of_pipes_and_enter_stay_text`,
 `backspace_at_a_cell_start_changes_nothing`, `backspace_below_a_table_goes_into_its_last_cell`,
 `delete_above_a_table_goes_into_its_first_cell`,
+`delete_in_an_empty_one_by_one_table_above_text_keeps_the_table` (the `delete_forward`
+branch of `text_cmds.rs:649`),
 `text_deletion_never_changes_the_shape_of_a_table`,
 `a_selection_from_outside_to_outside_removes_the_table`,
+`a_range_from_a_tables_start_to_text_below_removes_the_table`,
+`a_range_from_text_above_to_a_tables_start_leaves_the_table`,
+`select_all_and_delete_empties_a_document_that_begins_and_ends_with_a_table`,
+`select_all_in_a_document_that_is_one_table_empties_its_cells`,
 `a_rectangle_is_formatted_cell_by_cell`, `a_comment_over_cells_anchors_in_each_cell`,
+`the_selected_text_and_the_count_of_a_rectangle_are_its_cells`,
 `copy_of_cells_is_a_table_of_those_cells`, `pasting_tab_separated_text_fills_and_grows_the_grid`,
+`pasting_copied_cells_outside_a_table_inserts_a_table_block`,
+`pasting_copied_cells_into_a_paragraph_never_puts_a_separator_in_it`,
+`turn_into_code_over_a_selection_with_a_table_leaves_the_table` (the table first, in the
+middle and last in the selection),
+`recasing_across_cells_keeps_each_cells_text` (`replace_range` with the upper case of the
+flat text of three cells),
 `a_pasted_table_is_never_cut`, `every_shape_command_is_one_undo_step`,
-`the_pipe_line_and_enter_make_a_table_and_undo_gives_the_line_back`,
+`wider_narrower_and_equal_column_widths`, `a_new_column_takes_an_equal_share_of_set_widths`,
 `typing_at_a_cell_start_takes_that_cells_formatting`,
 `inserting_a_table_last_keeps_a_paragraph_after_it`,
 `a_divider_or_image_inserted_in_a_table_goes_below_it`,
 `random_edits_and_commands_keep_every_invariant_and_every_cells_text` (a property test:
-random sequences of typing, deletion, selection, paste and shape commands on documents with
-tables, `Block::check` after each, and no cell text lost by an operation that is not
-meant to remove it).
+random sequences of typing, deletion, selection, Select All, paste, Turn Into, case changes
+through `replace_range` and shape and width commands on documents with tables,
+`Block::check` after each, and no cell text lost by an operation that is not meant to
+remove it).
 
 Gate: `CARGO_TARGET_DIR=target-pure cargo test -p innerword-core`;
 `cargo build -p innerword-app`.
 
 ### Stage 2b: export and import (`innerword-export`)
 
-After stage 1; beside 2a, 2c and 2d. Deliverables: 6.1 to 6.4.
+After stage 1; beside 2a, 2c and 2d. Deliverables: 6.1 to 6.4: `is_blank_text` false for a
+table, the flat text in the plain-text export, the DOCX's widths in force and its header
+row, a table read from Markdown with no widths set.
 
 Tests: `a_table_round_trips_through_markdown`,
 `a_headerless_table_is_written_with_an_empty_header_and_read_back_without_one`,
 `pipes_line_breaks_and_formatting_in_cells_round_trip`, `a_gfm_table_becomes_a_table`,
+`a_markdown_table_comes_in_without_widths`,
+`an_empty_table_is_exported_and_never_taken_for_a_blank_line` (Markdown and plain text),
 `a_table_in_a_list_or_a_quote_stays_text_with_a_warning`,
 `a_table_past_the_limits_stays_text_with_a_warning`,
-`widths_from_markdown_follow_the_longest_cell`,
 `the_docx_has_the_grid_the_header_and_the_borders` (the XML of the document part read
-back), `plain_text_writes_a_table_as_tab_separated_rows`. And a sample DOCX written to a
-temporary directory for a person to open in Word and Pages (section 7).
+back), `the_docx_writes_set_widths_and_equal_ones`,
+`the_plain_text_export_of_a_table_is_its_flat_text` (against `Document::plain_text`). And a
+sample DOCX written to a temporary directory for a person to open in Word and Pages
+(section 7).
 
-Gate: `CARGO_TARGET_DIR=target-pure cargo test -p innerword-export`.
+Gate: `CARGO_TARGET_DIR=target-pure cargo test -p innerword-export`;
+`cargo build -p innerword-app`.
 
 ### Stage 2c: the store (`innerword-store`)
 
 After stage 1 (it needs nothing of it, only the token); beside the others. Deliverables:
-`V6`, `take_steps_up_to`, the token looked for by every writer of content (2.6).
+`V6`, `take_steps_up_to`, one helper that looks for the token, called by `create_document`
+and `save_document` and by nothing that writes a page or a whiteboard (2.6).
 
 Tests: `a_library_without_a_table_stays_at_schema_5`,
-`the_first_content_with_a_table_takes_the_library_to_6_whichever_writer_wrote_it`
-(create, save, snapshot, import), `a_version_that_knows_5_refuses_a_library_at_6`,
+`the_first_document_with_a_table_takes_the_library_to_6_whether_created_or_saved`,
+`a_page_or_a_whiteboard_whose_content_holds_the_token_takes_no_step`,
+`a_version_that_knows_5_refuses_a_library_at_6`,
 `a_whiteboard_takes_the_library_to_5_and_no_further`, `a_rolled_back_save_takes_no_step`.
 
-Gate: `CARGO_TARGET_DIR=target-pure cargo test -p innerword-store`.
+Gate: `CARGO_TARGET_DIR=target-pure cargo test -p innerword-store`; `cargo build -p innerword-app`.
 
-### Stage 2d: layout and painting (`innerword-editor`)
+### Stage 2d: layout, painting and paper (`innerword-editor`)
 
-After stage 1; beside 2a, 2b and 2c. Deliverables: 4.1 to 4.4 and 4.7: `layout/table.rs`,
-bands, `Measure` and the slot's row heights, `place_table_paged`, the band-aware `Placed`,
-the grid in `plan_block`, the theme token for the header's tint (a small additive change
-to `innerword-ui`'s theme, nobody else working there at that moment, or reported as
-CLAUDE.md says), estimates, reuse of unchanged cells. The table's interaction is stage 3a;
-a table shows and prints here.
+After stage 1; beside 2a, 2b and 2c. Deliverables: 4.1 to 4.4, 4.7 and 4.9:
+`layout/table.rs`, bands and the band index, `Measure` and the slot's row heights,
+`place_table_paged`, the band-aware `Placed`, `RowWindow` and every caller of 4.9's table
+(the print pass among them), the grid in `plan_block`, the theme token for the header's
+tint (a small additive change to `innerword-ui`'s theme, nobody else working there at that
+moment, or reported as CLAUDE.md says), estimates, reuse of unchanged cells; 4.10's
+placement and painting of the repeated header on screen and on paper; 4.11's layout half,
+`DocumentLayout::set_table_preview`. The table's interaction is stage 3a; a table shows and
+prints here.
 
 Tests (`crates/innerword-editor/tests`): `a_table_is_laid_out_in_its_cells`,
-`a_cells_text_is_aligned_as_its_column`, `a_table_row_moves_to_the_next_sheet_whole`,
+`a_cells_text_is_aligned_as_its_column`,
+`equal_shares_and_set_widths_lay_out_as_their_thousandths`,
+`a_table_row_moves_to_the_next_sheet_whole`,
 `a_row_taller_than_a_sheet_breaks_between_its_lines`,
+`a_row_broken_over_two_sheets_has_each_line_on_one_sheet` (screen and print),
+`the_viewport_paints_every_visible_line_of_a_tall_row`, `a_tables_bottom_is_its_lowest_band`,
+`the_header_row_is_drawn_again_at_the_top_of_each_later_sheet`,
+`the_rows_after_a_repeated_header_start_below_it`,
+`a_header_taller_than_a_third_of_a_sheet_is_not_repeated`,
+`a_header_row_keeps_with_the_row_after_it`,
 `documents_without_tables_are_placed_exactly_as_before` (every placement of the sample
 documents and the generated book, compared with the placements before the change, kept as
 a fixture), `the_same_words_on_the_same_lines_and_pages_at_every_zoom` with a table,
 `a_printed_table_is_page_views_table` (the print pass's pages against page view, text and
-grid), `typing_in_a_cell_shapes_only_that_cell` (a counter of cells shaped),
+grid, repeated headers included), `the_table_preview_moves_the_text_and_touches_nothing`,
+`typing_in_a_cell_shapes_only_that_cell` (a counter of cells shaped),
 `twenty_columns_in_a_narrow_window_still_wrap`.
 
 Gate: `cargo test -p innerword-editor`; `cargo build -p innerword-app`.
 
 ### Stage 3a: interaction in the editor (`innerword-editor`)
 
-After 2a and 2d (best by the agent of 2d). Deliverables: 4.5, 4.6, the cell as the input
-method's document (3.3), the selection of cells drawn (4.4), the 15 actions and the five
-new titles (5.1) with their handlers (each taking its command only in a table and letting
-it travel on otherwise, 5.5), the overloaded handlers of tab, shift-tab, alt-up, alt-down,
-cmd-enter and the align commands (3.2), copy and paste wired to 3.6 (the tab-separated text
-for other apps), `Editor::table_at_caret()` for the tools and the app.
+After 2a and 2d (best by the agent of 2d). Deliverables: 4.5, 4.6, the pointer on a
+repeated header (4.10), the drag of a column border with its cursor, chip, snap, preview,
+`escape` and release (4.11), the cell as the input method's document (3.3), the selection
+of cells drawn (4.4), the 15 actions and the five new titles (5.1) with their handlers
+(each taking its command only in a table and letting it travel on otherwise, 5.5), the
+overloaded handlers of tab, shift-tab, alt-up, alt-down, cmd-enter and the align commands
+(3.2), copy and paste wired to 3.6 (the tab-separated text for other apps),
+`Editor::table_at_caret()` for the tools and the app.
 
 Tests: `up_and_down_move_between_cells_at_the_goal_x`, `up_from_the_first_row_leaves_the_table`,
 `a_click_in_a_cell_puts_the_caret_there`, `a_click_under_a_short_cell_goes_to_its_end`,
-`a_click_on_a_row_continued_on_the_next_sheet`, `a_drag_across_cells_selects_a_rectangle`,
+`a_click_on_a_row_continued_on_the_next_sheet`,
+`a_click_on_a_repeated_header_goes_to_the_row_below_it`,
+`nothing_of_the_selection_is_drawn_on_a_repeated_header`,
+`the_cursor_over_an_inner_border_is_the_resize_cursor_and_over_a_repeated_header_the_arrow`,
+`dragging_a_column_border_previews_and_is_one_undo_step`,
+`escape_during_a_border_drag_changes_nothing`, `a_border_drag_stops_at_the_minimum_width`,
+`a_border_drag_released_where_it_started_adds_no_undo_step`,
+`a_border_drag_shapes_only_the_cells_of_its_two_columns` (the counter of 2d),
+`a_drag_across_cells_selects_a_rectangle`,
 `the_input_method_sees_only_the_cell`, `pageup_and_pagedown_cross_a_long_table`,
 `tab_is_next_cell_in_a_table_and_indent_elsewhere`, `a_table_command_outside_a_table_travels_on`,
 `copy_of_cells_writes_tab_separated_text_and_the_fragment`.
@@ -1122,33 +1574,42 @@ Gate: `cargo test -p innerword-editor`; `cargo build -p innerword-app`.
 
 After 2a, 2b and 2c; beside 3a. Deliverables: 6.6: matching across cells and the whole
 table exception, `across_cells` in `find`, the table's key and the cell-by-cell edit in
-`rewrite.rs`, protocol 5 and its stand-ins, the skill's paragraph, the stand-in runs of
-every operation both ways with tables.
+`rewrite.rs`, the widths kept or dropped by a rewrite, protocol 5 and its stand-ins, the
+skill's paragraph, the stand-in runs of every operation both ways with tables.
 
 Tests: `edit_inside_a_cell_keeps_its_formatting`, `edit_across_cells_is_refused_with_a_sentence`,
 `a_whole_table_given_as_markdown_is_replaced`, `set_with_the_same_table_touches_nothing`,
 `a_changed_cell_keeps_the_comments_of_the_other_cells`,
 `a_table_with_another_shape_keeps_its_widths_when_its_columns_stay`,
+`a_table_rewritten_with_another_number_of_columns_has_no_widths_set`,
+`the_plain_text_an_agent_reads_of_a_table_is_the_text_it_matches` (`render` with
+`TextFormat::PlainText` against `Flat::of`, a cell with a line break among them, and an
+`edit` that quotes such a cell as it was read),
+`an_empty_table_written_back_as_read_stays`,
 `find_marks_an_occurrence_across_cells`, `every_operation_on_a_document_with_a_table_agrees_both_ways`,
 `a_version_4_app_and_a_version_5_tool_refuse_each_other`, the skill's test, and in
 `innerword-cli` the built tool's `get` of a table in its three formats.
 
-Gate: `CARGO_TARGET_DIR=target-pure cargo test` of the four crates.
+Gate: `CARGO_TARGET_DIR=target-pure cargo test` of the four crates; `cargo build -p
+innerword-app` (the app links `innerword-agent` for the live channel, and the assistant
+has `innerword-mcp` in its build).
 
 ### Stage 4a: the tools (`innerword-editor-tools`)
 
-After 3a; beside 4b and 4c. Deliverables: 5.3's insert menu row, format menu section, text
-menu submenu and format bar button.
+After 3a; beside 4b, 4c and 4d. Deliverables: 5.3's insert menu row, format menu section,
+text menu submenu and format bar button; the find bar's seed and the link popover's text
+over cells (3.5).
 
 Tests: `the_insert_menu_makes_a_table`, `the_insert_menu_does_not_open_in_a_cell`,
 `the_text_menu_in_a_cell_has_the_table_submenu`, `the_format_menu_in_a_cell_leads_with_the_table`,
-`the_format_bar_over_cells_offers_the_table_menu`.
+`the_format_bar_over_cells_offers_the_table_menu`,
+`the_find_bar_takes_no_seed_from_several_cells`, `a_link_over_cells_links_each_cells_text`.
 
 Gate: `cargo test -p innerword-editor-tools`; `cargo build -p innerword-app`.
 
 ### Stage 4b: spelling (`innerword-spell`)
 
-After 3a; beside 4a and 4c. Deliverables: 1.3's `checkable_text`, an edit in a cell
+After 3a; beside 4a, 4c and 4d. Deliverables: 1.3's `checkable_text`, an edit in a cell
 checking that cell (3.10).
 
 Tests: `a_misspelling_in_a_cell_is_marked`, `two_cells_are_never_one_word`,
@@ -1158,42 +1619,76 @@ Gate: `cargo test -p innerword-spell`; `cargo build -p innerword-app`.
 
 ### Stage 4c: Vim (`innerword-vim`, `innerword-vim-mode`)
 
-After 3a; beside 4a and 4b. Deliverables: 3.10's Vim.
+After 3a (and 2a's refusal in `replace_range`); beside 4a, 4b and 4d. Deliverables: 3.10's
+Vim: the line units of a table in `buf.rs` (`unit_at`, `unit_next`, `unit_prev`,
+`lines_between` with `Lines::Cell` and `Lines::Cells`), the linewise operators and `:d`,
+`:m`, `:t` over them, the case changes and `r` cell by cell, `join_lines` ending a line
+with `text::line_end` (the review's N3: `operators.rs:701` searches the next block's whole
+text for `\n`, past separators).
 
-Tests: `zero_and_dollar_stay_in_the_cell`, `dd_empties_a_line_of_a_cell_and_keeps_the_table`,
-`o_opens_a_line_in_the_cell`, `j_and_k_move_between_cells`, `visual_mode_across_cells_is_a_rectangle`,
-`the_normal_mode_caret_never_stands_on_a_separator`.
+Tests: `zero_and_dollar_stay_in_the_cell`,
+`dd_in_a_table_never_removes_the_table` (on a cell's only line, on one line of several, on
+the table's first and last lines, in a 1 x 1 table),
+`a_count_of_dd_from_a_table_to_text_below_empties_its_rows`,
+`a_count_of_dd_from_above_to_below_a_table_removes_it`,
+`colon_d_in_a_table_clears_the_line_and_colon_m_says_why`,
+`gUU_g_tilde_tilde_and_tilde_over_cells_keep_every_cell_in_place` (with an `ß`),
+`visual_gU_over_a_rectangle_changes_each_cell`, `J_stops_at_the_last_line_of_a_cell`,
+`o_opens_a_line_in_the_cell`, `j_and_k_move_between_cells`,
+`visual_mode_across_cells_is_a_rectangle`, `the_normal_mode_caret_never_stands_on_a_separator`.
 
 Gate: `CARGO_TARGET_DIR=target-pure cargo test -p innerword-vim`; `cargo test -p innerword-vim-mode`;
 `cargo build -p innerword-app`.
+
+### Stage 4d: comments (`innerword-comments`)
+
+After 3a; beside 4a, 4b and 4c. Nobody else works in this crate. Deliverables: 3.5's two
+readers of the comments: the composer's quote and its test for text over the covered
+pieces (`panel/compose.rs:70`), the tracked selection of a comment being written as a list
+of pieces (`track.rs:138`).
+
+Tests: `a_comment_on_a_rectangle_quotes_only_its_cells`,
+`the_tracked_selection_of_a_rectangle_follows_edits_in_each_cell`,
+`a_comment_on_empty_cells_is_not_offered` (the "is there any text" test over the pieces).
+
+Gate: `cargo test -p innerword-comments`; `cargo build -p innerword-app`.
 
 ### Stage 5: the app and CLAUDE.md (`innerword-app`, `innerword-assistant-quick`, then CLAUDE.md)
 
 After everything. Deliverables: the menu bar (5.3), the status bar item and its menu,
 the quick chat's capture of covered cells (`innerword-assistant-quick`, `capture.rs`: a
-rectangle is sent as its cells' tab-separated rows, not as the byte range between anchor
-and head, which would bring cells outside it),
+rectangle is sent as its cells' tab-separated rows from the covered pieces, not as the
+byte range between anchor and head, which would bring cells outside it),
 `table_command_came_this_far` and the Turn Into sentence (5.5), `forward_to_text`, the
 version preview (3.10), the assistant's apply in a table (6.7), the scripted steps
-`table:<rows>x<cols>` (inserts a table of that size at the caret, for QA and measuring)
-and `state`'s `table=[row=2/5 column=1/3 covered=2x1 header=on]`, the counts of 5.4,
-CLAUDE.md (the workspace table's rows of core, editor, export, store, agent; the document
-model paragraph; the keymap table's five rows; a section "Tables" in the manner of
-"Images"; "Not in this version"), and the acceptance run.
+`table:<rows>x<cols>` (inserts a table of that size at the caret, for QA and measuring) and
+`table:widths:<w1>,<w2>,…` / `table:widths:equal` (sets the caret's table's widths as the
+release of a drag does; there are no pointer steps), `state`'s
+`table=[row=2/5 column=1/3 covered=2x1 header=on widths=equal|300,700]`, the counts of 5.4,
+CLAUDE.md (the workspace table's rows of core, editor, export, store, agent, comments; the
+document model paragraph; the keymap table's five rows; a section "Tables" in the manner of
+"Images", with the repeated header, the drag and its keys, the flat text; "Not in this
+version"), and the acceptance run.
 
 Tests (`crates/innerword-app/tests/suite/tables.rs`, a new module of the one test binary):
 `insert_table_from_the_menu_bar_the_palette_and_the_insert_menu`,
 `every_table_command_from_the_palette_the_menu_bar_and_the_context_menu` (the pointer
 through `simulate_*`, as `mouse.rs` and `context_menus.rs` do),
 `a_table_command_outside_a_table_says_what_it_needs`, `the_status_bar_item_opens_the_table_menu`,
-`a_document_with_a_table_survives_a_relaunch`, `the_exports_of_a_document_with_a_table`
-(Markdown, DOCX, plain text and the PDF against `Workspace::print_job`'s),
+`the_status_bar_counts_a_rectangle`,
+`a_document_with_a_table_survives_a_relaunch` (its widths too),
+`the_exports_of_a_document_with_a_table` (Markdown, DOCX with its widths, plain text and the
+PDF against `Workspace::print_job`'s, the repeated header on each later page of both),
+`select_all_and_delete_in_the_app_empties_a_document_that_begins_with_a_table`,
 `the_version_history_shows_a_table_as_its_rows`; in `live.rs` an agent's table taken into
 the open document and its Undo; in `assistant.rs` an answer with a table applied outside
 and inside a table; in `keybindings.rs` the counts. The acceptance run (release build,
 `INNER_WORD_DATA_DIR` a temporary directory): `table:1000x5`, then `typecost:` in its
-middle cell, `savecost:`, `print:pdf:` and `state`, with the numbers written into CLAUDE.md
-as the other features' are.
+middle cell, `savecost:`, `print:pdf:` (the repeated headers in its report's row count) and
+`state`; and what a step of a border drag costs, measured as the same layout work from the
+keyboard (`shortcut:editor::WidenColumn=f5`, then `keycost:f5 f5 f5` in that table: each
+press lays the table out at new widths, as each pointer move of a drag does); the numbers
+written into CLAUDE.md as the other features' are.
 
 Gate: `cargo test -p innerword-app`; `cargo build -p innerword-app`; the acceptance run.
 
@@ -1203,34 +1698,46 @@ Gate: `cargo test -p innerword-app`; `cargo build -p innerword-app`; the accepta
 |---|---|---|
 | 1 | The band-aware placement changes page view for documents without tables (a row moved, a page more). | Stage 2d's `documents_without_tables_are_placed_exactly_as_before` against a fixture of placements taken before the change; the existing print and zoom tests unchanged. |
 | 2 | A separator leaks into something a person or an agent reads (a title, a quote, a toast, an export, a snippet, the tool's output). | A test in stages 1, 2b, 3b and 5 that renders every text output of a document with a table (exports, plain text, titles, `get` in each format, the version preview, the comment quotes) and fails on U+001E or U+001F. |
-| 3 | Code that treats a block's `text()`, `len()` or `is_empty()` generically does the wrong thing on a table (a merge, an "empty block" removed, a blank line in a rewrite). | `is_empty` false for tables (2.2); stage 2a's property test; each stage greps its crate for `is_empty()`, `.text()` and `BlockKind::Paragraph` comparisons near block edges and says in its commit what it checked. |
+| 3 | Code that treats a block's `text()`, `len()` or `is_empty()` generically, or merges, splits or slices blocks, does the wrong thing on a table (a merge, an "empty block" removed, a blank line in an export or a rewrite). The review found three such places the first version missed (B2, B3, S6). | `is_empty` false and `is_blank_text` false for tables (2.2); 2.7's list of every merge, split and slice with a test per row; the debug assertions of 2.2; stage 2a's property test; each stage greps its crate for `is_empty()`, `.text()`, `append(`, `split_off(`, `slice(` and `BlockKind::Paragraph` comparisons near block edges and says in its commit what it checked. |
 | 4 | A large table makes typing slow: the block cloned into undo, laid out again, checked for spelling. | Stage 2d's counter of cells shaped per keystroke (one); stage 5's `typecost` in a 1,000 x 5 table in the release build, compared with a paragraph's (CLAUDE.md's 6 to 10 ms). If it is far over, a cache of cell ranges in `Block` and a cheaper undo copy are the next steps, then a lower row limit. |
 | 5 | An input method misbehaves in a cell (a composition that reaches a separator, ranges off by one). | Stage 3a's `the_input_method_sees_only_the_cell` holds the UTF-16 ranges; a person types Japanese in a cell before the release (section 7). |
-| 6 | An agent's rewrite damages a table (a word-by-word edit moving text between cells, widths lost). | Stage 3b's both-ways runs; `set_with_the_same_table_touches_nothing`; a property test that writing a document's own Markdown back changes nothing. |
-| 7 | Vim's caret or a linewise operation stands on or deletes a separator. | Stage 4c's tests; `Block::remove` keeps separators whatever Vim hands it (2.2), so the worst case is a wrong caret, never a broken table. |
-| 8 | A writer of content takes no schema step and a 0.12 opens a library with a table as text. | Stage 2c's test per writer; the store looks for the token in one helper that every writer calls. |
-| 9 | Hit-testing and selection drawing are wrong where a table row continues on the next sheet. | Stage 3a's `a_click_on_a_row_continued_on_the_next_sheet`; stage 2d's grid drawn per segment. |
+| 6 | An agent's rewrite damages a table (a word-by-word edit moving text between cells, widths lost), or what an agent reads is not what it matches. | Stage 3b's both-ways runs; `set_with_the_same_table_touches_nothing`; `the_plain_text_an_agent_reads_of_a_table_is_the_text_it_matches`; a property test that writing a document's own Markdown back changes nothing. |
+| 7 | Vim removes a table or moves text between cells: a linewise operation that reaches `delete_blocks` over a table, a case change across cells (the review's B1). | A table's line units are its cells' lines (3.10); `replace_text` refuses what does not line up (2.2), so a Vim path nobody thought of changes nothing rather than piling cells together; stage 4c's tests of `dd`, `:d`, counts, `gUU`, `~` and `J`; stage 2a's recase test. What `Block::remove` cannot guard is a splice of the whole block, which only a linewise range over the table makes, and `lines_between` no longer answers one unless both ends are outside it. |
+| 8 | A writer of content takes no schema step and a 0.12 opens a library with a table as text; or a page's or a whiteboard's content moves the schema. | Stage 2c's tests per writer (create, save) and for a page and a whiteboard holding the token; the store looks for the token in one helper that the two writers of document content call (2.6). |
+| 9 | Hit-testing, selection drawing or painting are wrong where a table row continues on the next sheet or under a repeated header, or where the viewport cuts a tall row (rows in reading order are not a range by height, 4.9). | 4.9's list of every caller; stage 2d's `the_viewport_paints_every_visible_line_of_a_tall_row` and `a_row_broken_over_two_sheets_has_each_line_on_one_sheet`; stage 3a's `a_click_on_a_row_continued_on_the_next_sheet` and `a_click_on_a_repeated_header_goes_to_the_row_below_it`. |
 | 10 | A DOCX table looks different in Word or Pages (widths, the header, a row split). | Stage 2b's sample file opened by a person in Word and Pages before stage 5 begins. |
-| 11 | Overloaded keys surprise: `tab` in a table that should indent, `alt-up` that should move the table. | The titles say both (5.1); "Select table" then `alt-up` moves the table; the acceptance run and the first people who use it. Nothing in code shows it; it is a decision (section 10). |
+| 11 | Overloaded keys surprise: `tab` in a table that should indent, `alt-up` that should move the table. | The titles say both (5.1); "Select table" then `alt-up` moves the table; the acceptance run and the first people who use it. Nothing in code shows it; it is a decision the user confirmed (section 10). |
 | 12 | The lazy schema step locks 0.12 out of a library a writer only tried a table in. | Accepted (the same holds for whiteboards); the release notes say it. |
+| 13 | A drag of a column border is slow on a large table: every pointer move lays the table out at new widths, and every cell of the two columns wraps anew. | Stage 3a's counter (the cells of two columns per move, no others); stage 5's `keycost` of Wider Column given a key in the 1,000 x 5 table, the same layout work as a move of the drag. If it is far over a frame, the preview lays out only the rows in view at the new widths and places the rest by estimate until the release (the layout already estimates what it has not shaped). |
+| 14 | The repeated header makes page view and paper disagree, or the PDF's text differs from page view's (the header's words once more on each later sheet). | Both draw the copy from one placement (`Placed::segments`, 4.10); stage 2d's `a_printed_table_is_page_views_table` with repeated headers; stage 5's PDF export against `Workspace::print_job`'s. |
+| 15 | Select All over a document that begins or ends with a table leaves an empty table (the review's S2), or the "before / after" rule of an end at a table's edge surprises a writer who drags from the start of a first cell out of the table. | 3.4's definition and stage 2a's four tests of it; the selection drawn as the whole table in that case (4.4), so what is deleted is what was shown selected. |
 
-## 10. Questions the code does not settle
+## 10. Questions: what the user decided, and what is still open
 
-1. **Enter in a cell**: a line break in the cell (chosen, as Word, Pages and Google Docs)
-   or a move to the cell below (as a spreadsheet)?
-2. **Deleting**: text deletion never changes a table's shape (chosen) or Word's rule
-   (Backspace on a fully selected table removes it, Delete empties it)?
-3. **The header row's look**: tinted with a heavier rule, its text not bold (chosen), or
-   drawn bold?
-4. **Reusing keys** (`tab`, `shift-tab`, `alt-up`, `alt-down`, `cmd-enter` do the table's
-   thing in a table, chosen) or a key context "In a table" with commands of their own?
-5. **`tab`** lands at the end of the next cell's text (chosen) or selects it (Word)?
-6. **Counts and title**: a table counts as one paragraph and never gives the title
-   (chosen)?
-7. **Protocol 5** (chosen): a newer tool through an older app is refused entirely.
-8. **Limits**: 20 columns and 1,000 rows?
-9. **Not in this version**: dragging a column border, and the header row repeated on the
-   next sheet. Either could be a later stage.
-10. **The visible control**: a status bar item "Table" (chosen) or a button drawn beside
-    the table?
-11. **The input rule** `| a | b |` and Enter: wanted?
+The user answered the eleven questions of the first version:
+
+1. **Enter in a cell**: a line break in the cell (as Word, Pages and Google Docs). Kept.
+2. **Deleting**: text deletion never changes a table's shape. Kept.
+3. **The header row's look**: tinted with a heavier rule, its text not bold. Kept.
+4. **Reusing keys** (`tab`, `shift-tab`, `alt-up`, `alt-down`, `cmd-enter` and the align
+   keys do the table's thing in a table). Kept.
+5. **`tab`** lands at the end of the next cell's text. Kept.
+6. **Counts and title**: a table counts as one paragraph and never gives the title. Kept.
+7. **Protocol 5**. Kept.
+8. **Limits**: 20 columns and 1,000 rows. Kept.
+9. **Dragging a column border and the repeated header row**: both are in this version
+   (4.10, 4.11), with the keyboard's way to every width (product rule 1).
+10. **The visible control**: the status bar item "Table". Kept.
+11. **The input rule** `| a | b |` and Enter: not wanted, and taken out (3.3).
+
+Still open, each with the choice this design makes until the user says otherwise:
+
+1. **What "equal widths" is**: equal shares (chosen, 4.11) or columns sized to their
+   contents, as in Apple Notes (they move as one types, and typing then reshapes every
+   cell of the table).
+2. **A click on a repeated header**: to the row below it on that sheet (chosen: the view
+   does not jump) or to the real header row pages back.
+3. **How tall a header may be and still repeat**: a third of the sheet's text area
+   (chosen) or another share.
+4. **Select All in a document that is one table and nothing else** selects every cell, and
+   Delete empties them (chosen: both ends are in the table); "Delete Table" removes it.

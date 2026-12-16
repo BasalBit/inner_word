@@ -12,7 +12,8 @@
 //!   caret is not in one, and the writer is told what they need
 //!   ([`PUT_THE_CARET_IN_A_TABLE`]). Turn Into with nothing but tables
 //!   under the selection comes up the same way and is told
-//!   [`A_TABLE_IS_NOT_TURNED_INTO`]; Align Left, Centre and Right with the
+//!   [`A_TABLE_IS_NOT_TURNED_INTO`], and Justify the same
+//!   ([`A_TABLE_IS_NOT_JUSTIFIED`]); Align Left, Centre and Right with the
 //!   caret in a table go to the text from a tool's field. A command the
 //!   editor stopped at a table's limits says why ([`innerword_editor::TableNotice`], in
 //!   `Workspace::on_editor_event`).
@@ -38,6 +39,11 @@ pub const PUT_THE_CARET_IN_A_TABLE: &str = "Put the caret in a table first.";
 /// What is said when Turn Into is chosen with nothing but a table under
 /// the selection.
 pub const A_TABLE_IS_NOT_TURNED_INTO: &str = "A table cannot be turned into another kind of block.";
+
+/// What is said when Justify is chosen with nothing but a table under the
+/// selection (a table's columns are aligned left, centre or right).
+pub const A_TABLE_IS_NOT_JUSTIFIED: &str =
+    "A table's columns align left, centre or right; they cannot be justified.";
 
 /// Whether `action` is one of the fourteen commands that act on the
 /// caret's table (every command of a table but Insert Table).
@@ -116,7 +122,8 @@ impl Workspace {
     ///   keyboard is beside the text: the command goes to the text, which
     ///   takes the keyboard and aligns the table's columns;
     /// - Turn Into in the text with only tables under the selection: the
-    ///   writer is told ([`A_TABLE_IS_NOT_TURNED_INTO`]).
+    ///   writer is told ([`A_TABLE_IS_NOT_TURNED_INTO`]); so is Justify
+    ///   ([`A_TABLE_IS_NOT_JUSTIFIED`]).
     pub(crate) fn table_command_came_this_far(
         &mut self,
         action: &dyn Action,
@@ -159,6 +166,16 @@ impl Workspace {
             if in_table && !focus.is_focused(window) {
                 window.focus(&focus);
                 window.dispatch_action(action.boxed_clone(), cx);
+                return true;
+            }
+            return false;
+        }
+        if action.name() == editor::AlignJustify.name() {
+            // Only what the text itself refused: a Justify from another
+            // editor (the field of a comment) is that editor's business.
+            let editor = self.editor.read(cx);
+            if editor.focus_handle(cx).is_focused(window) && only_tables_selected(editor) {
+                self.show_toast(Toast::new(A_TABLE_IS_NOT_JUSTIFIED), cx);
                 return true;
             }
             return false;

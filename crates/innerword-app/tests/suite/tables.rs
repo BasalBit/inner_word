@@ -30,7 +30,7 @@ use innerword_app::{
     settings::keys,
     version_history::{TABLE_CELL_SEPARATOR, VersionHistory, table_preview},
     workspace::{
-        A_TABLE_IS_NOT_TURNED_INTO, AUTOSAVE_DELAY, MenuKind,
+        A_TABLE_IS_NOT_JUSTIFIED, A_TABLE_IS_NOT_TURNED_INTO, AUTOSAVE_DELAY, MenuKind,
         PUT_THE_CARET_IN_A_TABLE, PdfExporting, is_table_command,
     },
 };
@@ -1593,6 +1593,52 @@ fn the_status_bar_menu_checks_an_alignment_only_when_the_covered_columns_agree(
     assert_eq!(
         table_menu_check(&workspace, "Equal Column Widths", cx),
         Some(true)
+    );
+}
+
+/// Justify in a table changes nothing and says why, as Turn Into does; a
+/// selection with a paragraph in it still justifies the paragraph, and
+/// outside a table nothing is said.
+#[gpui::test]
+fn justify_in_a_table_says_why(cx: &mut TestAppContext) {
+    let (_library, _id, workspace, cx) = open_priced(cx);
+    let at = cell_end(&workspace, 2, 1, 1, cx);
+    caret_at(&workspace, at, cx);
+    let before = document(&workspace, cx);
+
+    choose_in_menu_bar("Format", "Justify", cx);
+    assert_eq!(toasts(&workspace, cx), [A_TABLE_IS_NOT_JUSTIFIED]);
+    clear_toasts(&workspace, cx);
+    cx.simulate_keystrokes("cmd-shift-j");
+    cx.run_until_parked();
+    assert_eq!(toasts(&workspace, cx), [A_TABLE_IS_NOT_JUSTIFIED]);
+    clear_toasts(&workspace, cx);
+    assert_eq!(
+        column_aligns(&workspace, 2, cx),
+        [Alignment::Left, Alignment::Left, Alignment::Left]
+    );
+    assert_eq!(document(&workspace, cx).plain_text(), before.plain_text());
+
+    // The other alignments of a column say nothing.
+    choose_in_menu_bar("Format", "Right", cx);
+    assert!(toasts(&workspace, cx).is_empty());
+
+    // A paragraph and a table: the paragraph is justified, nothing is said.
+    select(&workspace, Selection::new(Position::new(1, 2), at), cx);
+    choose_in_menu_bar("Format", "Justify", cx);
+    assert!(toasts(&workspace, cx).is_empty());
+    assert_eq!(
+        document(&workspace, cx).blocks()[1].alignment(),
+        Alignment::Justify
+    );
+
+    // Outside a table: the text's, nothing is said.
+    caret_at(&workspace, Position::new(3, 2), cx);
+    choose_in_menu_bar("Format", "Justify", cx);
+    assert!(toasts(&workspace, cx).is_empty());
+    assert_eq!(
+        document(&workspace, cx).blocks()[3].alignment(),
+        Alignment::Justify
     );
 }
 

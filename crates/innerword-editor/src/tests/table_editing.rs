@@ -15,7 +15,8 @@ use gpui::{
     VisualTestContext, Window, div, point, prelude::*, px,
 };
 use innerword_core::{
-    Block, BlockKind, Cell, CellRect, Document, EditorState, Position, Selection, TextRange,
+    Alignment, Block, BlockKind, Cell, CellRect, Document, EditorState, Position, Selection,
+    TextRange,
     table::{MIN_COLUMN_WIDTH, equal_widths},
 };
 
@@ -26,7 +27,7 @@ use super::{
 use crate::{
     Editor, EditorConfig, EditorEvent, TableNotice,
     actions::{
-        DeleteColumn, DeleteRow, DeleteTable, EqualColumnWidths, InsertColumnLeft,
+        AlignJustify, DeleteColumn, DeleteRow, DeleteTable, EqualColumnWidths, InsertColumnLeft,
         InsertColumnRight, InsertRowAbove, InsertRowBelow, InsertTable, NarrowColumn,
         ParagraphAboveTable, ParagraphBelowTable, SelectTable, SetHeading1, SetHeading2,
         ToggleBulletList, ToggleHeaderRow, WidenColumn,
@@ -1376,6 +1377,7 @@ impl Render for Host {
             .on_action::<SetHeading1>(Self::seen("heading 1", cx))
             .on_action::<SetHeading2>(Self::seen("heading 2", cx))
             .on_action::<ToggleBulletList>(Self::seen("bullets", cx))
+            .on_action::<AlignJustify>(Self::seen("justify", cx))
             .child(self.editor.clone())
     }
 }
@@ -1592,6 +1594,91 @@ fn a_table_command_outside_a_table_travels_on(cx: &mut TestAppContext) {
         cx.dispatch_action(WidenColumn);
     }
     assert_eq!(notices.borrow().last(), Some(&TableNotice::CannotWiden));
+}
+
+/// Justify, like Turn Into, goes on when the selection touches a table and
+/// no block it could justify: whoever holds the editor then says why
+/// nothing changed (review R2-F4).
+#[gpui::test]
+fn justify_in_a_table_travels_on_where_nothing_else_can_be_justified(cx: &mut TestAppContext) {
+    setup(cx);
+    let reached = Rc::new(RefCell::new(Vec::new()));
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let editor = cx.new(|cx| Editor::new(three_columns(), EditorConfig::full(), window, cx));
+        editor.read(cx).focus(window);
+        Host {
+            editor,
+            reached: reached.clone(),
+        }
+    });
+    cx.update(|window, _| window.activate_window());
+    let editor = host.read_with(cx, |host, _| host.editor.clone());
+    cx.run_until_parked();
+    let revision =
+        |cx: &mut VisualTestContext| editor.read_with(cx, |editor, _| editor.state().revision());
+    let select = |editor: &Entity<Editor>, cx: &mut VisualTestContext, a: Position, z: Position| {
+        editor.update(cx, |editor, cx| {
+            editor.edit(|state| state.set_selection(Selection::new(a, z)), cx);
+        });
+    };
+    let alignment = |editor: &Entity<Editor>, cx: &mut VisualTestContext, block: usize| {
+        editor.read_with(cx, |editor, _| {
+            editor.document().blocks()[block].alignment()
+        })
+    };
+
+    // With the caret in a cell: nothing changes and the command goes on.
+    let cell = cell_of(&editor, cx, 1, 0, 0);
+    put_caret(&editor, cx, Position::new(1, cell.start + 1));
+    let before = revision(cx);
+    cx.dispatch_action(AlignJustify);
+    assert_eq!(revision(cx), before);
+    assert_eq!(*reached.borrow(), ["justify"]);
+    reached.borrow_mut().clear();
+
+    // A rectangle of cells: the same.
+    let last = cell_of(&editor, cx, 1, 2, 2);
+    select(
+        &editor,
+        cx,
+        Position::new(1, cell.start),
+        Position::new(1, last.start),
+    );
+    cx.dispatch_action(AlignJustify);
+    assert_eq!(revision(cx), before);
+    assert_eq!(*reached.borrow(), ["justify"]);
+    reached.borrow_mut().clear();
+
+    // From a cell to the start of the paragraph below, which the command
+    // does not touch: the same.
+    select(
+        &editor,
+        cx,
+        Position::new(1, last.start + 1),
+        Position::new(2, 0),
+    );
+    cx.dispatch_action(AlignJustify);
+    assert_eq!(revision(cx), before);
+    assert_eq!(*reached.borrow(), ["justify"]);
+    reached.borrow_mut().clear();
+
+    // A paragraph and a table under the selection: the paragraph is
+    // justified, nothing goes on.
+    select(
+        &editor,
+        cx,
+        Position::new(0, 1),
+        Position::new(1, last.start + 1),
+    );
+    cx.dispatch_action(AlignJustify);
+    assert_eq!(alignment(&editor, cx, 0), Alignment::Justify);
+    assert_eq!(*reached.borrow(), Vec::<&str>::new());
+
+    // Outside a table it is the text's, as it always was.
+    put_caret(&editor, cx, Position::new(2, 1));
+    cx.dispatch_action(AlignJustify);
+    assert_eq!(alignment(&editor, cx, 2), Alignment::Justify);
+    assert_eq!(*reached.borrow(), Vec::<&str>::new());
 }
 
 #[gpui::test]

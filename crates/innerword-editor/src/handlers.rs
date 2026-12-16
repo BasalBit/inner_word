@@ -671,9 +671,18 @@ impl Editor {
         }
     }
     fn align_justify(&mut self, _: &mut Window, cx: Cx) {
-        if self.rich_text(cx) {
-            self.user_edit(|state| state.set_alignment(Alignment::Justify), cx);
+        if !self.rich_text(cx) {
+            return;
         }
+        // A table's columns are never justified: when the blocks the
+        // selection touches are none but tables (the blocks Justify could
+        // change are those Turn Into could), the command travels on, so
+        // that whoever holds the editor can say why nothing changed.
+        if self.state.turn_into_meets_only_tables() {
+            cx.propagate();
+            return;
+        }
+        self.user_edit(|state| state.set_alignment(Alignment::Justify), cx);
     }
     /// "Larger" and "smaller": one step of the text size of the selected
     /// blocks, or of the width of the image the caret is on.

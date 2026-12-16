@@ -1562,3 +1562,133 @@ fn a_replacement_over_blocks_that_touches_a_table_never_moves_text_into_it() {
     assert!(e.replace_range(TextRange::new(p(0, 1), p(1, 1)), "X"));
     assert_eq!(texts(&e), vec!["aXd"]);
 }
+
+#[test]
+fn cut_delete_and_typing_from_a_table_to_the_image_below_remove_what_copy_takes() {
+    // The checker's probe: a table of two rows, an image, a paragraph. A
+    // range from inside the second row, or from the table's very end, to
+    // the image's one position covers the image (a void block at an end
+    // always is): copy takes it, and cut, Delete, Backspace and typing
+    // remove it, so a paste of the cut never doubles the picture.
+    let doc = || {
+        ed(vec![
+            table(&[&["a1", "b1"], &["a2", "b2"]]),
+            pic(),
+            para("after"),
+        ])
+    };
+    let images = |e: &EditorState| {
+        e.document()
+            .blocks()
+            .iter()
+            .filter(|b| b.kind().is_image())
+            .count()
+    };
+    for from_end in [false, true] {
+        for backwards in [false, true] {
+            for how in ["cut", "delete", "backspace", "type"] {
+                let mut e = doc();
+                let start = if from_end {
+                    p(0, e.document().blocks()[0].len())
+                } else {
+                    at(&e, 0, 1, 0, 1)
+                };
+                let (a, h) = if backwards {
+                    (p(1, 0), start)
+                } else {
+                    (start, p(1, 0))
+                };
+                e.set_selection(Selection::new(a, h));
+                let f = e.copy();
+                assert!(
+                    f.blocks().last().unwrap().kind().is_image(),
+                    "{how} from_end={from_end}: the copy has the image"
+                );
+                match how {
+                    "cut" => {
+                        e.cut();
+                    }
+                    "delete" => {
+                        e.delete_forward();
+                    }
+                    "backspace" => {
+                        e.backspace();
+                    }
+                    _ => {
+                        e.insert_text("X");
+                    }
+                }
+                assert_eq!(images(&e), 0, "{how} from_end={from_end}: the image went");
+                let row = if from_end { ["a2", "b2"] } else { ["", ""] };
+                let mut second = row.map(str::to_string).to_vec();
+                if how == "type" && !from_end {
+                    second[0] = "X".into();
+                }
+                assert_eq!(cells(&e, 0)[1], second, "{how} from_end={from_end}");
+                assert_eq!(cells(&e, 0)[0], ["a1", "b1"]);
+                sound(&e);
+                if how == "cut" {
+                    // A paste of the cut puts back one picture.
+                    e.paste(&f);
+                    assert_eq!(images(&e), 1, "from_end={from_end}: one picture");
+                    sound(&e);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_replacement_ending_on_a_void_block_above_a_table_never_moves_text_into_it() {
+    // The range runs from a divider over a paragraph to the divider right
+    // above the table: removing it whole would leave the caret in the
+    // table's first cell, so the case change goes block by block.
+    let mk = || {
+        ed(vec![
+            para("top"),
+            Block::new(BlockKind::Divider),
+            para("cd"),
+            Block::new(BlockKind::Divider),
+            table(&[&["a1", "b1"]]),
+        ])
+    };
+    let mut e = mk();
+    let r = TextRange::new(p(1, 0), p(3, 0));
+    let flat = e.document().text_in(r);
+    assert!(e.replace_range(r, &flat.to_uppercase()));
+    assert_eq!(texts(&e)[..3], ["top", "", "CD"]);
+    assert!(e.document().blocks()[3].kind().is_void());
+    assert_eq!(cells(&e, 4), owned(&[&["a1", "b1"]]));
+    sound(&e);
+    // A replacement that does not line up is refused, nothing changed.
+    let mut e = mk();
+    assert!(!e.replace_range(r, "zz"));
+    assert_eq!(e.document().block_count(), 5);
+    assert_eq!(cells(&e, 4), owned(&[&["a1", "b1"]]));
+    assert_eq!(e.undo_depth(), 0);
+    // Two void blocks above a table, the line break between them changed
+    // to itself: nothing goes into the first cell.
+    let mut e = ed(vec![
+        Block::new(BlockKind::Divider),
+        Block::new(BlockKind::PageBreak),
+        table(&[&["a1"]]),
+    ]);
+    let r = TextRange::new(p(0, 0), p(1, 0));
+    let flat = e.document().text_in(r);
+    assert_eq!(flat, "\n");
+    e.replace_range(r, &flat.to_uppercase());
+    assert_eq!(e.document().block_count(), 3);
+    assert_eq!(cells(&e, 2), owned(&[&["a1"]]));
+    sound(&e);
+    // A range from a paragraph's text to a void block above a table keeps
+    // the caret in that paragraph: it is replaced as before.
+    let mut e = ed(vec![
+        para("top"),
+        Block::new(BlockKind::Divider),
+        table(&[&["a1"]]),
+    ]);
+    assert!(e.replace_range(TextRange::new(p(0, 1), p(1, 0)), "X"));
+    assert_eq!(texts(&e)[0], "tX");
+    assert_eq!(cells(&e, 1), owned(&[&["a1"]]));
+    sound(&e);
+}

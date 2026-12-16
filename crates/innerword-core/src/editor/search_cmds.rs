@@ -31,8 +31,10 @@ impl EditorState {
     /// nothing changes and the answer is `false`
     /// ([`ACROSS_CELLS`](crate::table::ACROSS_CELLS) is the sentence for
     /// it). A range over several blocks with a table among them (covering
-    /// cells of it, or only starting at its end or ending at its start) is
-    /// the same: a replacement that lines up with its flat text
+    /// cells of it, or only starting at its end or ending at its start),
+    /// or one from a void block to the void block right above a table
+    /// (whose deletion would leave the caret in the table's first cell),
+    /// is the same: a replacement that lines up with its flat text
     /// ([`Document::text_in`](crate::Document::text_in)) character for
     /// character is made block by block, each block and each cell keeping
     /// its place (a case change over a table and the text around it); any
@@ -51,12 +53,16 @@ impl EditorState {
             // across a cell edge that does not line up changes nothing.
             return false;
         }
-        if s.block != e.block && (s.block..=e.block).any(|i| self.doc.blocks[i].kind.is_table()) {
+        if s.block != e.block
+            && ((s.block..=e.block).any(|i| self.doc.blocks[i].kind.is_table())
+                || self.deletion_lands_in_a_table(s, e))
+        {
             // A table among the blocks, covered or only touched at an
-            // edge: block by block or not at all. A deletion and an
-            // insertion would put the outside text into a cell (the caret
-            // lands in the table's first cell when the blocks before it go
-            // whole) or a line break before the text after it.
+            // edge, or right below blocks the deletion would remove whole:
+            // block by block or not at all. A deletion and an insertion
+            // would put the outside text into a cell (the caret lands in
+            // the table's first cell when the blocks before it go whole)
+            // or a line break before the text after it.
             return self.replace_block_by_block(s, e, &rep);
         }
         let attrs = if s < e {
@@ -87,8 +93,21 @@ impl EditorState {
         })
     }
 
-    /// A replacement of `s..e` (over several blocks, a table among them)
-    /// made block by block, when it lines up with the flat text
+    /// Whether deleting `s..e` (over several blocks, no table among them)
+    /// would leave the caret in a table: a range from a void block to a
+    /// void block removes every block it touches
+    /// ([`EditorState::delete_range_impl`]), and the caret goes to the
+    /// block after them, where the insertion would then write into the
+    /// first cell when that block is a table.
+    fn deletion_lands_in_a_table(&self, s: Position, e: Position) -> bool {
+        let blocks = &self.doc.blocks;
+        blocks[s.block].kind.is_void()
+            && blocks[e.block].kind.is_void()
+            && blocks.get(e.block + 1).is_some_and(|b| b.kind.is_table())
+    }
+
+    /// A replacement of `s..e` (over several blocks, a table among them or
+    /// right below them) made block by block, when it lines up with the flat text
     /// character for character; `false` and nothing changed otherwise.
     fn replace_block_by_block(&mut self, s: Position, e: Position, rep: &str) -> bool {
         let old = self.doc.text_in(TextRange::new(s, e));

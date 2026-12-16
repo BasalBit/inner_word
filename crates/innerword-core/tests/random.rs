@@ -1295,6 +1295,9 @@ struct Before {
     /// The caret's table and cell, and where a paste fills from.
     caret: Option<(BlockId, Cell)>,
     fill: Option<(BlockId, Cell)>,
+    /// The table and cell that hold both ends of the selection, when one
+    /// does: only there is a replacement text replaced as text.
+    within: Option<(BlockId, Cell)>,
 }
 
 fn before(e: &EditorState) -> Before {
@@ -1329,6 +1332,15 @@ fn before(e: &EditorState) -> Before {
             None
         }
     };
+    let within = if range.start.block == range.end.block {
+        let b = &d.blocks()[range.start.block];
+        match (b.cell_at(range.start.offset), b.cell_at(range.end.offset)) {
+            (Some((a, _)), Some((z, _))) if a == z => Some((b.id(), a)),
+            _ => None,
+        }
+    } else {
+        None
+    };
     // A range from outside that stops before a table (or removes whole
     // blocks up to one) leaves the caret at its first cell, where a paste
     // then goes (3.4).
@@ -1349,6 +1361,7 @@ fn before(e: &EditorState) -> Before {
         spans_out: range.start.block != range.end.block,
         caret,
         fill,
+        within,
     }
 }
 
@@ -1386,8 +1399,11 @@ fn check_cells(e: &EditorState, was: &Before, allowed: &Allowed, what: &str) {
                 assert_eq!(new.len(), rows, "{what}");
                 // Inside one cell the text is replaced as text: its length
                 // may change (`İ` lowercased is two characters).
+                // Only a range inside one cell: a range from outside that
+                // stops before the table, or whose deletion would leave the
+                // caret in it, never makes a cell take in text.
                 let one_cell = was
-                    .fill
+                    .within
                     .filter(|(t, _)| t == id && !was.covered.contains_key(id))
                     .map(|(_, c)| c.row * columns + c.column);
                 // A replacement over blocks with a table among them is made
@@ -1472,6 +1488,19 @@ fn random_table_document(r: &mut Rng) -> Document {
     for _ in 0..1 + r.below(2) {
         let at = r.below(blocks.len() + 1);
         blocks.insert(at, random_table(r));
+        if r.chance(40) {
+            // Void blocks right above it: a range from one to the last of
+            // them removes them whole and would leave the caret in the
+            // table's first cell.
+            for _ in 0..1 + r.below(2) {
+                let kind = match r.below(3) {
+                    0 => BlockKind::Divider,
+                    1 => BlockKind::PageBreak,
+                    _ => BlockKind::Image(random_image(r)),
+                };
+                blocks.insert(at, Block::new(kind));
+            }
+        }
     }
     if r.chance(15) {
         blocks.insert(0, Block::table(1, 1, false));
@@ -1479,12 +1508,28 @@ fn random_table_document(r: &mut Rng) -> Document {
     Document::from_blocks(blocks)
 }
 
+/// A step that selects up to the void block right above a table; the
+/// runner changes the case over that selection right after it.
+const SELECT_ABOVE_A_TABLE: &str = "select up to a void block above a table";
+
+/// `replace_range` over the selection with its text upper- or lowercased.
+fn change_case(r: &mut Rng, e: &mut EditorState) {
+    let range = e.selection().range();
+    let flat = e.document().text_in(range);
+    let new = if r.chance(50) {
+        flat.to_uppercase()
+    } else {
+        flat.to_lowercase()
+    };
+    e.replace_range(range, &new);
+}
+
 fn table_step(r: &mut Rng, e: &mut EditorState, clip: &mut Vec<Fragment>) -> (String, Allowed) {
     let d = e.document().clone();
     let tables: Vec<usize> = (0..d.block_count())
         .filter(|&i| d.blocks()[i].is_table())
         .collect();
-    match r.below(34) {
+    match r.below(36) {
         0 | 1 => {
             e.set_selection(Selection::from_range(random_range(r, &d)));
             let _ = (e.covered_cells(), e.selected_text(), e.selection_stats());
@@ -1572,14 +1617,7 @@ fn table_step(r: &mut Rng, e: &mut EditorState, clip: &mut Vec<Fragment>) -> (St
             (format!("turn into {kind:?}"), Allowed::Nothing)
         }
         18 => {
-            let range = e.selection().range();
-            let flat = e.document().text_in(range);
-            let new = if r.chance(50) {
-                flat.to_uppercase()
-            } else {
-                flat.to_lowercase()
-            };
-            e.replace_range(range, &new);
+            change_case(r, e);
             ("change case".into(), Allowed::Case)
         }
         19 => {
@@ -1699,6 +1737,30 @@ fn table_step(r: &mut Rng, e: &mut EditorState, clip: &mut Vec<Fragment>) -> (St
             }
             ("next or previous cell".into(), Allowed::Rearrange)
         }
+        32 | 33 => {
+            // A case change over a range that ends on the void block right
+            // above a table, from anywhere before it.
+            let ends: Vec<usize> = (0..d.block_count().saturating_sub(1))
+                .filter(|&i| d.blocks()[i].kind().is_void() && d.blocks()[i + 1].is_table())
+                .collect();
+            let Some(&end) = (!ends.is_empty()).then(|| r.pick(&ends)) else {
+                return ("no void block above a table".into(), Allowed::Nothing);
+            };
+            let from = r.below(end + 1);
+            let b = &d.blocks()[from];
+            let start = Position::new(
+                from,
+                if r.chance(50) {
+                    0
+                } else {
+                    r.below(b.len() + 1)
+                },
+            );
+            let range = TextRange::new(start, Position::new(end, 0));
+            e.set_selection(Selection::from_range(range));
+            // The runner changes the case next, from this selection.
+            (SELECT_ABOVE_A_TABLE.into(), Allowed::Nothing)
+        }
         31 if !tables.is_empty() => {
             let i = *r.pick(&tables);
             let b = &d.blocks()[i];
@@ -1733,6 +1795,15 @@ fn random_edits_and_commands_keep_every_invariant_and_every_cells_text() {
             }
             if !matches!(what.as_str(), "undo or redo") {
                 check_cells(&e, &was, &allowed, &format!("seed {seed}: {log:?}"));
+            }
+            if what == SELECT_ABOVE_A_TABLE {
+                let was = before(&e);
+                change_case(&mut r, &mut e);
+                log.push("change case".into());
+                if let Err(err) = e.check_invariants() {
+                    panic!("seed {seed}: after {log:?}: {err}");
+                }
+                check_cells(&e, &was, &Allowed::Case, &format!("seed {seed}: {log:?}"));
             }
         }
         // Everything undone is the document it began as.

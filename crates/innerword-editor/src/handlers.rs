@@ -587,9 +587,21 @@ impl Editor {
     }
 
     fn set_kind(&mut self, kind: BlockKind, cx: Cx) {
-        if self.rich_text(cx) {
-            self.user_edit(|state| state.set_block_kind(kind), cx);
+        if !self.rich_text(cx) {
+            return;
         }
+        // A table is never turned into another kind of block: with only
+        // tables under the selection the command travels on, so that
+        // whoever holds the editor can say why nothing changed.
+        let range = self.state.selection().range();
+        let document = self.state.document();
+        let only_tables = (range.start.block..=range.end.block)
+            .all(|index| document.block(index).is_some_and(|block| block.is_table()));
+        if only_tables {
+            cx.propagate();
+            return;
+        }
+        self.user_edit(|state| state.set_block_kind(kind), cx);
     }
 
     /// Sets `kind` on the touched blocks, or turns them back into
@@ -897,7 +909,7 @@ impl Editor {
 
     fn paste_as_plain_text(&mut self, _: &mut Window, cx: Cx) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.user_edit(|state| state.paste_plain_text(&text), cx);
+            self.paste_plain_text(&text, cx);
         }
     }
 }

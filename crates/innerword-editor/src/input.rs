@@ -121,7 +121,9 @@ impl Editor {
         if !block.is_table() {
             return (index, whole);
         }
-        let cell = at.and_then(|offset| block.cell_at(offset)).map(|(_, range)| range);
+        let cell = at
+            .and_then(|offset| block.cell_at(offset))
+            .map(|(_, range)| range);
         (index, cell.unwrap_or(whole))
     }
 

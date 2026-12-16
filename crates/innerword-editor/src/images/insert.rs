@@ -528,13 +528,7 @@ impl Editor {
         }
 
         if let Some(text) = item.and_then(|item| item.text()) {
-            // Tab-separated text pasted into a table fills its cells.
-            let joins = text.contains('\t')
-                && self.paste_overflows(&Fragment::from_plain_text(&text));
-            let pasted = self.user_edit(|state| state.paste_plain_text(&text), cx) == Some(true);
-            if pasted && joins {
-                self.table_notice(crate::events::TableNotice::PasteJoined, cx);
-            }
+            self.paste_plain_text(&text, cx);
         }
     }
 

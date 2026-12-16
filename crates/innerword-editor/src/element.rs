@@ -39,9 +39,9 @@ use crate::{
     },
     mouse::Drag,
     paint::{PlannedRow, snap},
-    tables::{BORDER_SLACK, BorderZone},
     scroll::{PendingScroll, ScrollbarGeometry},
     spelling::{self, PlannedWave},
+    tables::{BORDER_SLACK, BorderZone},
     tick::PlannedTick,
 };
 
@@ -459,9 +459,7 @@ impl Editor {
         // The border of a column the pointer holds, and what the chip
         // beside it says.
         let column_resize = match &self.drag {
-            Some(Drag::ResizeColumn(resize)) => {
-                Some((resize.block, resize.border, resize.label()))
-            }
+            Some(Drag::ResizeColumn(resize)) => Some((resize.block, resize.border, resize.label())),
             _ => None,
         };
         let pointer = self.last_mouse;

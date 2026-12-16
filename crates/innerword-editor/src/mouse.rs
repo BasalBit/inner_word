@@ -62,7 +62,9 @@
 use std::{ops::Range, time::Duration};
 
 use gpui::{Context, MouseDownEvent, MouseMoveEvent, Pixels, Point, Window, point, px};
-use innerword_core::{Alignment, BlockId, Image, ImageWidth, Position, Selection, TextRange, text};
+use innerword_core::{
+    Alignment, BlockId, Document, Image, ImageWidth, Position, Selection, TextRange, text,
+};
 
 use crate::{
     editor::Editor,
@@ -281,11 +283,20 @@ impl Editor {
         } else {
             Autoscroll::Fit
         };
+        // A double click selects the word, a triple click the paragraph,
+        // which in a table is the cell: never a separator, so never a
+        // second cell.
+        let document = self.state.document();
+        let word = word_at(document, position);
+        let paragraph = paragraph_at(document, position);
+        let in_a_table = document
+            .block(position.block)
+            .is_some_and(|block| block.is_table());
         self.edit_with(
             autoscroll,
             |state| match clicks {
-                2 => state.select_word_at(position),
-                3 => state.select_block(position.block),
+                2 => state.set_selection(Selection::new(word.start, word.end)),
+                3 => state.set_selection(Selection::new(paragraph.start, paragraph.end)),
                 _ if extend => state.set_selection(Selection::new(anchor, position)),
                 _ => state.set_caret(position),
             },
@@ -297,6 +308,9 @@ impl Editor {
             upstream && !matches!(clicks, 2 | 3) && self.state.selection().head == position;
         self.drag = Some(match clicks {
             2 => Drag::Words(self.state.selection().range()),
+            // A cell is not a block: a triple click in one goes on by
+            // words, which selects the rectangle once it leaves the cell.
+            3 if in_a_table => Drag::Words(self.state.selection().range()),
             3 => Drag::Blocks(position.block..position.block + 1),
             _ => Drag::Characters,
         });
@@ -353,23 +367,40 @@ impl Editor {
 
         let selection = self.state.selection();
         let range = selection.range();
+        // In a table whose cells the selection covers, what is selected
+        // is the rectangle, not the bytes between its ends: a cell between
+        // them that the rectangle leaves out is not inside.
+        let covered = self.state.covered_tables();
+        let in_covered_cells = |at: Position| {
+            let (_, rect) = covered.iter().find(|(index, _)| *index == at.block)?;
+            let block = self.state.document().block(at.block)?;
+            Some(
+                block
+                    .cell_at(at.offset)
+                    .is_some_and(|(cell, _)| rect.contains(cell)),
+            )
+        };
         let inside = !selection.is_collapsed()
             && match under {
-                Some(under) => range.start <= under && under < range.end,
+                Some(under) => {
+                    in_covered_cells(under).unwrap_or(range.start <= under && under < range.end)
+                }
                 // Not on a character (a margin, the end of a row, between
                 // two blocks): inside when the selection runs past it on
                 // both sides.
-                None => range.start < position && position < range.end,
+                None => in_covered_cells(position)
+                    .unwrap_or(range.start < position && position < range.end),
             };
         if !inside {
             // The word under the pointer, or just the caret.
             let word = under.and_then(|under| {
-                let block = self.state.document().block(under.block)?;
-                let segment = text::segment_at(block.text(), under.offset);
-                block.text()[segment.clone()]
+                let document = self.state.document();
+                let block = document.block(under.block)?;
+                let word = word_at(document, under);
+                block.text()[word.start.offset..word.end.offset]
                     .chars()
                     .any(|c| c.is_alphanumeric())
-                    .then(|| TextRange::in_block(under.block, segment.start, segment.end))
+                    .then_some(word)
             });
             self.edit_with(
                 Autoscroll::None,
@@ -609,13 +640,7 @@ impl Editor {
         let selection = match drag {
             Drag::Characters => Selection::new(self.state.selection().anchor, position),
             Drag::Words(origin) => {
-                let word =
-                    document
-                        .block(position.block)
-                        .map_or(TextRange::empty(position), |block| {
-                            let range = text::segment_at(block.text(), position.offset);
-                            TextRange::in_block(position.block, range.start, range.end)
-                        });
+                let word = word_at(document, position);
                 if position < origin.start {
                     Selection::new(origin.end, word.start)
                 } else {
@@ -999,6 +1024,36 @@ impl Editor {
             self.state.break_undo_group();
         }
         cx.notify();
+    }
+}
+
+/// What a double click at `position` selects: the word, run of spaces
+/// or punctuation mark there (the last one at the end of a text). In a
+/// table it is looked for in the position's cell alone, so it never takes
+/// a separator and never reaches a second cell; in an empty cell it is
+/// the cell's one position.
+pub(crate) fn word_at(document: &Document, position: Position) -> TextRange {
+    let Some(block) = document.block(position.block) else {
+        return TextRange::empty(position);
+    };
+    let (start, text) = match block.cell_at(position.offset) {
+        Some((_, cell)) => (cell.start, &block.text()[cell]),
+        None => (0, block.text()),
+    };
+    let offset = position.offset.saturating_sub(start).min(text.len());
+    let segment = text::segment_at(text, offset);
+    TextRange::in_block(position.block, start + segment.start, start + segment.end)
+}
+
+/// What a triple click at `position` selects: the text of its block, or
+/// in a table the text of its cell (a cell is the paragraph there).
+pub(crate) fn paragraph_at(document: &Document, position: Position) -> TextRange {
+    match document
+        .block(position.block)
+        .and_then(|block| block.cell_at(position.offset))
+    {
+        Some((_, cell)) => TextRange::in_block(position.block, cell.start, cell.end),
+        None => document.block_range(position.block),
     }
 }
 

@@ -124,14 +124,22 @@ impl ColumnResize {
 
 /// The widths after the border right of column `border` moved by `delta`
 /// thousandths from where it stood in `start`: the two columns beside it
-/// trade, each keeping [`MIN_COLUMN_WIDTH`], in steps of [`DRAG_STEP`];
-/// within `snap` thousandths of where the border stands under equal shares
-/// it stands there.
+/// trade, each keeping [`MIN_COLUMN_WIDTH`], in steps of [`DRAG_STEP`]
+/// from where the border stood (the move is stepped, not the share, so a
+/// border off the grid of steps, which Wider and Narrower Column leave,
+/// stays where it is until the pointer has moved half a step); within
+/// `snap` thousandths of where the border stands under equal shares it
+/// stands there.
 fn dragged_widths(start: &[u16], border: usize, delta: f32, snap: f32) -> Box<[u16]> {
     let mut widths: Box<[u16]> = start.into();
     let (Some(&left), Some(&right)) = (start.get(border), start.get(border + 1)) else {
         return widths;
     };
+    // Under half a step the border stands where it stood, also when that
+    // is near where equal shares put it.
+    if delta.abs() < DRAG_STEP / 2. {
+        return widths;
+    }
     let pair = f32::from(left) + f32::from(right);
     let min = f32::from(MIN_COLUMN_WIDTH);
     let before: f32 = start[..border].iter().map(|width| f32::from(*width)).sum();
@@ -144,7 +152,7 @@ fn dragged_widths(start: &[u16], border: usize, delta: f32, snap: f32) -> Box<[u
     {
         snapped
     } else {
-        ((wanted / DRAG_STEP).round() * DRAG_STEP).clamp(min, pair - min)
+        (f32::from(left) + (delta / DRAG_STEP).round() * DRAG_STEP).clamp(min, pair - min)
     };
     widths[border] = new_left.round() as u16;
     widths[border + 1] = (pair - new_left).round() as u16;
@@ -215,6 +223,18 @@ impl Editor {
     /// joins what does not fit into its last row or column.
     pub(crate) fn paste_overflows(&self, fragment: &Fragment) -> bool {
         self.state.paste_overflows_table(fragment)
+    }
+
+    /// Pastes `text` as plain text, as Paste does with text and Paste as
+    /// Plain Text always does: tab-separated text pasted into a table
+    /// fills its cells, and when it fills them past the table's limits the
+    /// writer is told that what did not fit was joined.
+    pub(crate) fn paste_plain_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let joins = text.contains('\t') && self.paste_overflows(&Fragment::from_plain_text(text));
+        let pasted = self.user_edit(|state| state.paste_plain_text(text), cx) == Some(true);
+        if pasted && joins {
+            self.table_notice(TableNotice::PasteJoined, cx);
+        }
     }
 
     pub(crate) fn insert_table(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -325,7 +345,12 @@ impl Editor {
         let Some(index) = self.block_index(zone.block) else {
             return false;
         };
-        let Some(table) = self.state.document().block(index).and_then(|b| b.as_table()) else {
+        let Some(table) = self
+            .state
+            .document()
+            .block(index)
+            .and_then(|b| b.as_table())
+        else {
             return false;
         };
         let columns = table.columns();
@@ -405,7 +430,10 @@ impl Editor {
         // The widths are stored while the preview still shows them, so the
         // table laid out again at them takes over every cell, and then the
         // preview goes, which changes nothing that is shown.
-        if let Some(index) = self.resized_table(&resize).filter(|_| !self.config.read_only) {
+        if let Some(index) = self
+            .resized_table(&resize)
+            .filter(|_| !self.config.read_only)
+        {
             let current = self
                 .state
                 .document()
@@ -466,12 +494,28 @@ mod tests {
     }
 
     #[test]
+    fn a_border_off_the_grid_of_steps_stays_until_the_pointer_moves_half_a_step() {
+        // What Wider Column leaves of four equal columns.
+        let start = [300, 233, 233, 234];
+        for delta in [0., 2.4, -2.4] {
+            assert_eq!(&*dragged_widths(&start, 1, delta, 6.), &start, "{delta}");
+        }
+        // A step is five thousandths from where it stood.
+        assert_eq!(&*dragged_widths(&start, 1, 2.6, 6.), &[300, 238, 228, 234]);
+        assert_eq!(&*dragged_widths(&start, 1, -5., 6.), &[300, 228, 238, 234]);
+    }
+
+    #[test]
     fn the_limits_are_what_the_sentences_say() {
         use innerword_core::table::MAX_COLUMNS;
         assert_eq!(MAX_ROWS, 1000);
         assert!(TableNotice::TooManyRows.sentence().contains("1,000"));
         assert_eq!(MAX_COLUMNS, 20);
         assert!(TableNotice::TooManyColumns.sentence().contains("20"));
-        assert!(TableNotice::PasteJoined.sentence().contains("1,000 rows and 20 columns"));
+        assert!(
+            TableNotice::PasteJoined
+                .sentence()
+                .contains("1,000 rows and 20 columns")
+        );
     }
 }

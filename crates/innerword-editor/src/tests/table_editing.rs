@@ -25,7 +25,12 @@ use super::{
 };
 use crate::{
     Editor, EditorConfig, EditorEvent, TableNotice,
-    actions::{InsertRowAbove, InsertTable, ParagraphBelowTable, SelectTable, WidenColumn},
+    actions::{
+        DeleteColumn, DeleteRow, DeleteTable, EqualColumnWidths, InsertColumnLeft,
+        InsertColumnRight, InsertRowAbove, InsertRowBelow, InsertTable, NarrowColumn,
+        ParagraphAboveTable, ParagraphBelowTable, SelectTable, SetHeading1, ToggleBulletList,
+        ToggleHeaderRow, WidenColumn,
+    },
     input::MarkedText,
     layout::table::SHAPED_CELLS,
     mouse::Drag,
@@ -124,7 +129,11 @@ fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
 
 /// The cursor the last frame asked for at a window point: the last
 /// request whose hitbox holds it.
-fn cursor_at(editor: &Entity<Editor>, cx: &mut VisualTestContext, at: Point<Pixels>) -> CursorStyle {
+fn cursor_at(
+    editor: &Entity<Editor>,
+    cx: &mut VisualTestContext,
+    at: Point<Pixels>,
+) -> CursorStyle {
     editor.read_with(cx, |editor, _| {
         editor
             .painted_cursors
@@ -219,13 +228,19 @@ fn up_and_down_move_between_cells_at_the_goal_x(cx: &mut TestAppContext) {
     let two = cell_of(&editor, cx, 1, 1, 0);
     put_caret(&editor, cx, Position::new(1, two.start + 1));
     cx.simulate_keystrokes("down");
-    assert_eq!(caret(&editor, cx), Position::new(1, two.start + "Two 1\n".len() + 1));
+    assert_eq!(
+        caret(&editor, cx),
+        Position::new(1, two.start + "Two 1\n".len() + 1)
+    );
     cx.simulate_keystrokes("down");
     let three = cell_of(&editor, cx, 1, 2, 0);
     assert_eq!(caret(&editor, cx), Position::new(1, three.start + 1));
     // And up from the cell below a two-line cell: its last line.
     cx.simulate_keystrokes("up");
-    assert_eq!(caret(&editor, cx), Position::new(1, two.start + "Two 1\n".len() + 1));
+    assert_eq!(
+        caret(&editor, cx),
+        Position::new(1, two.start + "Two 1\n".len() + 1)
+    );
 }
 
 #[gpui::test]
@@ -328,10 +343,16 @@ fn a_click_on_a_row_continued_on_the_next_sheet(cx: &mut TestAppContext) {
     // One row of sixty lines in its first cell: it breaks between them
     // onto the next sheet.
     let rows = vec![vec![lines("Line", 60), s("Beside")]];
-    let (editor, cx) = open(paged(vec![table(false, &rows), p("After.")]), EditorConfig::full(), cx);
+    let (editor, cx) = open(
+        paged(vec![table(false, &rows), p("After.")]),
+        EditorConfig::full(),
+        cx,
+    );
     editor.update(cx, |editor, cx| editor.finish_layout(cx));
     let cell = cell_of(&editor, cx, 0, 0, 0);
-    let text = editor.read_with(cx, |editor, _| editor.document().blocks()[0].text().to_string());
+    let text = editor.read_with(cx, |editor, _| {
+        editor.document().blocks()[0].text().to_string()
+    });
     let line = cell.start + text[cell.clone()].find("Line 50").unwrap();
     // Line 50 is on the second sheet.
     let (top, sheet) = laid_out(&editor, cx, |lay| {
@@ -363,10 +384,7 @@ fn a_click_on_a_row_continued_on_the_next_sheet(cx: &mut TestAppContext) {
 /// A table with a header that repeats on the second sheet, the view on
 /// the copy: the content-space top of the copy and the first band below
 /// it.
-fn on_the_repeated_header(
-    editor: &Entity<Editor>,
-    cx: &mut VisualTestContext,
-) -> (Pixels, usize) {
+fn on_the_repeated_header(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> (Pixels, usize) {
     editor.update(cx, |editor, cx| editor.finish_layout(cx));
     let (copy, first) = laid_out(editor, cx, |lay| {
         let placed = lay.placed(0).unwrap();
@@ -381,7 +399,11 @@ fn on_the_repeated_header(
 #[gpui::test]
 fn a_click_on_a_repeated_header_goes_to_the_row_below_it(cx: &mut TestAppContext) {
     setup(cx);
-    let (editor, cx) = open(paged(vec![listing(80), p("After.")]), EditorConfig::full(), cx);
+    let (editor, cx) = open(
+        paged(vec![listing(80), p("After.")]),
+        EditorConfig::full(),
+        cx,
+    );
     let (copy, first) = on_the_repeated_header(&editor, cx);
     // The table row the second sheet starts with.
     let row = laid_out(&editor, cx, |lay| {
@@ -411,7 +433,11 @@ fn a_click_on_a_repeated_header_goes_to_the_row_below_it(cx: &mut TestAppContext
 #[gpui::test]
 fn nothing_of_the_selection_is_drawn_on_a_repeated_header(cx: &mut TestAppContext) {
     setup(cx);
-    let (editor, cx) = open(paged(vec![listing(80), p("After.")]), EditorConfig::full(), cx);
+    let (editor, cx) = open(
+        paged(vec![listing(80), p("After.")]),
+        EditorConfig::full(),
+        cx,
+    );
     let (copy, _) = on_the_repeated_header(&editor, cx);
     // Every cell selected.
     put_caret(&editor, cx, Position::new(0, 0));
@@ -478,6 +504,229 @@ fn a_drag_across_cells_selects_a_rectangle(cx: &mut TestAppContext) {
     }
 }
 
+fn press_times(cx: &mut VisualTestContext, at: Point<Pixels>, click_count: usize) {
+    cx.simulate_event(MouseDownEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count,
+        first_mouse: false,
+    });
+    cx.run_until_parked();
+}
+
+/// The text of a cell of the table at block `block`.
+fn cell_text(
+    editor: &Entity<Editor>,
+    cx: &mut VisualTestContext,
+    block: usize,
+    row: usize,
+    column: usize,
+) -> String {
+    editor.read_with(cx, |editor, _| {
+        editor.document().blocks()[block]
+            .cell_content(Cell::new(row, column))
+            .expect("a cell")
+            .text()
+            .to_string()
+    })
+}
+
+/// A table with an empty cell between two that hold words.
+fn with_an_empty_cell() -> Document {
+    flowing(vec![
+        p("Before."),
+        table(
+            false,
+            &[
+                vec![s("One two"), s(""), s("Three")],
+                vec![s("Four"), s("Five"), s("Six")],
+            ],
+        ),
+        p("After."),
+    ])
+}
+
+#[gpui::test]
+fn a_double_click_selects_a_word_of_its_cell(cx: &mut TestAppContext) {
+    setup(cx);
+    let (editor, cx) = open(with_an_empty_cell(), EditorConfig::full(), cx);
+    // At a cell's end: the last word of the cell, never its separator.
+    let first = cell_of(&editor, cx, 1, 0, 0);
+    let end = point_at(&editor, cx, Position::new(1, first.end));
+    press_times(cx, end, 2);
+    release(cx, end);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.state().covered_cells(), None);
+        assert_eq!(editor.state().selected_text(), "two");
+    });
+    cx.simulate_input("x");
+    assert_eq!(cell_text(&editor, cx, 1, 0, 0), "One x");
+    assert_eq!(cell_text(&editor, cx, 1, 0, 1), "");
+    assert_eq!(cell_text(&editor, cx, 1, 0, 2), "Three");
+    // In an empty cell: its one position, and nothing of the next cell.
+    let empty = cell_of(&editor, cx, 1, 0, 1);
+    let at = point_at(&editor, cx, Position::new(1, empty.start));
+    press_times(cx, at, 2);
+    release(cx, at);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.state().covered_cells(), None);
+        assert!(editor.selection().is_collapsed());
+        assert_eq!(editor.selection().head, Position::new(1, empty.start));
+    });
+    cx.simulate_input("y");
+    assert_eq!(cell_text(&editor, cx, 1, 0, 1), "y");
+    assert_eq!(cell_text(&editor, cx, 1, 0, 2), "Three");
+    // Dragging on extends by the words of the cells it reaches.
+    let first = cell_of(&editor, cx, 1, 0, 0);
+    let on = point_at(&editor, cx, Position::new(1, first.start + 1));
+    press_times(cx, on, 2);
+    let target = point_at(&editor, cx, Position::new(1, first.start + 5));
+    drag_to(cx, target);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.state().covered_cells(), None);
+        assert_eq!(editor.state().selected_text(), "One x");
+    });
+    let below = cell_of(&editor, cx, 1, 1, 1);
+    let to = point_at(&editor, cx, Position::new(1, below.start + 1));
+    drag_to(cx, to);
+    release(cx, to);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(
+            editor.state().covered_cells(),
+            Some((1, CellRect::spanning(Cell::new(0, 0), Cell::new(1, 1))))
+        );
+    });
+}
+
+#[gpui::test]
+fn a_triple_click_selects_the_text_of_its_cell(cx: &mut TestAppContext) {
+    setup(cx);
+    let (editor, cx) = open(three_columns(), EditorConfig::full(), cx);
+    let cell = cell_of(&editor, cx, 1, 1, 1);
+    let at = point_at(&editor, cx, Position::new(1, cell.start + 2));
+    press_times(cx, at, 3);
+    release(cx, at);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.state().covered_cells(), None);
+        assert_eq!(editor.state().selected_text(), "Cell 1 1");
+        assert_eq!(
+            editor.state().selection().range(),
+            TextRange::in_block(1, cell.start, cell.end)
+        );
+    });
+    // Typing replaces that cell's text and no other.
+    cx.simulate_input("x");
+    assert_eq!(cell_text(&editor, cx, 1, 1, 1), "x");
+    assert_eq!(cell_text(&editor, cx, 1, 1, 0), "Cell 1 0");
+    assert_eq!(cell_text(&editor, cx, 1, 1, 2), "Cell 1 2");
+    assert_eq!(cell_text(&editor, cx, 1, 0, 1), "Cell 0 1");
+    // Dragging on within the cell keeps the cell; into the next one, the
+    // two cells and not the whole table.
+    let cell = cell_of(&editor, cx, 1, 0, 0);
+    let at = point_at(&editor, cx, Position::new(1, cell.start + 2));
+    press_times(cx, at, 3);
+    let target = point_at(&editor, cx, Position::new(1, cell.start + 5));
+    drag_to(cx, target);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.state().selected_text(), "Cell 0 0");
+    });
+    let next = cell_of(&editor, cx, 1, 0, 1);
+    let to = point_at(&editor, cx, Position::new(1, next.start + 2));
+    drag_to(cx, to);
+    release(cx, to);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(
+            editor.state().covered_cells(),
+            Some((1, CellRect::spanning(Cell::new(0, 0), Cell::new(0, 1))))
+        );
+    });
+    // Outside a table a triple click is still the whole paragraph.
+    let at = point_at(&editor, cx, Position::new(0, 2));
+    press_times(cx, at, 3);
+    release(cx, at);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.state().selected_text().trim_end(), "Before.");
+    });
+}
+
+#[gpui::test]
+fn a_right_click_on_a_cell_outside_the_rectangle_selects_there(cx: &mut TestAppContext) {
+    setup(cx);
+    let (editor, cx) = open(three_columns(), EditorConfig::full(), cx);
+    // The first column of two rows: the bytes between its ends hold the
+    // rest of the first row, which the rectangle leaves out.
+    let from = cell_of(&editor, cx, 1, 0, 0);
+    let to = cell_of(&editor, cx, 1, 1, 0);
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| {
+                state.set_selection(Selection::new(
+                    Position::new(1, from.start + 1),
+                    Position::new(1, to.start + 1),
+                ))
+            },
+            cx,
+        );
+    });
+    let rect = CellRect::spanning(Cell::new(0, 0), Cell::new(1, 0));
+    // A right-click inside the rectangle keeps it.
+    let target = point_at(&editor, cx, Position::new(1, from.start + 2));
+    super::mouse::right_click(cx, target);
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.state().covered_cells()),
+        Some((1, rect.clone()))
+    );
+    // One on a cell of the first row that it leaves out is that cell's.
+    let other = cell_of(&editor, cx, 1, 0, 2);
+    let target = point_at(&editor, cx, Position::new(1, other.start + 1));
+    super::mouse::right_click(cx, target);
+    cx.run_until_parked();
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.state().covered_cells(), None);
+        assert_eq!(
+            editor.table_at_caret().map(|table| table.cell),
+            Some(Cell::new(0, 2))
+        );
+    });
+}
+
+#[gpui::test]
+fn paste_as_plain_text_past_the_limits_of_a_table_says_so(cx: &mut TestAppContext) {
+    setup(cx);
+    let (editor, cx) = open(three_columns(), EditorConfig::full(), cx);
+    let notices = Rc::new(RefCell::new(Vec::new()));
+    let seen = notices.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&editor, move |_, event: &EditorEvent, _| {
+            if let EditorEvent::TableNotice(notice) = event {
+                seen.borrow_mut().push(*notice);
+            }
+        })
+        .detach();
+    });
+    let cell = cell_of(&editor, cx, 1, 0, 0);
+    put_caret(&editor, cx, Position::new(1, cell.start));
+    // Twenty-five columns into a table that can have twenty.
+    let wide = (0..25)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join("\t");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(wide));
+    cx.simulate_keystrokes("cmd-shift-v");
+    assert_eq!(*notices.borrow(), [TableNotice::PasteJoined]);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.document().blocks()[1].column_count(), 20);
+    });
+    // Within the limits nothing is said.
+    notices.borrow_mut().clear();
+    put_caret(&editor, cx, Position::new(1, cell.start));
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("a\tb".into()));
+    cx.simulate_keystrokes("cmd-shift-v");
+    assert_eq!(*notices.borrow(), Vec::<TableNotice>::new());
+}
+
 // --- The drag of a column's border -------------------------------------------------
 
 #[gpui::test]
@@ -485,7 +734,11 @@ fn the_cursor_over_an_inner_border_is_the_resize_cursor_and_over_a_repeated_head
     cx: &mut TestAppContext,
 ) {
     setup(cx);
-    let (editor, cx) = open(paged(vec![listing(80), p("After.")]), EditorConfig::full(), cx);
+    let (editor, cx) = open(
+        paged(vec![listing(80), p("After.")]),
+        EditorConfig::full(),
+        cx,
+    );
     let (copy, first) = on_the_repeated_header(&editor, cx);
     let (border, on_copy, in_row) = laid_out(&editor, cx, |lay| {
         let view = lay.view();
@@ -582,7 +835,10 @@ fn dragging_a_column_border_previews_and_is_one_undo_step(cx: &mut TestAppContex
     drag_to(cx, start + point(width * 0.1, px(0.)));
     let shown = laid_out_shares(&editor, cx, 1);
     assert!(shown[0] > before[0] + 0.08, "{shown:?} {before:?}");
-    assert!((shown[2] - before[2]).abs() < 0.001, "the third column stays");
+    assert!(
+        (shown[2] - before[2]).abs() < 0.001,
+        "the third column stays"
+    );
     // The document knows nothing of it yet, and the chip says the two.
     assert_eq!(widths(&editor, cx, 1), (equal.clone(), false));
     assert!(!can_undo(&editor, cx));
@@ -594,17 +850,26 @@ fn dragging_a_column_border_previews_and_is_one_undo_step(cx: &mut TestAppContex
     );
     // The cursor says what is going on wherever the pointer is.
     assert_eq!(
-        editor.read_with(cx, |editor, _| editor.painted_cursors.last().map(|(_, c)| *c)),
+        editor.read_with(cx, |editor, _| editor
+            .painted_cursors
+            .last()
+            .map(|(_, c)| *c)),
         Some(CursorStyle::ResizeColumn)
     );
     release(cx, start + point(width * 0.1, px(0.)));
     assert!(!dragging(&editor, cx));
     let (stored, set) = widths(&editor, cx, 1);
     assert!(set);
-    assert!(stored[0] > equal[0] + 80 && stored[0] % 5 == 0, "{stored:?}");
+    assert!(
+        stored[0] > equal[0] + 80 && (stored[0] - equal[0]) % 5 == 0,
+        "{stored:?}"
+    );
     assert_eq!(stored[2], equal[2]);
     assert_eq!(stored.iter().map(|w| u32::from(*w)).sum::<u32>(), 1000);
-    assert_eq!(editor.read_with(cx, |editor, _| editor.painted_chip.clone()), None);
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.painted_chip.clone()),
+        None
+    );
     // One step of undo takes it back.
     cx.simulate_keystrokes("cmd-z");
     assert_eq!(widths(&editor, cx, 1), (equal, false));
@@ -644,14 +909,28 @@ fn a_border_drag_stops_at_the_minimum_width(cx: &mut TestAppContext) {
     drag_to(cx, start + point(width, px(0.)));
     release(cx, start + point(width, px(0.)));
     let (stored, _) = widths(&editor, cx, 1);
-    assert_eq!(stored, vec![equal[0] + equal[1] - MIN_COLUMN_WIDTH, MIN_COLUMN_WIDTH, equal[2]]);
+    assert_eq!(
+        stored,
+        vec![
+            equal[0] + equal[1] - MIN_COLUMN_WIDTH,
+            MIN_COLUMN_WIDTH,
+            equal[2]
+        ]
+    );
     // And to the left.
     let start = on_border(&editor, cx, 0);
     press(cx, start);
     drag_to(cx, start - point(width, px(0.)));
     release(cx, start - point(width, px(0.)));
     let (stored, _) = widths(&editor, cx, 1);
-    assert_eq!(stored, vec![MIN_COLUMN_WIDTH, equal[0] + equal[1] - MIN_COLUMN_WIDTH, equal[2]]);
+    assert_eq!(
+        stored,
+        vec![
+            MIN_COLUMN_WIDTH,
+            equal[0] + equal[1] - MIN_COLUMN_WIDTH,
+            equal[2]
+        ]
+    );
 }
 
 #[gpui::test]
@@ -669,6 +948,32 @@ fn a_border_drag_released_where_it_started_adds_no_undo_step(cx: &mut TestAppCon
     // A press without a move neither.
     press(cx, start);
     release(cx, start);
+    assert!(!can_undo(&editor, cx));
+
+    // Widths off the grid of steps, as Wider Column leaves them: a drag
+    // back to the start, and a move of a pixel, keep them as they are.
+    let cell = cell_of(&editor, cx, 1, 0, 0);
+    put_caret(&editor, cx, Position::new(1, cell.start));
+    cx.dispatch_action(WidenColumn);
+    let (widened, set) = widths(&editor, cx, 1);
+    assert!(set);
+    assert!(widened.iter().any(|width| width % 5 != 0), "{widened:?}");
+    let shares = laid_out_shares(&editor, cx, 1);
+    let start = on_border(&editor, cx, 0);
+    press(cx, start);
+    drag_to(cx, start + point(px(1.), px(0.)));
+    assert_eq!(
+        laid_out_shares(&editor, cx, 1),
+        shares,
+        "a pixel moves nothing"
+    );
+    drag_to(cx, start + point(width * 0.2, px(0.)));
+    drag_to(cx, start);
+    release(cx, start);
+    assert_eq!(widths(&editor, cx, 1), (widened, true));
+    // One step of undo is Wider Column's.
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(widths(&editor, cx, 1), (equal_widths(3), false));
     assert!(!can_undo(&editor, cx));
 }
 
@@ -725,7 +1030,10 @@ fn a_border_drag_ends_when_the_table_changes_shape_meanwhile(cx: &mut TestAppCon
     assert!(!set);
     assert_eq!(stored, equal_widths(4));
     let shares = laid_out_shares(&editor, cx, 1);
-    assert!(shares.iter().all(|share| (share - 0.25).abs() < 0.01), "{shares:?}");
+    assert!(
+        shares.iter().all(|share| (share - 0.25).abs() < 0.01),
+        "{shares:?}"
+    );
     drag_to(cx, start + point(width * 0.2, px(0.)));
     release(cx, start + point(width * 0.2, px(0.)));
     assert_eq!(widths(&editor, cx, 1), (equal_widths(4), false));
@@ -753,7 +1061,13 @@ fn a_border_drag_ends_when_its_table_is_removed(cx: &mut TestAppContext) {
     drag_to(cx, start + point(width * 0.2, px(0.)));
     release(cx, start + point(width * 0.2, px(0.)));
     editor.read_with(cx, |editor, _| {
-        assert!(editor.document().blocks().iter().all(|block| !block.is_table()));
+        assert!(
+            editor
+                .document()
+                .blocks()
+                .iter()
+                .all(|block| !block.is_table())
+        );
         assert_eq!(editor.document().plain_text(), "Before.\nAfter.");
     });
     // One undo brings the table back as it was, with no widths.
@@ -775,7 +1089,9 @@ fn the_input_method_sees_only_the_cell(cx: &mut TestAppContext) {
     editor.update_in(cx, |editor, window, cx| {
         let mut adjusted = None;
         assert_eq!(
-            editor.text_for_range(0..100, &mut adjusted, window, cx).as_deref(),
+            editor
+                .text_for_range(0..100, &mut adjusted, window, cx)
+                .as_deref(),
             Some("Cell 1 1")
         );
         assert_eq!(adjusted, Some(0..8));
@@ -784,7 +1100,10 @@ fn the_input_method_sees_only_the_cell(cx: &mut TestAppContext) {
         // A point in another cell is not in the input method's document;
         // one in this cell is, counted from the cell's start.
         assert_eq!(editor.character_index_for_point(other, window, cx), None);
-        assert_eq!(editor.character_index_for_point(inside, window, cx), Some(2));
+        assert_eq!(
+            editor.character_index_for_point(inside, window, cx),
+            Some(2)
+        );
         // Typing goes in at the caret, in the cell.
         editor.replace_text_in_range(Some(8..8), "!", window, cx);
         assert_eq!(
@@ -810,9 +1129,7 @@ fn the_input_method_sees_only_the_cell(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_composition_over_covered_cells_clears_them_and_composes_in_the_first(
-    cx: &mut TestAppContext,
-) {
+fn a_composition_over_covered_cells_clears_them_and_composes_in_the_first(cx: &mut TestAppContext) {
     setup(cx);
     let (editor, cx) = open(three_columns(), EditorConfig::full(), cx);
     let original = editor.read_with(cx, |editor, _| editor.document().clone());
@@ -855,7 +1172,10 @@ fn a_composition_over_covered_cells_clears_them_and_composes_in_the_first(
     // The whole of it, the emptied cells included, is one undo step.
     cx.simulate_keystrokes("cmd-z");
     editor.read_with(cx, |editor, _| {
-        assert_eq!(editor.document().blocks()[1].text(), original.blocks()[1].text());
+        assert_eq!(
+            editor.document().blocks()[1].text(),
+            original.blocks()[1].text()
+        );
     });
 }
 
@@ -881,7 +1201,10 @@ fn a_refused_replacement_marks_nothing(cx: &mut TestAppContext) {
         assert_eq!(editor.marked_text_range(window, cx), None);
     });
     editor.read_with(cx, |editor, _| {
-        assert_eq!(editor.document().blocks()[1].text(), original.blocks()[1].text());
+        assert_eq!(
+            editor.document().blocks()[1].text(),
+            original.blocks()[1].text()
+        );
     });
     // The next key types as ever.
     cx.simulate_input("x");
@@ -908,7 +1231,9 @@ fn a_tall_row(cx: &mut TestAppContext) -> (Entity<Editor>, &mut VisualTestContex
         cx,
     );
     editor.update(cx, |editor, cx| editor.finish_layout(cx));
-    let text = editor.read_with(cx, |editor, _| editor.document().blocks()[1].text().to_string());
+    let text = editor.read_with(cx, |editor, _| {
+        editor.document().blocks()[1].text().to_string()
+    });
     let tenth = text.find("A 10\n").unwrap();
     let top = laid_out(&editor, cx, |lay| {
         let placed = lay.placed(1).unwrap();
@@ -1034,10 +1359,22 @@ impl Render for Host {
         div()
             .size_full()
             .on_action::<InsertRowAbove>(Self::seen("row above", cx))
+            .on_action::<InsertRowBelow>(Self::seen("row below", cx))
+            .on_action::<InsertColumnLeft>(Self::seen("column left", cx))
+            .on_action::<InsertColumnRight>(Self::seen("column right", cx))
+            .on_action::<DeleteRow>(Self::seen("delete row", cx))
+            .on_action::<DeleteColumn>(Self::seen("delete column", cx))
+            .on_action::<DeleteTable>(Self::seen("delete table", cx))
+            .on_action::<ToggleHeaderRow>(Self::seen("header", cx))
             .on_action::<WidenColumn>(Self::seen("wider", cx))
+            .on_action::<NarrowColumn>(Self::seen("narrower", cx))
+            .on_action::<EqualColumnWidths>(Self::seen("equal", cx))
             .on_action::<SelectTable>(Self::seen("select", cx))
+            .on_action::<ParagraphAboveTable>(Self::seen("above", cx))
             .on_action::<ParagraphBelowTable>(Self::seen("below", cx))
             .on_action::<InsertTable>(Self::seen("insert", cx))
+            .on_action::<SetHeading1>(Self::seen("heading 1", cx))
+            .on_action::<ToggleBulletList>(Self::seen("bullets", cx))
             .child(self.editor.clone())
     }
 }
@@ -1067,20 +1404,84 @@ fn a_table_command_outside_a_table_travels_on(cx: &mut TestAppContext) {
         })
         .detach();
     });
-    let revision = |cx: &mut VisualTestContext| {
-        editor.read_with(cx, |editor, _| editor.state().revision())
-    };
+    let revision =
+        |cx: &mut VisualTestContext| editor.read_with(cx, |editor, _| editor.state().revision());
 
-    // Outside a table: nothing changes, and every one goes on.
+    // Outside a table: nothing changes, and every one of the fourteen
+    // that need a table goes on.
     put_caret(&editor, cx, Position::new(0, 2));
     let before = revision(cx);
     cx.dispatch_action(InsertRowAbove);
+    cx.dispatch_action(InsertRowBelow);
+    cx.dispatch_action(InsertColumnLeft);
+    cx.dispatch_action(InsertColumnRight);
+    cx.dispatch_action(DeleteRow);
+    cx.dispatch_action(DeleteColumn);
+    cx.dispatch_action(DeleteTable);
+    cx.dispatch_action(ToggleHeaderRow);
     cx.dispatch_action(WidenColumn);
+    cx.dispatch_action(NarrowColumn);
+    cx.dispatch_action(EqualColumnWidths);
     cx.dispatch_action(SelectTable);
+    cx.dispatch_action(ParagraphAboveTable);
     cx.dispatch_action(ParagraphBelowTable);
     assert_eq!(revision(cx), before);
-    assert_eq!(editor.read_with(cx, |editor, _| editor.selection().head), Position::new(0, 2));
-    assert_eq!(*reached.borrow(), ["row above", "wider", "select", "below"]);
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.selection().head),
+        Position::new(0, 2)
+    );
+    assert_eq!(
+        *reached.borrow(),
+        [
+            "row above",
+            "row below",
+            "column left",
+            "column right",
+            "delete row",
+            "delete column",
+            "delete table",
+            "header",
+            "wider",
+            "narrower",
+            "equal",
+            "select",
+            "above",
+            "below"
+        ]
+    );
+    // Turn Into is the text's outside a table.
+    reached.borrow_mut().clear();
+    cx.dispatch_action(SetHeading1);
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.document().blocks()[0].kind().clone()),
+        BlockKind::heading(1)
+    );
+    assert_eq!(*reached.borrow(), Vec::<&str>::new());
+
+    // In a table Turn Into changes nothing and goes on, so that whoever
+    // holds the editor can say why; with a paragraph under the selection
+    // too it is the text's.
+    let cell = cell_of(&editor, cx, 1, 0, 0);
+    put_caret(&editor, cx, Position::new(1, cell.start + 1));
+    let before = revision(cx);
+    cx.dispatch_action(SetHeading1);
+    cx.dispatch_action(ToggleBulletList);
+    assert_eq!(revision(cx), before);
+    assert_eq!(*reached.borrow(), ["heading 1", "bullets"]);
+    reached.borrow_mut().clear();
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| state.set_selection(Selection::new(Position::new(0, 1), Position::new(1, 2))),
+            cx,
+        );
+    });
+    cx.dispatch_action(ToggleBulletList);
+    editor.read_with(cx, |editor, _| {
+        let blocks = editor.document().blocks();
+        assert_eq!(blocks[0].kind(), &BlockKind::BulletItem);
+        assert!(blocks[1].is_table());
+    });
+    assert_eq!(*reached.borrow(), Vec::<&str>::new());
 
     // In a table they are the table's, and go no further.
     reached.borrow_mut().clear();
@@ -1149,7 +1550,13 @@ fn copy_of_cells_writes_tab_separated_text_and_the_fragment(cx: &mut TestAppCont
     cx.simulate_keystrokes("cmd-v");
     editor.read_with(cx, |editor, _| {
         let block = &editor.document().blocks()[1];
-        let text = |row, column| block.cell_content(Cell::new(row, column)).unwrap().text().to_string();
+        let text = |row, column| {
+            block
+                .cell_content(Cell::new(row, column))
+                .unwrap()
+                .text()
+                .to_string()
+        };
         assert_eq!(text(1, 0), "Cell 0 1");
         assert_eq!(text(1, 1), "Cell 0 2");
         assert_eq!(text(2, 0), "Cell 1 1");

@@ -1114,7 +1114,12 @@ impl BlockLayout {
     /// block's first or last row, where the move goes on to the block
     /// above or below. `goal_x` (from the column's left edge) is not
     /// needed inside a table: a column is a column.
-    pub(crate) fn vertical_neighbour(&self, row: usize, up: bool, _goal_x: Pixels) -> Option<usize> {
+    pub(crate) fn vertical_neighbour(
+        &self,
+        row: usize,
+        up: bool,
+        _goal_x: Pixels,
+    ) -> Option<usize> {
         let Some(table) = &self.table else {
             return if up {
                 row.checked_sub(1)

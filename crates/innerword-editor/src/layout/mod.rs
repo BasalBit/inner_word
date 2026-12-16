@@ -1814,12 +1814,11 @@ impl Placed {
         }
         let starts = self.segment_starts();
         let mut header_copy = false;
-        let band = match self
-            .segments()
-            .iter()
-            .enumerate()
-            .find(|(_, segment)| segment.header.is_some_and(|copy| copy <= y && y < segment.top))
-        {
+        let band = match self.segments().iter().enumerate().find(|(_, segment)| {
+            segment
+                .header
+                .is_some_and(|copy| copy <= y && y < segment.top)
+        }) {
             Some((ix, _)) => {
                 header_copy = true;
                 starts[ix]
@@ -1926,7 +1925,11 @@ impl Placed {
                 ));
             }
         };
-        for row in table.rows.get(rows.start..rows.end.min(table.rows.len())).unwrap_or(&[]) {
+        for row in table
+            .rows
+            .get(rows.start..rows.end.min(table.rows.len()))
+            .unwrap_or(&[])
+        {
             let (first, end) = (row.bands.start as usize, row.bands.end as usize);
             if end == 0 || self.band_top(end - 1) + self.layout.line_height + pad < top {
                 continue;

@@ -74,10 +74,16 @@ pub fn commands() -> Vec<CommandDescriptor> {
         c("Indent or Next Cell", CATEGORY_LAYOUT, Indent).keywords(["nest", "right", "table"]),
         c("Outdent or Previous Cell", CATEGORY_LAYOUT, Outdent)
             .keywords(["unindent", "left", "table"]),
-        c("Move Block or Rows Up", CATEGORY_LAYOUT, MoveBlockUp)
-            .keywords(["paragraph", "reorder", "table"]),
-        c("Move Block or Rows Down", CATEGORY_LAYOUT, MoveBlockDown)
-            .keywords(["paragraph", "reorder", "table"]),
+        c("Move Block or Rows Up", CATEGORY_LAYOUT, MoveBlockUp).keywords([
+            "paragraph",
+            "reorder",
+            "table",
+        ]),
+        c("Move Block or Rows Down", CATEGORY_LAYOUT, MoveBlockDown).keywords([
+            "paragraph",
+            "reorder",
+            "table",
+        ]),
         // The selected image.
         c("Image Width 25 %", CATEGORY_LAYOUT, ImageWidth25)
             .keywords(["picture", "size", "quarter", "small"]),
@@ -122,13 +128,15 @@ pub fn commands() -> Vec<CommandDescriptor> {
         c("Delete Row", CATEGORY_TABLE, DeleteRow).keywords(["table", "remove"]),
         c("Delete Column", CATEGORY_TABLE, DeleteColumn).keywords(["table", "remove"]),
         c("Delete Table", CATEGORY_TABLE, DeleteTable).keywords(["remove"]),
-        c("Header Row", CATEGORY_TABLE, ToggleHeaderRow).keywords(["table", "heading", "title row"]),
-        c("Wider Column", CATEGORY_TABLE, WidenColumn).keywords([
-            "table", "width", "resize", "larger",
+        c("Header Row", CATEGORY_TABLE, ToggleHeaderRow).keywords([
+            "table",
+            "heading",
+            "title row",
         ]),
-        c("Narrower Column", CATEGORY_TABLE, NarrowColumn).keywords([
-            "table", "width", "resize", "smaller",
-        ]),
+        c("Wider Column", CATEGORY_TABLE, WidenColumn)
+            .keywords(["table", "width", "resize", "larger"]),
+        c("Narrower Column", CATEGORY_TABLE, NarrowColumn)
+            .keywords(["table", "width", "resize", "smaller"]),
         c("Equal Column Widths", CATEGORY_TABLE, EqualColumnWidths).keywords([
             "table",
             "width",
@@ -138,10 +146,10 @@ pub fn commands() -> Vec<CommandDescriptor> {
             "reset",
         ]),
         c("Select Table", CATEGORY_TABLE, SelectTable).keywords(["cells"]),
-        c("Paragraph Above Table", CATEGORY_TABLE, ParagraphAboveTable).keywords(["line", "before"]),
-        c("Paragraph Below Table", CATEGORY_TABLE, ParagraphBelowTable).keywords([
-            "line", "after", "leave",
-        ]),
+        c("Paragraph Above Table", CATEGORY_TABLE, ParagraphAboveTable)
+            .keywords(["line", "before"]),
+        c("Paragraph Below Table", CATEGORY_TABLE, ParagraphBelowTable)
+            .keywords(["line", "after", "leave"]),
         // Edit.
         c("Undo", CATEGORY_EDIT, Undo),
         c("Redo", CATEGORY_EDIT, Redo),

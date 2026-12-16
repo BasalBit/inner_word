@@ -9,19 +9,28 @@ use crate::text;
 /// [`EditorState::set_selection`](crate::EditorState::set_selection).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Movement {
-    /// One grapheme left, crossing into the end of the previous block.
+    /// One grapheme left, crossing into the end of the previous block. In
+    /// a table, from a cell's start to the end of the cell before, in one
+    /// step (a separator is a grapheme of its own).
     Left,
-    /// One grapheme right, crossing into the start of the next block.
+    /// One grapheme right, crossing into the start of the next block (in a
+    /// table, from a cell's end to the start of the next cell).
     Right,
     /// macOS option-left: to the start of the current or previous word,
-    /// crossing blocks when no word precedes the caret in its block.
+    /// crossing blocks when no word precedes the caret in its block. In a
+    /// table the cell takes the place of the block: no word runs across a
+    /// cell edge, and from a cell without a word before the caret the move
+    /// goes on into the cells before.
     WordLeft,
     /// macOS option-right: to the end of the current or next word,
-    /// crossing blocks when no word follows the caret in its block.
+    /// crossing blocks when no word follows the caret in its block (in a
+    /// table, crossing cells so).
     WordRight,
-    /// Start of the hard line (after the previous soft break) in the block.
+    /// Start of the hard line (after the previous soft break) in the block,
+    /// in a table in the cell.
     LineStart,
-    /// End of the hard line (before the next soft break) in the block.
+    /// End of the hard line (before the next soft break) in the block, in a
+    /// table in the cell.
     LineEnd,
     /// Start of the block.
     BlockStart,

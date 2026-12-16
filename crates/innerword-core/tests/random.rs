@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 use innerword_core::{
     Alignment, Block, BlockId, BlockKind, CommentId, Document, EditorOptions, EditorState,
-    Fragment, Highlight, Image, ImageId, ImageWidth, InlineAttrs, InlineStyle, Movement, Position,
+    Fragment, Highlight, Image, Table, ImageId, ImageWidth, InlineAttrs, InlineStyle, Movement, Position,
     Rgb, SearchOptions, Selection, TextRange,
 };
 
@@ -241,10 +241,31 @@ fn random_text_block(r: &mut Rng, kind: BlockKind) -> Block {
     .with_text_size(if r.chance(10) { Some(20.0) } else { None })
 }
 
+/// A table of up to four rows and four columns, its cells random text
+/// blocks (their kind, alignment and indent are the cell's no more).
+fn random_table(r: &mut Rng) -> Block {
+    let columns = 1 + r.below(4);
+    let mut table = Table::new(columns, r.chance(30));
+    if r.chance(30) {
+        table = table.with_align(r.below(columns), random_alignment(r));
+    }
+    let rows = (0..1 + r.below(4))
+        .map(|_| {
+            (0..columns)
+                .map(|_| random_text_block(r, BlockKind::Paragraph))
+                .collect()
+        })
+        .collect();
+    Block::table_with_cells(table, rows)
+}
+
 fn random_document(r: &mut Rng) -> Document {
     let n = 1 + r.below(10);
     let blocks = (0..n)
         .map(|_| {
+            if r.chance(12) {
+                return random_table(r);
+            }
             let k = random_kind(r);
             random_text_block(r, k)
         })

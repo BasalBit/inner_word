@@ -7,6 +7,7 @@ use crate::fragment::Fragment;
 use crate::search::SearchOptions;
 
 mod images;
+mod tables;
 
 const FAMILY: &str = "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}";
 const E_ACUTE: &str = "e\u{301}";

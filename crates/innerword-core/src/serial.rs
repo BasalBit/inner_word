@@ -59,6 +59,49 @@
 //! image as an empty paragraph and write that back. A document without an
 //! image is still read by every build.
 //!
+//! # Tables (version 3)
+//!
+//! ```json
+//! { "id": 9, "type": "table", "header": true,
+//!   "columns": [{ "width": 600 }, { "width": 400, "align": "right" }],
+//!   "rows": [
+//!     [{ "text": "Item" }, { "text": "Price" }],
+//!     [{ "text": "Ink", "runs": [{ "len": 3, "bold": true }] }, { "text": "12" }]
+//!   ] }
+//! ```
+//!
+//! `rows` is an array of rows, each an array of cells; a cell has `text`
+//! and `runs` as a block has them, both omitted when empty (an empty cell
+//! is `{}`), a soft break in it is `\n`. `columns` has one object per
+//! column: `align` (omitted when left) and `width`, the share of the
+//! table's width in thousandths, written on every column when the writer
+//! set the widths and on none when not (equal shares). `header` is omitted
+//! when false; `size` is the text size of every cell. A table has no
+//! `text`, `runs`, `align` or `indent` of its own. The separators the
+//! table's text holds in memory ([`table`](crate::table)) never reach the
+//! file: each cell is written by itself.
+//!
+//! The compact form holds the token `"type":"table"` exactly so: the
+//! library looks for it to know that a library holds a table. The key and
+//! the value keep their spelling.
+//!
+//! A document or a fragment that holds a table is written with
+//! `"version": 3` (one with an image and no table with 2, any other with 1).
+//! A build from before tables refuses it, which is the point: it would read
+//! an unknown `type` as a paragraph and drop the separators, running every
+//! cell into one line, and save that.
+//!
+//! A table is read leniently and never loses a cell's text: `rows` missing
+//! is one row of empty cells; `columns` missing is as many columns as the
+//! longest row, no widths set; widths on some columns only give the others
+//! an equal share, and widths that are not numbers, below the minimum or
+//! not summing to 1000 are rescaled; a short row is padded with empty
+//! cells, a long one (or one past [`MAX_COLUMNS`](crate::table::MAX_COLUMNS))
+//! has its extra cells' text joined to its last cell with a space between;
+//! a cell that is a string is its text; a tab in a cell is a space and a
+//! separator in it is dropped as any control character is. More than
+//! [`MAX_ROWS`](crate::table::MAX_ROWS) rows are kept.
+//!
 //! Reading is lenient: unknown keys are ignored, values of the wrong type
 //! fall back to defaults, and every model invariant is repaired (see
 //! [`Document::from_blocks`]). An image block whose `image` is not an id
@@ -78,7 +121,8 @@ use crate::block::{Alignment, Block, BlockId, BlockKind, Image, ImageId, ImageWi
 use crate::comments::{CommentThread, Reply, ReplyId};
 use crate::document::Document;
 use crate::fragment::Fragment;
-use crate::runs::Run;
+use crate::table::{MAX_COLUMNS, Table};
+use crate::runs::{self, Run};
 use crate::settings::{
     DocumentSettings, Margins, Orientation, PageSetup, PaperSize, SpellingLanguage, Typography,
 };
@@ -90,19 +134,27 @@ pub const DOCUMENT_FORMAT: &str = "the-writer-document";
 /// The `"format"` tag of serialised fragments.
 pub const FRAGMENT_FORMAT: &str = "the-writer-fragment";
 /// The newest format version this build reads, and the one it writes for a
-/// document or a fragment that holds an image. Without an image it writes
+/// document or a fragment that holds a table. With an image and no table
+/// it writes [`FORMAT_VERSION_WITHOUT_TABLES`], with neither
 /// [`FORMAT_VERSION_WITHOUT_IMAGES`].
-pub const FORMAT_VERSION: u64 = 2;
+pub const FORMAT_VERSION: u64 = 3;
+/// The format version written for a document or a fragment that holds an
+/// image and no table: the format as it was before tables.
+pub const FORMAT_VERSION_WITHOUT_TABLES: u64 = 2;
 /// The format version written for a document or a fragment without an
-/// image: the format as it was before images, which every build reads.
+/// image and without a table: the format as it was before images, which
+/// every build reads.
 pub const FORMAT_VERSION_WITHOUT_IMAGES: u64 = 1;
 
-/// The version to write `blocks` with: 2 as soon as one of them is an
-/// image, so that a build that does not know images refuses the document
-/// instead of reading the image as an empty paragraph.
+/// The version to write `blocks` with: 3 as soon as one of them is a
+/// table, else 2 as soon as one is an image, so that a build that does not
+/// know them refuses the document instead of reading the table or the
+/// image as a paragraph.
 fn version_for(blocks: &[Block]) -> u64 {
-    if blocks.iter().any(|b| b.kind.is_image()) {
+    if blocks.iter().any(|b| b.kind.is_table()) {
         FORMAT_VERSION
+    } else if blocks.iter().any(|b| b.kind.is_image()) {
+        FORMAT_VERSION_WITHOUT_TABLES
     } else {
         FORMAT_VERSION_WITHOUT_IMAGES
     }
@@ -168,11 +220,59 @@ struct RunOut<'a> {
 }
 
 #[derive(Serialize)]
+struct ColumnOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    width: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    align: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct CellOut<'a> {
+    #[serde(skip_serializing_if = "str::is_empty")]
+    text: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runs: Option<Vec<RunOut<'a>>>,
+}
+
+/// The runs as they are written: none for plain text.
+fn runs_out<'a>(runs: &'a [Run]) -> Option<Vec<RunOut<'a>>> {
+    if runs.is_empty() || (runs.len() == 1 && runs[0].attrs.is_plain()) {
+        return None;
+    }
+    Some(
+        runs.iter()
+            .map(|r| RunOut {
+                len: r.len,
+                bold: r.attrs.bold,
+                italic: r.attrs.italic,
+                underline: r.attrs.underline,
+                strike: r.attrs.strikethrough,
+                code: r.attrs.code,
+                highlight: r.attrs.highlight.map(Highlight::name),
+                color: r.attrs.color.map(Rgb::to_hex),
+                font: r.attrs.font.as_deref(),
+                link: r.attrs.link.as_deref(),
+                comments: r.attrs.comments.iter().map(|c| c.0).collect(),
+            })
+            .collect(),
+    )
+}
+
+#[derive(Serialize)]
 struct BlockOut<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<u64>,
+    /// Written compact, a table's is the token `"type":"table"` the
+    /// library looks for: the key and the value keep their spelling.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "is_false")]
+    header: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    columns: Option<Vec<ColumnOut>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rows: Option<Vec<Vec<CellOut<'a>>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     level: Option<u8>,
     #[serde(skip_serializing_if = "is_false")]
@@ -204,34 +304,45 @@ struct BlockOut<'a> {
     runs: Option<Vec<RunOut<'a>>>,
 }
 
+/// The cells of a table block, row by row, as they are written: each its
+/// own text and runs, never a separator.
+fn rows_out<'a>(b: &'a Block, cell_runs: &'a [Vec<Run>]) -> Vec<Vec<CellOut<'a>>> {
+    let mut rows: Vec<Vec<CellOut<'a>>> = Vec::new();
+    for ((cell, range), runs) in b.cells().zip(cell_runs) {
+        if cell.column == 0 {
+            rows.push(Vec::new());
+        }
+        rows.last_mut().expect("a row").push(CellOut {
+            text: &b.text[range],
+            runs: runs_out(runs),
+        });
+    }
+    rows
+}
+
 impl<'a> BlockOut<'a> {
-    fn new(b: &'a Block, with_id: bool) -> BlockOut<'a> {
-        let runs = if b.runs.is_empty() || (b.runs.len() == 1 && b.runs[0].attrs.is_plain()) {
+    fn new(b: &'a Block, with_id: bool, cell_runs: &'a [Vec<Run>]) -> BlockOut<'a> {
+        let table = b.kind.table();
+        let runs = if table.is_some() {
             None
         } else {
-            Some(
-                b.runs
-                    .iter()
-                    .map(|r| RunOut {
-                        len: r.len,
-                        bold: r.attrs.bold,
-                        italic: r.attrs.italic,
-                        underline: r.attrs.underline,
-                        strike: r.attrs.strikethrough,
-                        code: r.attrs.code,
-                        highlight: r.attrs.highlight.map(Highlight::name),
-                        color: r.attrs.color.map(Rgb::to_hex),
-                        font: r.attrs.font.as_deref(),
-                        link: r.attrs.link.as_deref(),
-                        comments: r.attrs.comments.iter().map(|c| c.0).collect(),
-                    })
-                    .collect(),
-            )
+            runs_out(&b.runs)
         };
         let image = b.kind.image();
         BlockOut {
             id: with_id.then_some(b.id.0),
             kind: (b.kind != BlockKind::Paragraph).then(|| b.kind.name()),
+            header: table.is_some_and(Table::header),
+            columns: table.map(|t| {
+                let widths = t.widths_set().then(|| t.widths());
+                (0..t.columns())
+                    .map(|c| ColumnOut {
+                        width: widths.as_ref().map(|w| w[c]),
+                        align: (t.align(c) != Alignment::Left).then(|| t.align(c).name()),
+                    })
+                    .collect()
+            }),
+            rows: table.map(|_| rows_out(b, cell_runs)),
             level: b.kind.heading_level(),
             checked: matches!(b.kind, BlockKind::TodoItem { checked: true }),
             lang: match &b.kind {
@@ -252,10 +363,25 @@ impl<'a> BlockOut<'a> {
             align: (b.alignment != Alignment::Left).then(|| b.alignment.name()),
             indent: (b.indent != 0).then_some(b.indent),
             size: b.text_size,
-            text: &b.text,
+            text: if table.is_some() { "" } else { &b.text },
             runs,
         }
     }
+}
+
+/// The runs of every cell of every table among `blocks`, in the order of
+/// the blocks and of their cells, so that [`BlockOut`] can borrow them.
+fn cell_runs_of(blocks: &[Block]) -> Vec<Vec<Vec<Run>>> {
+    blocks
+        .iter()
+        .map(|b| {
+            if b.kind.is_table() {
+                b.cells().map(|(_, r)| runs::slice(&b.runs, r)).collect()
+            } else {
+                Vec::new()
+            }
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -376,11 +502,17 @@ struct DocOut<'a> {
 
 impl Serialize for Document {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let cell_runs = cell_runs_of(&self.blocks);
         DocOut {
             format: DOCUMENT_FORMAT,
             version: version_for(&self.blocks),
             settings: SettingsOut::new(&self.settings),
-            blocks: self.blocks.iter().map(|b| BlockOut::new(b, true)).collect(),
+            blocks: self
+                .blocks
+                .iter()
+                .zip(&cell_runs)
+                .map(|(b, c)| BlockOut::new(b, true, c))
+                .collect(),
             comments: self
                 .comments
                 .values()
@@ -416,13 +548,15 @@ struct FragmentOut<'a> {
 
 impl Serialize for Fragment {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let cell_runs = cell_runs_of(&self.blocks);
         FragmentOut {
             format: FRAGMENT_FORMAT,
             version: version_for(&self.blocks),
             blocks: self
                 .blocks
                 .iter()
-                .map(|b| BlockOut::new(b, false))
+                .zip(&cell_runs)
+                .map(|(b, c)| BlockOut::new(b, false, c))
                 .collect(),
         }
         .serialize(serializer)
@@ -626,6 +760,9 @@ fn parse_image(o: &Map<String, Value>) -> Option<Image> {
 
 fn parse_block(v: &Value) -> Option<Block> {
     let o = v.as_object()?;
+    if get_str(o, "type") == Some("table") {
+        return Some(parse_table(o));
+    }
     let kind = parse_kind(o);
     let mut text = get_str(o, "text").unwrap_or("").to_string();
     if text.is_empty() && kind == BlockKind::Paragraph && get_str(o, "type") == Some("image") {
@@ -653,6 +790,92 @@ fn parse_block(v: &Value) -> Option<Block> {
     // `Document::from_parts` / `Fragment::new` repair the rest.
     Some(b)
 }
+
+/// The text and runs of `o` as a paragraph (for a block's own text and a
+/// table's cells alike), not yet repaired.
+fn parse_text_and_runs(o: &Map<String, Value>) -> Block {
+    let text = get_str(o, "text").unwrap_or("").to_string();
+    let runs: Vec<Run> = match o.get("runs").and_then(Value::as_array) {
+        Some(a) => a.iter().filter_map(parse_run).collect(),
+        None if text.is_empty() => Vec::new(),
+        None => vec![Run {
+            len: text.len(),
+            attrs: InlineAttrs::default(),
+        }],
+    };
+    let mut b = Block::new(BlockKind::Paragraph);
+    b.text = text;
+    b.runs = runs;
+    b
+}
+
+/// A cell of a stored table: an object with `text` and `runs`, or a
+/// string that is its text; anything else is an empty cell. Repaired as a
+/// block's text is (a separator in it dropped as any control character).
+fn parse_cell(v: &Value) -> Block {
+    let mut cell = match v {
+        Value::Object(o) => parse_text_and_runs(o),
+        Value::String(text) => Block::paragraph(text),
+        _ => Block::new(BlockKind::Paragraph),
+    };
+    // A paragraph is repaired into itself; nothing is split off.
+    let _ = cell.repair();
+    cell
+}
+
+/// A table block, read leniently (see the module documentation): no cell's
+/// text is ever lost.
+fn parse_table(o: &Map<String, Value>) -> Block {
+    let rows: Vec<Vec<Block>> = match o.get("rows").and_then(Value::as_array) {
+        Some(rows) => rows
+            .iter()
+            .map(|row| match row {
+                Value::Array(cells) => cells.iter().map(parse_cell).collect(),
+                Value::Null => Vec::new(),
+                cell => vec![parse_cell(cell)],
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    let columns: Vec<&Map<String, Value>> = o
+        .get("columns")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|c| c.as_object())
+                .map(|c| c.unwrap_or(&EMPTY_OBJECT))
+                .collect()
+        })
+        .unwrap_or_default();
+    let longest = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let n = if columns.is_empty() {
+        longest.max(1)
+    } else {
+        columns.len()
+    }
+    .min(MAX_COLUMNS);
+    let mut table = Table::new(n, get_bool(o, "header"));
+    for (c, column) in columns.iter().take(n).enumerate() {
+        if let Some(align) = get_str(column, "align").and_then(Alignment::from_name) {
+            table = table.with_align(c, align);
+        }
+    }
+    let raw: Vec<Option<f64>> = (0..n)
+        .map(|c| columns.get(c).and_then(|col| col.get("width")).and_then(Value::as_f64))
+        .collect();
+    if raw.iter().any(Option::is_some) {
+        table.set_raw_widths(&raw);
+    }
+    let mut b = Block::table_with_cells(table, rows);
+    b.id = BlockId(get_u64(o, "id").unwrap_or(0));
+    b.text_size = get_f32(o, "size");
+    // `Document::from_parts` / `Fragment::new` repair the rest.
+    b
+}
+
+/// An empty JSON object, for a column that is not one.
+static EMPTY_OBJECT: std::sync::LazyLock<Map<String, Value>> =
+    std::sync::LazyLock::new(Map::new);
 
 fn parse_run(v: &Value) -> Option<Run> {
     let o = v.as_object()?;
@@ -1163,20 +1386,21 @@ mod tests {
         assert!(header_read_by(&without, DOCUMENT_FORMAT, 1).is_ok());
         // And this build refuses what comes after it, in the same words.
         assert!(header(&with, DOCUMENT_FORMAT).is_ok());
-        let later = r#"{"version": 3, "blocks": []}"#;
+        let later = r#"{"version": 4, "blocks": []}"#;
         assert_eq!(
             Document::from_json(later).err(),
-            Some(LoadError::UnsupportedVersion(3))
+            Some(LoadError::UnsupportedVersion(4))
         );
         assert_eq!(
             Fragment::from_json(later).err(),
-            Some(LoadError::UnsupportedVersion(3))
+            Some(LoadError::UnsupportedVersion(4))
         );
         assert_eq!(
             LoadError::UnsupportedVersion(2).to_string(),
             "document format version 2 is newer than this app supports"
         );
-        assert_eq!(FORMAT_VERSION, 2);
+        assert_eq!(FORMAT_VERSION, 3);
+        assert_eq!(FORMAT_VERSION_WITHOUT_TABLES, 2);
         assert_eq!(FORMAT_VERSION_WITHOUT_IMAGES, 1);
     }
 
@@ -1319,5 +1543,272 @@ mod tests {
         let d = Document::from_json(&document_of(HARBOUR_BLOCK)).unwrap();
         let from_document = Fragment::from_json(&d.to_json()).unwrap();
         assert_eq!(from_document.blocks()[0].as_image(), Some(&harbour()));
+    }
+
+    // ----- tables ---------------------------------------------------------
+
+    /// The table of the module documentation: a header row, widths set, the
+    /// second column right-aligned, a bold run in a cell.
+    fn priced() -> Block {
+        use crate::attrs::InlineAttrs;
+        let bold = InlineAttrs {
+            bold: true,
+            ..Default::default()
+        };
+        let mut b = Block::table_with_cells(
+            Table::new(2, true)
+                .with_align(1, Alignment::Right)
+                .with_widths(Some(&[600, 400])),
+            vec![
+                vec![Block::paragraph("Item"), Block::paragraph("Price")],
+                vec![
+                    Block::paragraph("").with_span("Ink", bold),
+                    Block::paragraph("12"),
+                ],
+            ],
+        );
+        b.id = BlockId(9);
+        b
+    }
+
+    const PRICED: &str = r#"{"id":9,"type":"table","header":true,"columns":[{"width":600},{"width":400,"align":"right"}],"rows":[[{"text":"Item"},{"text":"Price"}],[{"text":"Ink","runs":[{"len":3,"bold":true}]},{"text":"12"}]]}"#;
+
+    #[test]
+    fn a_table_reads_back_as_written() {
+        let d = Document::from_blocks(vec![priced()]);
+        let json = d.to_json();
+        assert_eq!(
+            json,
+            format!(r#"{{"format":"the-writer-document","version":3,"blocks":[{PRICED}]}}"#)
+        );
+        // The token the library looks for, and no separator in the file.
+        assert!(json.contains(r#""type":"table""#));
+        assert!(!json.contains("\\u001f") && !json.contains("\\u001e"));
+        let back = Document::from_json(&json).unwrap();
+        assert_eq!(back, d);
+        back.check_invariants().unwrap();
+        // A soft break, an empty cell, a text size, comments and every
+        // attribute of a run come back too.
+        let mut e = crate::EditorState::new(d);
+        let r = e.document().blocks()[0]
+            .cell_range(crate::table::Cell::new(1, 1))
+            .unwrap();
+        e.set_caret(crate::Position::new(0, r.end));
+        e.insert_soft_break();
+        e.insert_text("each");
+        e.set_selection(crate::Selection::new(
+            crate::Position::new(0, 0),
+            crate::Position::new(0, 9),
+        ));
+        e.add_comment("prices?", "Ann", 5).unwrap();
+        e.set_highlight(Some(Highlight::Yellow));
+        e.set_text_color(Some(Rgb::new(0x11, 0x22, 0x33)));
+        e.set_link("https://example.com");
+        e.set_caret(crate::Position::new(0, 1));
+        assert!(e.set_text_size(Some(14.0)));
+        let d = e.into_document();
+        let json = d.to_json();
+        assert!(json.contains(r#"{"text":"12\neach"}"#), "{json}");
+        assert!(json.contains(r#""size":14"#), "{json}");
+        let back = Document::from_json(&json).unwrap();
+        assert_eq!(back, d);
+        // A fragment of it reads back as written.
+        let f = Fragment::new(vec![priced()]);
+        assert_eq!(Fragment::from_json(&f.to_json()).unwrap(), f);
+        assert!(
+            f.to_json()
+                .starts_with(r#"{"format":"the-writer-fragment","version":3,"#)
+        );
+        // An empty table: every cell `{}`.
+        let empty = Document::from_blocks(vec![Block::table(2, 2, false)]);
+        assert!(
+            empty.to_json().contains(r#""columns":[{},{}],"rows":[[{},{}],[{},{}]]"#),
+            "{}",
+            empty.to_json()
+        );
+        assert_eq!(Document::from_json(&empty.to_json()).unwrap(), empty);
+    }
+
+    #[test]
+    fn a_table_without_widths_is_written_without_them_and_reads_back_without_them() {
+        let t = Block::table_with_cells(
+            Table::new(3, false).with_align(2, Alignment::Center),
+            vec![vec![
+                Block::paragraph("a"),
+                Block::paragraph("b"),
+                Block::paragraph("c"),
+            ]],
+        );
+        let d = Document::from_blocks(vec![t]);
+        let json = d.to_json();
+        assert!(
+            json.contains(r#""columns":[{},{},{"align":"center"}]"#),
+            "{json}"
+        );
+        assert!(!json.contains("width"), "{json}");
+        assert!(!json.contains("header"), "{json}");
+        let back = Document::from_json(&json).unwrap();
+        assert_eq!(back, d);
+        let table = back.blocks()[0].as_table().unwrap();
+        assert!(!table.widths_set());
+        assert_eq!(&*table.widths(), &[333, 333, 334]);
+        // And with widths, on every column.
+        let mut b = back.blocks()[0].clone();
+        b.set_column_widths(Some(&[200, 300, 500]));
+        let json = Document::from_blocks(vec![b]).to_json();
+        assert!(
+            json.contains(r#""columns":[{"width":200},{"width":300},{"width":500,"align":"center"}]"#),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn a_document_with_a_table_is_version_3_and_one_without_is_written_as_before() {
+        let version = |json: &str| {
+            let v: Value = serde_json::from_str(json).unwrap();
+            v["version"].as_u64().unwrap()
+        };
+        let text = Document::from_blocks(vec![Block::paragraph("a")]);
+        let image = Document::from_blocks(vec![Block::paragraph("a"), Block::image(harbour())]);
+        let table = Document::from_blocks(vec![Block::paragraph("a"), priced()]);
+        let both = Document::from_blocks(vec![Block::image(harbour()), priced()]);
+        assert_eq!(version(&text.to_json()), 1);
+        assert_eq!(version(&image.to_json()), 2);
+        assert_eq!(version(&table.to_json()), 3);
+        assert_eq!(version(&both.to_json()), 3);
+        assert_eq!(version(&text.to_fragment().to_json()), 1);
+        assert_eq!(version(&image.to_fragment().to_json()), 2);
+        assert_eq!(version(&table.to_fragment().to_json()), 3);
+        // A document without a table is written byte for byte as before.
+        assert_eq!(
+            text.to_json(),
+            r#"{"format":"the-writer-document","version":1,"blocks":[{"id":1,"text":"a"}]}"#
+        );
+        // A fragment of the text alone is version 1 again, and so is the
+        // document once the table is gone.
+        assert_eq!(version(&table.block_fragment(0..1).to_json()), 1);
+        let mut e = crate::EditorState::new(table);
+        e.select_all();
+        e.delete_selection();
+        assert_eq!(version(&e.document().to_json()), 1);
+    }
+
+    #[test]
+    fn an_older_reader_refuses_version_3() {
+        let with: Value =
+            serde_json::from_str(&Document::from_blocks(vec![priced()]).to_json()).unwrap();
+        // The reader as it was while the newest version was 2 (images, no
+        // tables), and before that 1.
+        for newest in [1, 2] {
+            assert_eq!(
+                header_read_by(&with, DOCUMENT_FORMAT, newest).err(),
+                Some(LoadError::UnsupportedVersion(3))
+            );
+            assert_eq!(
+                header_read_by(&with, FRAGMENT_FORMAT, newest).err(),
+                Some(LoadError::UnsupportedVersion(3))
+            );
+        }
+        assert_eq!(
+            LoadError::UnsupportedVersion(3).to_string(),
+            "document format version 3 is newer than this app supports"
+        );
+        // It still takes every document without a table this build writes.
+        let image: Value = serde_json::from_str(&document_of(HARBOUR_BLOCK)).unwrap();
+        assert!(header_read_by(&image, DOCUMENT_FORMAT, 2).is_ok());
+        // This build reads it.
+        assert!(header(&with, DOCUMENT_FORMAT).is_ok());
+        let d = Document::from_json(&with.to_string()).unwrap();
+        assert!(d.blocks()[0].is_table());
+    }
+
+    #[test]
+    fn reading_a_damaged_table_keeps_the_text_of_every_cell() {
+        let read = |block: &str| {
+            let d = Document::from_json(&format!(r#"{{"version":3,"blocks":[{block}]}}"#))
+                .unwrap_or_else(|e| panic!("{block}: {e}"));
+            d.check_invariants().unwrap_or_else(|e| panic!("{block}: {e}"));
+            let b = d.blocks()[0].clone();
+            assert!(b.is_table(), "{block}");
+            // What is read is written back as read.
+            assert_eq!(Document::from_json(&d.to_json()).unwrap(), d);
+            b
+        };
+        let grid = |b: &Block| -> Vec<Vec<String>> {
+            let mut out: Vec<Vec<String>> = Vec::new();
+            for (cell, range) in b.cells() {
+                if cell.column == 0 {
+                    out.push(Vec::new());
+                }
+                out.last_mut().unwrap().push(b.text()[range].to_string());
+            }
+            out
+        };
+        let rows = |r: &[&[&str]]| -> Vec<Vec<String>> {
+            r.iter()
+                .map(|r| r.iter().map(|s| s.to_string()).collect())
+                .collect()
+        };
+        // Short rows are padded with empty cells.
+        let b = read(r#"{"type":"table","columns":[{},{},{}],"rows":[["a"],["b","c"],["d","e","f"]]}"#);
+        assert_eq!(grid(&b), rows(&[&["a", "", ""], &["b", "c", ""], &["d", "e", "f"]]));
+        // Long rows: the extra cells' text joined to the last cell.
+        let b = read(r#"{"type":"table","columns":[{},{}],"rows":[["a","b","c","d"],["e"]]}"#);
+        assert_eq!(grid(&b), rows(&[&["a", "b c d"], &["e", ""]]));
+        // Columns missing: as many as the longest row, no widths.
+        let b = read(r#"{"type":"table","rows":[["a"],["b","c","d"]]}"#);
+        assert_eq!(grid(&b), rows(&[&["a", "", ""], &["b", "c", "d"]]));
+        assert!(!b.as_table().unwrap().widths_set());
+        // Rows missing: one row of empty cells.
+        let b = read(r#"{"type":"table","columns":[{},{}]}"#);
+        assert_eq!(grid(&b), rows(&[&["", ""]]));
+        let b = read(r#"{"type":"table"}"#);
+        assert_eq!(grid(&b), rows(&[&[""]]));
+        // Widths on some columns only: the others an equal share, then
+        // everything scaled to a whole.
+        let b = read(r#"{"type":"table","columns":[{"width":500},{},{}],"rows":[["a","b","c"]]}"#);
+        let t = b.as_table().unwrap();
+        assert!(t.widths_set());
+        let w = t.widths();
+        assert_eq!(w.iter().map(|&w| w as u32).sum::<u32>(), 1000);
+        // 500 and two equal shares of 333 make 1166, scaled to 1000; the
+        // rounding's remainder goes to the last column.
+        assert_eq!(&*w, &[428, 285, 287]);
+        // Widths not summing to 1000, below the minimum, not numbers.
+        let b = read(r#"{"type":"table","columns":[{"width":100},{"width":300}],"rows":[["a","b"]]}"#);
+        assert_eq!(&*b.as_table().unwrap().widths(), &[250, 750]);
+        let b = read(r#"{"type":"table","columns":[{"width":1},{"width":9000}],"rows":[["a","b"]]}"#);
+        assert_eq!(&*b.as_table().unwrap().widths(), &[25, 975]);
+        let b = read(r#"{"type":"table","columns":[{"width":"x"},{"width":-3}],"rows":[["a","b"]]}"#);
+        assert_eq!(&*b.as_table().unwrap().widths(), &[500, 500]);
+        // More than 20 columns: the text of the rest joined into the 20th.
+        let cells: Vec<String> = (1..=23).map(|i| format!("\"c{i}\"")).collect();
+        let b = read(&format!(r#"{{"type":"table","rows":[[{}]]}}"#, cells.join(",")));
+        assert_eq!(b.column_count(), MAX_COLUMNS);
+        assert_eq!(grid(&b)[0][19], "c20 c21 c22 c23");
+        let columns = vec!["{}"; 25].join(",");
+        let b = read(&format!(r#"{{"type":"table","columns":[{columns}],"rows":[["a"]]}}"#));
+        assert_eq!(b.column_count(), MAX_COLUMNS);
+        // A cell as a string, one that is nothing, runs that do not fit, a
+        // separator and a tab in a cell's text, justify on a column, and a
+        // block-level alignment, indent and text that a table cannot have.
+        let b = read(
+            r#"{"type":"table","align":"right","indent":2,"text":"stray","runs":[{"len":5,"bold":true}],
+                "columns":[{"align":"justify"},{"align":"center"}],
+                "rows":[["plain",7],[{"text":"x\u001fy\u001ez\tw","runs":[{"len":99,"italic":true}]},null]]}"#,
+        );
+        assert_eq!(grid(&b), rows(&[&["plain", ""], &["xyz w", ""]]));
+        assert_eq!(b.alignment(), Alignment::Left);
+        assert_eq!(b.indent(), 0);
+        let t = b.as_table().unwrap();
+        assert_eq!(t.aligns(), &[Alignment::Left, Alignment::Center]);
+        // More rows than a table may get from the writer are kept.
+        let many: Vec<&str> = vec![r#"["r"]"#; crate::table::MAX_ROWS + 5];
+        let b = read(&format!(r#"{{"type":"table","rows":[{}]}}"#, many.join(",")));
+        assert_eq!(b.row_count(), crate::table::MAX_ROWS + 5);
+        // A table in a fragment is read the same way.
+        let f = Fragment::from_json(r#"{"version":3,"blocks":[{"type":"table","rows":[["a","b"],["c"]]}]}"#)
+            .unwrap();
+        assert_eq!(grid(&f.blocks()[0]), rows(&[&["a", "b"], &["c", ""]]));
     }
 }

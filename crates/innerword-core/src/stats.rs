@@ -29,10 +29,15 @@ pub struct Stats {
 
 impl Stats {
     /// Statistics of a single piece of text (counted as one paragraph if it
-    /// has non-whitespace content).
+    /// has non-whitespace content). The separators of a table's text are
+    /// not characters, and no word runs across one: a table counts its
+    /// cells' text, as one paragraph.
     pub fn of_text(text: &str) -> Stats {
         let mut s = Stats::default();
         for g in text.graphemes(true) {
+            if g.chars().all(crate::table::is_separator) {
+                continue;
+            }
             s.characters += 1;
             if !g.chars().all(char::is_whitespace) {
                 s.characters_no_spaces += 1;

@@ -7,6 +7,7 @@ use std::ops::Range;
 use crate::attrs::{CommentId, InlineAttrs};
 use crate::runs::{self, Run};
 use crate::settings::PageSetup;
+use crate::table::{self, Table};
 use crate::text::{self, CharFix};
 
 /// Stable identifier of a block, unique within its document.
@@ -361,6 +362,15 @@ pub enum BlockKind {
     /// empty, and so are its indent and its text size; its alignment is
     /// left, centre or right.
     Image(Image),
+    /// A table: a grid of cells in the column of text. Its text holds every
+    /// cell in reading order, cells of a row separated by
+    /// [`CELL_END`](crate::table::CELL_END), rows by
+    /// [`ROW_END`](crate::table::ROW_END); its runs are the cells'
+    /// formatting. It has no alignment of its own (each column has one)
+    /// and no indent; its text size is the size of every cell. It stands
+    /// apart ([`BlockKind::stands_apart`]): never merged, split or sliced
+    /// across cells. See [`table`](crate::table).
+    Table(Table),
 }
 
 impl BlockKind {
@@ -437,7 +447,7 @@ impl BlockKind {
 
     /// A short stable name (`"paragraph"`, `"heading"`, `"bullet"`,
     /// `"numbered"`, `"todo"`, `"quote"`, `"code"`, `"divider"`,
-    /// `"page_break"`, `"image"`), used in the serialised format.
+    /// `"page_break"`, `"image"`, `"table"`), used in the serialised format.
     pub fn name(&self) -> &'static str {
         match self {
             BlockKind::Paragraph => "paragraph",
@@ -450,6 +460,7 @@ impl BlockKind {
             BlockKind::Divider => "divider",
             BlockKind::PageBreak => "page_break",
             BlockKind::Image(_) => "image",
+            BlockKind::Table(_) => "table",
         }
     }
 
@@ -459,6 +470,7 @@ impl BlockKind {
         match self {
             BlockKind::Heading { level } => BlockKind::heading(level),
             BlockKind::Image(image) => BlockKind::Image(image.sanitized()),
+            BlockKind::Table(table) => BlockKind::Table(table.sanitized()),
             BlockKind::CodeBlock { language } => BlockKind::CodeBlock {
                 language: language
                     .map(|l| l.trim().to_string())
@@ -568,8 +580,12 @@ impl Default for Block {
 }
 
 impl Block {
-    /// An empty block of the given kind.
+    /// An empty block of the given kind. A table has one row of empty
+    /// cells.
     pub fn new(kind: BlockKind) -> Block {
+        if let BlockKind::Table(table) = kind {
+            return Block::table_with_cells(table, Vec::new());
+        }
         Block {
             id: BlockId::UNASSIGNED,
             revision: 0,
@@ -616,6 +632,7 @@ impl Block {
     pub fn with_alignment(mut self, alignment: Alignment) -> Block {
         self.alignment = alignment;
         self.hold_image_invariants();
+        self.hold_table_invariants();
         self
     }
 
@@ -624,6 +641,7 @@ impl Block {
     pub fn with_indent(mut self, indent: u8) -> Block {
         self.indent = indent.min(MAX_INDENT);
         self.hold_image_invariants();
+        self.hold_table_invariants();
         self
     }
 
@@ -685,9 +703,12 @@ impl Block {
         self.text.len()
     }
 
-    /// Whether the text is empty.
+    /// Whether the block is empty: its text is empty and it is not a
+    /// table. A table is never an empty block, not even a table of one
+    /// empty cell (whose text is empty too): [`Block::has_text`] asks
+    /// whether its cells hold anything.
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty()
+        self.text.is_empty() && !self.kind.is_table()
     }
 
     /// Whether this is a void block (divider, page break, image).
@@ -749,7 +770,8 @@ impl Block {
         text::utf16_to_utf8(&self.text, offset16)
     }
 
-    /// The hard line (between `\n`s) containing `offset`.
+    /// The hard line (between `\n`s, and in a table between the edges of
+    /// its cell) containing `offset`.
     pub fn line_range(&self, offset: usize) -> Range<usize> {
         text::line_start(&self.text, offset)..text::line_end(&self.text, offset)
     }
@@ -775,8 +797,13 @@ impl Block {
 
     /// Changes the kind, keeping text; void kinds drop the text, code blocks
     /// drop formatting, an image also drops the indent and the text size
-    /// and is flush left where the block was justified.
+    /// and is flush left where the block was justified. A table's kind
+    /// never changes and no block becomes a table: to or from a table this
+    /// does nothing.
     pub(crate) fn set_kind(&mut self, kind: BlockKind) {
+        if self.kind.is_table() || kind.is_table() {
+            return;
+        }
         self.kind = kind.sanitized();
         if self.kind.is_void() {
             self.text.clear();
@@ -794,26 +821,45 @@ impl Block {
     pub(crate) fn set_alignment(&mut self, a: Alignment) {
         self.alignment = a;
         self.hold_image_invariants();
+        self.hold_table_invariants();
         self.mark_dirty();
     }
 
     pub(crate) fn set_indent(&mut self, indent: u8) {
         self.indent = indent.min(MAX_INDENT);
         self.hold_image_invariants();
+        self.hold_table_invariants();
         self.mark_dirty();
     }
 
     pub(crate) fn set_text_size(&mut self, size: Option<f32>) {
         self.text_size = sanitize_text_size(size);
         self.hold_image_invariants();
+        self.hold_table_invariants();
         self.mark_dirty();
     }
 
     /// Inserts already-normalised `text` with `attrs` at a char boundary.
+    /// In a table a tab becomes a space and a separator is dropped: an
+    /// insertion never changes the shape of a table.
     pub(crate) fn insert(&mut self, offset: usize, text: &str, attrs: &InlineAttrs) {
         if text.is_empty() || self.kind.is_void() {
             return;
         }
+        let cleaned;
+        let text = if self.kind.is_table() && text.chars().any(|c| c == '\t' || table::is_separator(c)) {
+            cleaned = text
+                .chars()
+                .filter(|c| !table::is_separator(*c))
+                .map(|c| if c == '\t' { ' ' } else { c })
+                .collect::<String>();
+            if cleaned.is_empty() {
+                return;
+            }
+            cleaned.as_str()
+        } else {
+            text
+        };
         let offset = text::floor_char_boundary(&self.text, offset);
         self.text.insert_str(offset, text);
         if self.kind.is_code() {
@@ -830,8 +876,28 @@ impl Block {
     }
 
     /// Inserts the text and runs of `content` (another block's content) at `offset`.
+    ///
+    /// The content of a table is never inserted into a block (the engine
+    /// asks [`BlockKind::stands_apart`] first; a debug build asserts it):
+    /// were it ever, it would go in as running text, its cells separated
+    /// by spaces. Into a table a tab of the content becomes a space.
     pub(crate) fn insert_content(&mut self, offset: usize, content: &Block) {
         if content.text.is_empty() || self.kind.is_void() {
+            return;
+        }
+        debug_assert!(
+            !content.kind.is_table(),
+            "the content of a table inserted into a block"
+        );
+        if content.kind.is_table() {
+            let running = content.as_running_text();
+            self.insert_content(offset, &running);
+            return;
+        }
+        if self.kind.is_table() && content.text.contains('\t') {
+            let mut c = content.clone();
+            c.text = c.text.replace('\t', " ");
+            self.insert_content(offset, &c);
             return;
         }
         let offset = text::floor_char_boundary(&self.text, offset);
@@ -852,11 +918,18 @@ impl Block {
         self.mark_dirty();
     }
 
-    /// Removes the bytes in `range` (clamped, char boundaries).
+    /// Removes the bytes in `range` (clamped, char boundaries). In a table
+    /// it removes the text of the cells the range covers and keeps every
+    /// separator in it: this is the chokepoint every deletion goes
+    /// through, so no deletion merges two cells.
     pub(crate) fn remove(&mut self, range: Range<usize>) {
         let s = text::floor_char_boundary(&self.text, range.start);
         let e = text::floor_char_boundary(&self.text, range.end);
         if s >= e {
+            return;
+        }
+        if self.kind.is_table() {
+            self.remove_in_table(s, e);
             return;
         }
         self.text.replace_range(s..e, "");
@@ -869,9 +942,23 @@ impl Block {
     /// takes the attributes of the old char at the same index, so a case
     /// change or a same-length correction keeps per-character formatting;
     /// otherwise the whole replacement takes `fallback`.
-    pub(crate) fn replace_text(&mut self, range: Range<usize>, rep: &str, fallback: &InlineAttrs) {
+    ///
+    /// **Replacing text never moves text between cells**: in a table, a
+    /// range that crosses a cell edge is replaced cell by cell when `rep`
+    /// lines up with the old text character for character, and otherwise
+    /// not at all (`Block::replace_across_cells`). Returns false exactly
+    /// then, with nothing changed.
+    pub(crate) fn replace_text(
+        &mut self,
+        range: Range<usize>,
+        rep: &str,
+        fallback: &InlineAttrs,
+    ) -> bool {
         let s = text::floor_char_boundary(&self.text, range.start);
         let e = text::floor_char_boundary(&self.text, range.end).max(s);
+        if self.kind.is_table() && self.text[s..e].chars().any(table::is_separator) {
+            return self.replace_across_cells(s, e, rep);
+        }
         let old = &self.text[s..e];
         if !old.is_empty() && old.chars().count() == rep.chars().count() {
             let mut piece = Block::new(BlockKind::Paragraph);
@@ -895,11 +982,21 @@ impl Block {
             self.insert(s, rep, fallback);
         }
         self.mark_dirty();
+        true
     }
 
     /// Splits at `offset`: `self` keeps the head (and its id), the returned
     /// block holds the tail with the same kind and properties and no id.
+    ///
+    /// A table is never split (the engine asks
+    /// [`BlockKind::stands_apart`] first; a debug build asserts it): were
+    /// it ever, it would stay whole and an empty paragraph would be the
+    /// tail.
     pub(crate) fn split_off(&mut self, offset: usize) -> Block {
+        debug_assert!(!self.kind.is_table(), "a table split");
+        if self.kind.is_table() {
+            return Block::new(BlockKind::Paragraph);
+        }
         let o = text::floor_char_boundary(&self.text, offset);
         let tail_text = self.text.split_off(o);
         let tail_runs = runs::slice(&self.runs, o..o + tail_text.len());
@@ -918,16 +1015,39 @@ impl Block {
     }
 
     /// Appends the content of `other` (kind and properties of `self` stay).
+    /// Nothing is appended to a table or appends a table (the engine asks
+    /// [`BlockKind::stands_apart`] first; a debug build asserts it).
     pub(crate) fn append(&mut self, other: &Block) {
+        debug_assert!(
+            !self.kind.is_table() && !other.kind.is_table(),
+            "a table merged with a block"
+        );
         let at = self.text.len();
         self.insert_content(at, other);
     }
 
     /// A copy of the content in `range` with the same kind and properties
     /// and no id.
+    ///
+    /// A table is sliced only inside one cell, which gives a paragraph of
+    /// that cell's text (a debug build asserts it; were it ever asked for
+    /// more, it would give the range as running text in a paragraph).
     pub(crate) fn slice(&self, range: Range<usize>) -> Block {
         let s = text::floor_char_boundary(&self.text, range.start);
         let e = text::floor_char_boundary(&self.text, range.end).max(s);
+        if self.kind.is_table() {
+            let in_one_cell = !self.text[s..e].chars().any(table::is_separator);
+            debug_assert!(in_one_cell, "a table sliced across cells");
+            let mut b = Block::new(BlockKind::Paragraph);
+            b.text_size = self.text_size;
+            b.text = if in_one_cell {
+                self.text[s..e].to_string()
+            } else {
+                self.as_running_text().text[s..e].to_string()
+            };
+            b.runs = runs::slice(&self.runs, s..e);
+            return b;
+        }
         Block {
             id: BlockId::UNASSIGNED,
             revision: 0,
@@ -941,11 +1061,19 @@ impl Block {
     }
 
     /// Applies `f` to the attributes of `range`. Code blocks only accept
-    /// changes to comment anchors.
-    pub(crate) fn apply_attrs(&mut self, range: Range<usize>, f: impl FnMut(&mut InlineAttrs)) {
+    /// changes to comment anchors. In a table only the cells' text is
+    /// changed, never a separator.
+    pub(crate) fn apply_attrs(&mut self, range: Range<usize>, mut f: impl FnMut(&mut InlineAttrs)) {
         let s = text::floor_char_boundary(&self.text, range.start);
         let e = text::floor_char_boundary(&self.text, range.end);
         if s >= e {
+            return;
+        }
+        if self.kind.is_table() {
+            for piece in self.cell_pieces(s..e) {
+                runs::apply(&mut self.runs, piece, &mut f);
+            }
+            self.mark_dirty();
             return;
         }
         runs::apply(&mut self.runs, s..e, f);
@@ -994,6 +1122,10 @@ impl Block {
         self.kind = self.kind.clone().sanitized();
         self.indent = self.indent.min(MAX_INDENT);
         self.text_size = sanitize_text_size(self.text_size);
+        if self.kind.is_table() {
+            self.repair_table();
+            return None;
+        }
         // A block the app wrote itself needs no rebuilding, and going
         // through its text character by character is most of what reading
         // a book costs: see `needs_rebuild`.
@@ -1026,7 +1158,9 @@ impl Block {
 
     /// Checks the block invariants.
     pub(crate) fn check(&self) -> Result<(), String> {
-        if !text::is_normalized(&self.text) {
+        if self.kind.is_table() {
+            self.check_table()?;
+        } else if !text::is_normalized(&self.text) {
             return Err(format!(
                 "block {}: text contains control characters",
                 self.id
@@ -1133,6 +1267,32 @@ pub(crate) fn needs_rebuild(text: &str, runs: &[Run]) -> bool {
 /// and makes the runs cover the text exactly, each character taking the
 /// attributes of the run containing its first byte.
 pub(crate) fn rebuild(text: &str, src_runs: &[Run]) -> (String, Vec<Run>) {
+    rebuild_keeping(text, src_runs, false)
+}
+
+/// [`needs_rebuild`] for a table's text, in which the two separators are
+/// kept.
+pub(crate) fn needs_rebuild_table(text: &str, runs: &[Run]) -> bool {
+    let mut end = 0usize;
+    for run in runs {
+        end = match end.checked_add(run.len) {
+            Some(end) if end <= text.len() && text.is_char_boundary(end) => end,
+            _ => return true,
+        };
+    }
+    end != text.len()
+        || !text
+            .chars()
+            .all(|c| table::is_separator(c) || matches!(text::normalize_char(c), CharFix::Keep))
+}
+
+/// [`rebuild`] for a table's text: the two separators are kept, everything
+/// else is rebuilt as text is.
+pub(crate) fn rebuild_table_text(text: &str, src_runs: &[Run]) -> (String, Vec<Run>) {
+    rebuild_keeping(text, src_runs, true)
+}
+
+fn rebuild_keeping(text: &str, src_runs: &[Run], separators: bool) -> (String, Vec<Run>) {
     let mut out = String::with_capacity(text.len());
     let mut out_runs: Vec<Run> = Vec::new();
     // Cursor over source runs by byte position.
@@ -1157,6 +1317,7 @@ pub(crate) fn rebuild(text: &str, src_runs: &[Run]) -> (String, Vec<Run>) {
     let mut chars = text.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
         let piece: Option<char> = match text::normalize_char(c) {
+            _ if separators && table::is_separator(c) => Some(c),
             CharFix::Keep => Some(c),
             CharFix::Drop => None,
             CharFix::Newline => {

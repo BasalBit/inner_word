@@ -102,12 +102,20 @@ impl EditorState {
     /// `\n`, formatting dropped); converting a code block to another kind
     /// makes one block per line. Void kinds are rejected (use
     /// [`EditorState::insert_divider`] / [`EditorState::insert_page_break`]).
+    /// A table among the touched blocks stays as it is and ends a run that
+    /// becomes one code block.
     pub fn set_block_kind(&mut self, kind: BlockKind) -> bool {
         let kind = kind.sanitized();
         if kind.is_void() {
             return false;
         }
-        let targets = self.touched_text_blocks();
+        // A table is never turned into another kind: it has no say in
+        // whether the others toggle.
+        let targets: Vec<usize> = self
+            .touched_text_blocks()
+            .into_iter()
+            .filter(|&i| !self.doc.blocks[i].kind.is_table())
+            .collect();
         if targets.is_empty() {
             return false;
         }
@@ -149,7 +157,10 @@ impl EditorState {
         let mut code_run_open = false;
         for j in range.clone() {
             let b = &self.doc.blocks[j];
-            if b.is_void() {
+            if b.kind.stands_apart() {
+                // A void block or a table stays as it is and ends a run of
+                // blocks becoming one code block: a table is never turned
+                // into another kind, nor merged into a code block.
                 segs.push((j, 0, range.start + out.len(), 0));
                 out.push(b.clone());
                 code_run_open = false;

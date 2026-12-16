@@ -14,6 +14,16 @@
 //! multi-line text. Dividers, page breaks and images are *void* blocks:
 //! they have no text and a single caret position, offset 0.
 //!
+//! A table is one block too ([`BlockKind::Table`], a [`Table`]): its text
+//! holds every cell in reading order with two separators between them
+//! that only [`table`] writes, its runs the cells' formatting. Read as one
+//! string it is its flat text ([`Block::flat_text`]: a tab between cells,
+//! a line break between rows). A table stands apart
+//! ([`BlockKind::stands_apart`]): it is never merged with a neighbour,
+//! split, or sliced across cells, and removing or replacing text never
+//! changes its shape. A document that holds a table is written as format
+//! version 3.
+//!
 //! An image is a block on a line of its own ([`BlockKind::Image`], an
 //! [`Image`]): the name of its stored bytes ([`ImageId`], made from the
 //! bytes by whoever stores them; this crate never sees them), their pixel
@@ -213,6 +223,7 @@ mod search;
 pub mod serial;
 mod settings;
 mod stats;
+pub mod table;
 pub mod text;
 
 pub use attrs::{CommentId, Highlight, InlineAttrs, InlineStyle, Rgb};
@@ -237,3 +248,4 @@ pub use settings::{
     PaperSize, SpellingLanguage, Typography,
 };
 pub use stats::{Stats, WORDS_PER_MINUTE};
+pub use table::{Cell, CellRect, Table};

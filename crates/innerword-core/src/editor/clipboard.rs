@@ -11,14 +11,14 @@ use super::{EditorState, inherited_attrs};
 
 /// Joins two neighbouring blocks if possible. A non-void block with text
 /// absorbs the other's text (keeping its own id and kind); an empty non-void
-/// block gives way to the other block (which takes over its id); void blocks
-/// never merge.
+/// block gives way to the other block (which takes over its id); blocks
+/// that stand apart (void blocks, tables) never merge.
 fn join(a: Block, b: Block) -> Vec<Block> {
-    if a.is_void() || b.is_void() {
-        if !a.is_void() && a.is_empty() {
+    if a.kind.stands_apart() || b.kind.stands_apart() {
+        if !a.kind.stands_apart() && a.is_empty() {
             return vec![b];
         }
-        if !b.is_void() && b.is_empty() {
+        if !b.kind.stands_apart() && b.is_empty() {
             return vec![a];
         }
         return vec![a, b];
@@ -76,7 +76,11 @@ impl EditorState {
     ///   it is empty, then it takes the fragment block's kind); the last
     ///   fragment block joins the tail (the joined block takes the fragment
     ///   block's kind unless that block is empty); blocks in between are
-    ///   inserted whole. Void blocks never merge.
+    ///   inserted whole. Void blocks and tables never merge: a fragment
+    ///   that is one table goes in as a block of its own.
+    /// - Into a table: the fragment goes into the caret's cell as running
+    ///   text (several blocks joined by line breaks, a table's cells by
+    ///   spaces; void blocks left out), formatting kept.
     ///
     /// Comment anchors in the fragment are dropped. The caret ends after the
     /// pasted content.
@@ -95,6 +99,21 @@ impl EditorState {
         let pos = self.leave_void(self.selection.head);
         self.pending = None;
         let target = &self.doc.blocks[pos.block];
+        if target.kind.is_table() {
+            let mut running = Block::new(crate::block::BlockKind::Paragraph);
+            for b in blocks.iter().filter(|b| !b.is_void()) {
+                if !running.text.is_empty() {
+                    let at = running.len();
+                    running.insert(at, "\n", &crate::attrs::InlineAttrs::default());
+                }
+                running.append(&b.as_running_text());
+            }
+            let before = target.len();
+            self.update_block(pos.block, |b| b.insert_content(pos.offset, &running));
+            let after = self.doc.blocks[pos.block].len();
+            self.caret_to(Position::new(pos.block, pos.offset + after - before));
+            return;
+        }
         if target.kind.is_code() {
             let text = fragment.to_plain_text();
             let attrs = inherited_attrs(target, pos.offset);
@@ -102,7 +121,7 @@ impl EditorState {
             self.caret_to(p);
             return;
         }
-        if blocks.len() == 1 && !blocks[0].is_void() {
+        if blocks.len() == 1 && !blocks[0].kind.stands_apart() {
             let f = &blocks[0];
             let len = f.len();
             self.update_block(pos.block, |b| b.insert_content(pos.offset, f));
@@ -124,7 +143,7 @@ impl EditorState {
             out.pop().expect("joined block")
         };
         let caret_rel;
-        if last.is_void() {
+        if last.kind.stands_apart() {
             out.push(last);
             out.push(right);
             caret_rel = (out.len() - 1, 0);
@@ -145,7 +164,7 @@ impl EditorState {
             && let Some(b) = out
                 .iter_mut()
                 .rev()
-                .find(|b| !b.is_void() && b.id == BlockId::UNASSIGNED)
+                .find(|b| !b.kind.stands_apart() && b.id == BlockId::UNASSIGNED)
         {
             b.id = target_id;
         }

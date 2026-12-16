@@ -630,6 +630,11 @@ impl Draft {
                 .all(|(text, attrs)| !attrs.code && text.chars().all(char::is_whitespace))
     }
 
+    /// Whether the block holds no character at all.
+    fn is_empty(&self) -> bool {
+        self.spans.iter().all(|(text, _)| text.is_empty())
+    }
+
     /// The finished block, or `None` for a paragraph that ended up with
     /// nothing in it. `opening` says that the block opens the text.
     fn finish(mut self, options: &MarkdownImportOptions, opening: bool) -> Option<Block> {
@@ -1190,6 +1195,12 @@ struct Grid {
     offset: usize,
     /// A cell is being read.
     in_cell: bool,
+    /// How many warnings and image problems there were before the table:
+    /// a table that turns out to be past the limits at its end is kept as
+    /// text, which says nothing about what its cells held (as a table in a
+    /// list says nothing), so what they said is taken back.
+    warnings: usize,
+    problems: usize,
 }
 
 impl<'a> Importer<'a> {
@@ -1901,13 +1912,6 @@ impl<'a> Importer<'a> {
         };
         self.close_inline();
         let cells = self.drafts.split_off(grid.start);
-        if text.columns.len() > MAX_COLUMNS || grid.rows.len() > MAX_ROWS {
-            self.warn(ImportWarningKind::Table, grid.offset);
-            let block = self.start_block(BlockKind::code());
-            self.drafts[block].push(&text.render(), InlineAttrs::default());
-            self.close_inline();
-            return;
-        }
         let mut cells = cells.into_iter();
         let mut rows: Vec<Vec<Draft>> = grid
             .rows
@@ -1915,12 +1919,24 @@ impl<'a> Importer<'a> {
             .map(|n| cells.by_ref().take(*n).collect())
             .collect();
         // A head row with nothing in it is how Markdown says that the
-        // table has no header.
+        // table has no header. Nothing: a cell of white space (the
+        // exporter writes one as character references) is a cell of the
+        // header.
         let empty_head = rows
             .first()
-            .is_some_and(|row| row.iter().all(Draft::is_blank));
+            .is_some_and(|row| row.iter().all(Draft::is_empty));
         if empty_head {
             rows.remove(0);
+        }
+        // The limits count the rows the table would have: not an empty head.
+        if text.columns.len() > MAX_COLUMNS || rows.len() > MAX_ROWS {
+            self.warnings.truncate(grid.warnings);
+            self.problems.truncate(grid.problems);
+            self.warn(ImportWarningKind::Table, grid.offset);
+            let block = self.start_block(BlockKind::code());
+            self.drafts[block].push(&text.render(), InlineAttrs::default());
+            self.close_inline();
+            return;
         }
         let mut table = DocumentTable::new(text.columns.len(), !empty_head);
         for (column, alignment) in text.columns.iter().enumerate() {
@@ -2068,6 +2084,8 @@ impl<'a> Importer<'a> {
                     rows: Vec::new(),
                     offset,
                     in_cell: false,
+                    warnings: self.warnings.len(),
+                    problems: self.problems.len(),
                 });
                 self.table = Some(Table {
                     columns,

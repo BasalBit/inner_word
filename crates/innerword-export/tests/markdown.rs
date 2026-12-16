@@ -551,8 +551,24 @@ fn expected_table(block: &Block, table: &Table, options: &MarkdownOptions, depth
     }
     let mut header = table.header();
     if header && rows[0].iter().all(Vec::is_empty) {
-        header = false;
-        rows.remove(0);
+        // A header of white space is written as its no-break spaces, one
+        // at least in a cell that has any.
+        let texts: Vec<String> = block
+            .cells()
+            .filter(|(cell, _)| cell.row == 0)
+            .map(|(cell, _)| block.cell_content(cell).expect("a cell").text().to_string())
+            .collect();
+        if texts.iter().all(String::is_empty) {
+            header = false;
+            rows.remove(0);
+        } else {
+            for (cell, text) in rows[0].iter_mut().zip(&texts) {
+                let spaces = text.chars().filter(|c| *c == '\u{a0}').count();
+                if !text.is_empty() {
+                    *cell = vec![('\u{a0}', Style::default()); spaces.max(1)];
+                }
+            }
+        }
     }
     let mut text: Vec<(char, Style)> = Vec::new();
     for (r, row) in rows.into_iter().enumerate() {
@@ -3552,6 +3568,24 @@ fn random_tables_round_trip() {
                     .map(|_| {
                         let mut cell = Block::new(BlockKind::Paragraph);
                         for _ in 0..rng.below(4) {
+                            // Now and then a link whose text is its own
+                            // address (an autolink), with a pipe or not.
+                            if rng.chance(10) {
+                                let url = rng.pick(&[
+                                    "https://example.com/a|b",
+                                    "mailto:a|b@example.com",
+                                    "https://example.com/x",
+                                    "https://fonts.example/css?family=A|B+C",
+                                ]);
+                                cell = cell.with_span(
+                                    url,
+                                    InlineAttrs {
+                                        link: Some(url.to_string()),
+                                        ..InlineAttrs::default()
+                                    },
+                                );
+                                continue;
+                            }
                             let n = 1 + rng.below(4);
                             let text = random_text(&mut rng, n);
                             let attrs = random_attrs(&mut rng);

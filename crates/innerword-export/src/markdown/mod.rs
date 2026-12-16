@@ -71,7 +71,7 @@ use crate::{ExportAsset, ExportSource, PartTitles};
 use escape::{
     TextContext, escape_line, escape_line_in, file_path_in_link, image_alt, image_destination,
 };
-use inline::{Anchor, render_inline};
+use inline::{Anchor, render_inline, render_table_cell};
 
 /// What happens to comment threads in Markdown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -640,7 +640,12 @@ impl<'a, 'p> Writer<'a, 'p> {
         let none = Vec::new();
         let anchors = self.inline_anchors.get(&index).unwrap_or(&none);
         let mut rows: Vec<Vec<String>> = Vec::new();
+        // The texts of the header's cells, for a header of white space.
+        let mut head_texts: Vec<String> = Vec::new();
         for (cell, range, content) in table_cells(block) {
+            if cell.row == 0 && table.header() {
+                head_texts.push(content.text().to_string());
+            }
             if cell.column == 0 {
                 rows.push(Vec::with_capacity(table.columns()));
             }
@@ -654,7 +659,7 @@ impl<'a, 'p> Writer<'a, 'p> {
                     raw: a.raw.clone(),
                 })
                 .collect();
-            let text = render_inline(&content, &inside, self.options, false);
+            let text = render_table_cell(&content, &inside, self.options);
             if let Some(row) = rows.last_mut() {
                 row.push(table_cell(&text));
             }
@@ -681,7 +686,21 @@ impl<'a, 'p> Writer<'a, 'p> {
         let mut lines: Vec<String> = Vec::with_capacity(rows.len() + 2);
         let mut rows = rows.into_iter();
         let head = if table.header() {
-            rows.next().unwrap_or_default()
+            let mut head = rows.next().unwrap_or_default();
+            // A header whose cells hold white space only would be written
+            // empty (a cell is trimmed), and an empty header row is read
+            // as no header: a cell with white space is written as its
+            // no-break spaces (one at least), as references, which a
+            // parser and the importer keep. The rest of its white space is
+            // lost, as it is in any cell.
+            if head.iter().all(String::is_empty) && head_texts.iter().any(|t| !t.is_empty()) {
+                for (cell, text) in head.iter_mut().zip(&head_texts) {
+                    if !text.is_empty() {
+                        *cell = "&nbsp;".repeat(no_break_spaces(text).max(1));
+                    }
+                }
+            }
+            head
         } else {
             vec![String::new(); table.columns()]
         };
@@ -796,6 +815,11 @@ impl<'a, 'p> Writer<'a, 'p> {
         self.push_other(text);
         self.last_list.truncate(depth);
     }
+}
+
+/// How many no-break spaces a text has.
+fn no_break_spaces(text: &str) -> usize {
+    text.chars().filter(|c| *c == '\u{a0}').count()
 }
 
 /// The text of one table cell as it stands between two pipes: a hard break

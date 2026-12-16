@@ -10,7 +10,8 @@
 //! restart in every way, small enough for a Quick Look thumbnail),
 //! `tables.docx`, `tables.md` and `tables.txt` (tables: a header, set and
 //! equal widths, alignments, formatting and a comment in a cell, a table
-//! with no header),
+//! with no header, an empty table, a page break before a table of 81 rows
+//! whose header is repeated on every page),
 //! `book.docx`, `chapter2.docx`, `book-mixed.docx`, `sample-restyled.docx`, `sample-en-GB.docx`
 //! and `book-languages.docx` (the proofing language), `book.md`, and `long.docx`: a book of 1,200 sections whose
 //! numbered items say their own number ("item 2"), which passes every
@@ -477,8 +478,9 @@ fn image_samples(
 
 /// Tables, for looking at in Word and Pages: a header row with the three
 /// alignments and widths that were set, a table of equal columns with
-/// formatted cells, a line break and a comment in a cell, and one with no
-/// header, between paragraphs.
+/// formatted cells, a line break and a comment in a cell, one with no
+/// header, an empty one, and after a page break a long one whose header
+/// is repeated on every page, between paragraphs.
 fn tables() -> Document {
     let cell = |text: &str| Block::paragraph(text);
     let mut rich = Block::new(BlockKind::Paragraph)
@@ -537,8 +539,21 @@ fn tables() -> Document {
                 vec![cell("alpha"), cell("1")],
             ],
         ),
-        Block::paragraph("Text after the last table."),
+        Block::paragraph("An empty table of two rows and two columns follows."),
         Block::table(2, 2, false),
+        Block::paragraph(
+            "A page break follows. The table after it starts at the top of the next page, and its header row is repeated on every page it runs onto.",
+        ),
+        Block::new(BlockKind::PageBreak),
+        Block::table_with_cells(
+            Table::new(2, true).with_align(1, Alignment::Right),
+            std::iter::once(vec![cell("Row"), cell("Value")])
+                .chain(
+                    (1..=80).map(|i| vec![cell(&format!("Row {i}")), cell(&format!("{}", i * 7))]),
+                )
+                .collect(),
+        ),
+        Block::paragraph("Text after the last table."),
     ];
     let mut ed = EditorState::new(Document::from_blocks(blocks));
     // "commented words" in the second row of the second table.

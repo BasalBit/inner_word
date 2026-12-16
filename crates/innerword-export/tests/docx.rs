@@ -4086,7 +4086,7 @@ fn the_docx_has_the_grid_the_header_and_the_borders() {
             let shaded = child(pr, "shd");
             assert_eq!(shaded.is_some(), r == 0, "cell {r},{c}");
             if let Some(shd) = shaded {
-                assert_eq!(shd.attribute((W, "fill")), Some("EFE9DF"));
+                assert_eq!(shd.attribute((W, "fill")), Some("F2EEE7"));
             }
             let rule = child(pr, "tcBorders").and_then(|b| b.children().find(|n| n.is_element()));
             match r {

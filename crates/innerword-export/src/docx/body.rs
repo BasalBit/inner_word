@@ -395,8 +395,10 @@ fn drawing_run(rel: &str, id: u32, file: &str, description: &str, (cx, cy): (i64
     )
 }
 
-/// The tint of a table's header row.
-const TABLE_HEADER_FILL: &str = "EFE9DF";
+/// The tint of a table's header row: the theme's `table_header` on Paper
+/// (`innerword-ui`, `theme/palette.rs`), as the border is its
+/// `border_strong` (`RULE_COLOR`).
+const TABLE_HEADER_FILL: &str = "F2EEE7";
 
 /// What a table cell keeps clear of the grid, in twips: 6 points at the
 /// sides and 4 above and below, as the editor draws it.

@@ -844,6 +844,84 @@ fn pipes_line_breaks_and_formatting_in_cells_round_trip() {
     round_trip(doc.blocks().to_vec());
 }
 
+/// A link whose text is its own address is written `<url>` elsewhere; in a
+/// cell, an address with a pipe is written `[text](dest)`, because the pipe
+/// is escaped there and a parser keeps the backslash in an autolink. Each
+/// round trip gave the text and the link one more backslash.
+#[test]
+fn a_link_that_is_its_own_address_with_a_pipe_round_trips_in_a_cell() {
+    let fonts = "https://fonts.googleapis.com/css?family=Roboto|Open+Sans";
+    let mail = "mailto:a|b@example.com";
+    let plain_url = "https://example.com/x";
+    let table = table_of(
+        vec![
+            vec![p(&[(fonts, link(fonts))]), p(&[(mail, link(mail))])],
+            vec![
+                p(&[(plain_url, link(plain_url))]),
+                p(&[("see ", plain()), (fonts, link(fonts))]),
+            ],
+        ],
+        "ll",
+        true,
+    );
+    let doc = Document::from_blocks(vec![table.clone()]);
+    let markdown = export(&doc);
+    // Without a pipe the address is still an autolink.
+    assert!(markdown.contains(&format!("<{plain_url}>")), "{markdown}");
+    assert!(!markdown.contains("<https://fonts"), "{markdown}");
+    let mut current = markdown.clone();
+    for round in 0..3 {
+        let imported = import(&current);
+        assert_eq!(imported.warnings, [], "round {round}: {current}");
+        same_table(&table, &imported.document.blocks()[0]);
+        current = export(&imported.document);
+        assert_eq!(current, markdown, "round {round}");
+    }
+    // Outside a table such an address stays an autolink.
+    let outside = export(&Document::from_blocks(vec![p(&[(fonts, link(fonts))])]));
+    assert_eq!(outside, format!("<{fonts}>\n"));
+}
+
+/// A header whose cells hold white space only (a no-break space, a space,
+/// a line break) is a header: it is written so that it is not read as the
+/// empty header row that says "no header". Its no-break spaces are kept;
+/// the rest of its white space is lost as in any cell, a cell that had
+/// some keeping one no-break space.
+#[test]
+fn a_header_of_white_space_keeps_its_row() {
+    for (head, back) in [
+        ("\u{a0}", "\u{a0}"),
+        ("\u{a0}\u{a0}", "\u{a0}\u{a0}"),
+        (" ", "\u{a0}"),
+        ("\n", "\u{a0}"),
+        (" \u{a0}\t", "\u{a0}"),
+    ] {
+        let table = |head: &str| {
+            table_of(
+                vec![
+                    vec![Block::paragraph(head), Block::paragraph("")],
+                    vec![Block::paragraph("c"), Block::paragraph("d")],
+                ],
+                "lr",
+                true,
+            )
+        };
+        let markdown = export(&Document::from_blocks(vec![table(head)]));
+        assert_eq!(
+            markdown.lines().next(),
+            Some(format!("| {} |  |", "&nbsp;".repeat(back.chars().count())).as_str())
+        );
+        let imported = import(&markdown);
+        assert_eq!(imported.warnings, [], "{markdown}");
+        same_table(&table(back), &imported.document.blocks()[0]);
+        assert_eq!(export(&imported.document), markdown);
+    }
+    // A header row with nothing in it is still no header, as GFM says.
+    let empty = grid(&[&["", ""], &["c", "d"]], "ll", true);
+    let back = import(&export(&Document::from_blocks(vec![empty])));
+    assert_eq!(describe(&back), ["table(1x2 ll): c¦d"]);
+}
+
 #[test]
 fn a_table_in_a_list_or_a_quote_stays_text_with_a_warning() {
     // Inside a list item: a block of the item, as before there were tables.
@@ -896,10 +974,10 @@ fn a_table_past_the_limits_stays_text_with_a_warning() {
     );
     // Twenty columns are a table.
     let twenty = format!(
-        "{}{}{}",
-        format!("| {} |\n", vec!["h"; 20].join(" | ")),
-        format!("|{}\n", "---|".repeat(20)),
-        format!("| {} |\n", vec!["c"; 20].join(" | "))
+        "| {} |\n|{}\n| {} |\n",
+        vec!["h"; 20].join(" | "),
+        "---|".repeat(20),
+        vec!["c"; 20].join(" | ")
     );
     let described = describe(&import(&twenty));
     assert!(
@@ -926,6 +1004,48 @@ fn a_table_past_the_limits_stays_text_with_a_warning() {
     // What is kept as text is never lost.
     let text = imported.document.plain_text();
     assert!(text.contains("998"));
+    // An empty header row is no row of the table: under one, a thousand
+    // rows are a table.
+    let mut rows = String::from("|  |\n|---|\n");
+    for i in 0..1000 {
+        rows.push_str(&format!("| {i} |\n"));
+    }
+    let imported = import(&rows);
+    assert_eq!(imported.warnings, []);
+    assert!(describe(&imported)[0].starts_with("table(1000x1 l)"));
+    // A table past the limits says what a table in a list says: that it
+    // is text, and nothing about what its cells held, although they were
+    // read as cells until its end. The resolver hears of its images all
+    // the same.
+    let mut rows = String::from(
+        "| ![a](gone.png) [^n] <b>x</b> |\n|---|\n| ![b](drawing.svg) |\n| ![c](harbour.jpg) |\n",
+    );
+    for i in 0..1000 {
+        rows.push_str(&format!("| {i} |\n"));
+    }
+    rows.push_str("\nafter ![d](gone.png)\n");
+    let mut library = Library::default();
+    let imported = import_images_with(&rows, &MarkdownImportOptions::default(), &mut library);
+    let described = describe(&imported);
+    assert_eq!(described.len(), 2, "{described:?}");
+    assert!(described[0].starts_with("code: "), "{described:?}");
+    assert_eq!(
+        imported.warnings.iter().map(|w| w.kind).collect::<Vec<_>>(),
+        [ImportWarningKind::Table, ImportWarningKind::ImageNotFound]
+    );
+    assert_eq!(
+        imported
+            .image_problems
+            .iter()
+            .map(|p| p.source.as_str())
+            .collect::<Vec<_>>(),
+        ["gone.png"]
+    );
+    assert_eq!(imported.image_problems[0].line, 1006);
+    assert_eq!(
+        library.asked,
+        ["gone.png", "drawing.svg", "harbour.jpg", "gone.png"]
+    );
 }
 
 #[test]

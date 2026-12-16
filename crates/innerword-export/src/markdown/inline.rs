@@ -316,7 +316,7 @@ struct Tokens {
     ends: Vec<Option<(usize, usize)>>,
 }
 
-fn tokenize(prepared: &Prepared, ivs: &[Interval]) -> Tokens {
+fn tokenize(prepared: &Prepared, ivs: &[Interval], in_table: bool) -> Tokens {
     let cells = &prepared.cells;
     let mut tokens: Vec<Token> = Vec::new();
     let mut ends: Vec<Option<(usize, usize)>> = vec![None; ivs.len()];
@@ -360,7 +360,7 @@ fn tokenize(prepared: &Prepared, ivs: &[Interval]) -> Tokens {
         while next_iv < ivs.len() && ivs[next_iv].start == pos {
             let iv = &ivs[next_iv];
             if let Mark::Link(url) = &iv.mark
-                && autolink(prepared, ivs, next_iv, url)
+                && autolink(prepared, ivs, next_iv, url, in_table)
             {
                 tokens.push(Token::Raw(format!("<{url}>")));
                 skip_until = iv.end;
@@ -379,11 +379,23 @@ fn tokenize(prepared: &Prepared, ivs: &[Interval]) -> Tokens {
 }
 
 /// Whether the link interval `index` can be written as `<url>`: its text is
-/// exactly the URL and nothing else starts or ends inside it.
-fn autolink(prepared: &Prepared, ivs: &[Interval], index: usize, url: &str) -> bool {
+/// exactly the URL and nothing else starts or ends inside it. Not in a
+/// table cell when the URL has a pipe: the pipe has to be escaped there or
+/// it ends the cell, and a parser keeps the backslash of `\|` in an
+/// autolink (pulldown-cmark reads an autolink from the raw line), so the
+/// link would gain a backslash at every round trip. `[text](dest)` loses
+/// it in its text and its destination alike.
+fn autolink(
+    prepared: &Prepared,
+    ivs: &[Interval],
+    index: usize,
+    url: &str,
+    in_table: bool,
+) -> bool {
     let iv = &ivs[index];
     let cells = &prepared.cells[iv.start..iv.end];
     is_autolinkable(url)
+        && !(in_table && url.contains('|'))
         && cells.iter().all(|c| !c.code)
         && cells.iter().map(|c| c.ch).eq(url.chars())
         && ivs.get(index + 1).is_none_or(|n| n.start >= iv.end)
@@ -584,6 +596,27 @@ pub(crate) fn render_inline(
     options: &MarkdownOptions,
     heading: bool,
 ) -> String {
+    render_text(block, anchors, options, heading, false)
+}
+
+/// Renders the text of a table cell as [`render_inline`] renders a
+/// paragraph, as it is written before its pipes are escaped
+/// (`markdown::table_cell`).
+pub(crate) fn render_table_cell(
+    block: &Block,
+    anchors: &[Anchor],
+    options: &MarkdownOptions,
+) -> String {
+    render_text(block, anchors, options, false, true)
+}
+
+fn render_text(
+    block: &Block,
+    anchors: &[Anchor],
+    options: &MarkdownOptions,
+    heading: bool,
+    in_table: bool,
+) -> String {
     let mut prepared = prepare(block, anchors, heading);
     if prepared.cells.is_empty() {
         return String::new();
@@ -604,7 +637,7 @@ pub(crate) fn render_inline(
         }
     }
     prepared.anchors.sort_by_key(|(at, _)| *at);
-    let Tokens { tokens, ends } = tokenize(&prepared, &ivs);
+    let Tokens { tokens, ends } = tokenize(&prepared, &ivs, in_table);
 
     let literal = |ch: char| {
         prepared

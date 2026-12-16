@@ -503,6 +503,8 @@ mod tests {
             "write a line break inside a cell as `<br>`",
             "a row is a line, its cells are separated by tabs and a line break inside a cell \
              reads as a space",
+            "Quote such a line break as that space and it stays wherever `--new` keeps the space; \
+             quote it as `<br>` (as the Markdown has it) and `--new` says what takes its place",
             "`edit` changes text inside one cell, so `--old` has to stay within one cell",
             "across cells, from text outside a table into it, out of it, or around a whole table \
              is refused (exit code 2, `find` marks such a place)",

@@ -401,9 +401,9 @@ impl Editor {
     /// The border was let go: the widths that were shown are stored, as
     /// one undo step, when they are not the ones the table has.
     pub(crate) fn finish_column_resize(&mut self, resize: ColumnResize, cx: &mut Context<Self>) {
-        self.layout
-            .borrow_mut()
-            .set_table_preview(None, self.state.document());
+        // The widths are stored while the preview still shows them, so the
+        // table laid out again at them takes over every cell, and then the
+        // preview goes, which changes nothing that is shown.
         if let Some(index) = self.resized_table(&resize).filter(|_| !self.config.read_only) {
             let current = self
                 .state
@@ -421,6 +421,9 @@ impl Editor {
                 self.state.break_undo_group();
             }
         }
+        self.layout
+            .borrow_mut()
+            .set_table_preview(None, self.state.document());
         cx.notify();
     }
 

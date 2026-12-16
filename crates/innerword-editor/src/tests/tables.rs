@@ -38,19 +38,19 @@ fn with_view(blocks: Vec<Block>, page_view: bool) -> Document {
     })
 }
 
-fn paged(blocks: Vec<Block>) -> Document {
+pub(super) fn paged(blocks: Vec<Block>) -> Document {
     with_view(blocks, true)
 }
 
-fn flowing(blocks: Vec<Block>) -> Document {
+pub(super) fn flowing(blocks: Vec<Block>) -> Document {
     with_view(blocks, false)
 }
 
-fn p(text: &str) -> Block {
+pub(super) fn p(text: &str) -> Block {
     Block::paragraph(text)
 }
 
-fn s(text: &str) -> String {
+pub(super) fn s(text: &str) -> String {
     text.to_string()
 }
 
@@ -60,7 +60,7 @@ fn paragraphs(count: usize) -> Vec<Block> {
 }
 
 /// `count` lines (a line break between them): "label 1", "label 2", ...
-fn lines(label: &str, count: usize) -> String {
+pub(super) fn lines(label: &str, count: usize) -> String {
     (1..=count)
         .map(|line| format!("{label} {line}"))
         .collect::<Vec<_>>()
@@ -68,12 +68,12 @@ fn lines(label: &str, count: usize) -> String {
 }
 
 /// A table of these rows of cell texts, as wide as its widest row.
-fn table(header: bool, rows: &[Vec<String>]) -> Block {
+pub(super) fn table(header: bool, rows: &[Vec<String>]) -> Block {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(1);
     table_of(Table::new(columns, header), rows)
 }
 
-fn table_of(table: Table, rows: &[Vec<String>]) -> Block {
+pub(super) fn table_of(table: Table, rows: &[Vec<String>]) -> Block {
     Block::table_with_cells(
         table,
         rows.iter()
@@ -83,7 +83,7 @@ fn table_of(table: Table, rows: &[Vec<String>]) -> Block {
 }
 
 /// A table with the header row "Name", "Value" and `rows` rows of one line.
-fn listing(rows: usize) -> Block {
+pub(super) fn listing(rows: usize) -> Block {
     let mut cells = vec![vec![s("Name"), s("Value")]];
     cells.extend((1..=rows).map(|row| vec![format!("Item {row}"), format!("{row}")]));
     table(true, &cells)
@@ -93,12 +93,12 @@ fn listing(rows: usize) -> Block {
 
 const EPS: f32 = 0.02;
 
-fn close(a: Pixels, b: Pixels) -> bool {
+pub(super) fn close(a: Pixels, b: Pixels) -> bool {
     (a - b).abs() < px(EPS)
 }
 
 /// Lets the layout finish, then looks at it.
-fn laid_out<R>(
+pub(super) fn laid_out<R>(
     editor: &Entity<Editor>,
     cx: &mut VisualTestContext,
     f: impl FnOnce(&mut Lay) -> R,
@@ -111,13 +111,13 @@ fn laid_out<R>(
 
 /// The sheets of page view, in content space.
 #[derive(Clone, Copy)]
-struct Sheets {
+pub(super) struct Sheets {
     geometry: PageGeometry,
     pad_top: Pixels,
 }
 
 impl Sheets {
-    fn of(lay: &Lay) -> Sheets {
+    pub(super) fn of(lay: &Lay) -> Sheets {
         let env = lay.env();
         Sheets {
             geometry: env.page.expect("page view"),
@@ -125,19 +125,19 @@ impl Sheets {
         }
     }
 
-    fn top(&self, page: usize) -> Pixels {
+    pub(super) fn top(&self, page: usize) -> Pixels {
         self.geometry.sheet_top(page, self.pad_top)
     }
 
-    fn text_top(&self, page: usize) -> Pixels {
+    pub(super) fn text_top(&self, page: usize) -> Pixels {
         self.top(page) + self.geometry.margin_top
     }
 
-    fn text_bottom(&self, page: usize) -> Pixels {
+    pub(super) fn text_bottom(&self, page: usize) -> Pixels {
         self.text_top(page) + self.geometry.content_height
     }
 
-    fn page_at(&self, y: Pixels) -> usize {
+    pub(super) fn page_at(&self, y: Pixels) -> usize {
         self.geometry.page_at(y, self.pad_top)
     }
 }
@@ -163,7 +163,7 @@ fn assert_lines_on_their_sheets(lay: &mut Lay, index: usize) {
 }
 
 /// Scrolls the view so that content-space `y` is at its top.
-fn scroll_to(editor: &Entity<Editor>, cx: &mut VisualTestContext, y: Pixels) {
+pub(super) fn scroll_to(editor: &Entity<Editor>, cx: &mut VisualTestContext, y: Pixels) {
     editor.update(cx, |editor, cx| {
         let (now, zoom) = editor
             .with_layout(|lay| (lay.scroll_y(), lay.view().zoom))

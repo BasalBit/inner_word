@@ -167,6 +167,7 @@ impl SpellChecker {
             return;
         }
         self.service.unlearn(word);
+        self.cells.clear();
         if self.was_active {
             marks::invalidate(&self.editor, cx);
             self.scan = 0;
@@ -444,6 +445,9 @@ impl SpellChecker {
     /// differ in case or contain the word (a plural, a possessive) go
     /// when the service accepts them now.
     fn drop_marks_of(&mut self, word: &str, cx: &mut Context<Self>) {
+        // A line of a table that was checked before this word was learned
+        // or ignored would bring its mark back.
+        self.cells.clear();
         let editor = self.editor.read(cx);
         if marks::count(editor) == 0 && self.held.is_none() {
             return;

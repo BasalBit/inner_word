@@ -101,9 +101,7 @@ impl SpellChecker {
             Sought::Found(range) => {
                 self.editor.update(cx, |editor, cx| {
                     // No scrolling for a word that is on screen already.
-                    let on_screen = editor.visible_range().is_some_and(|visible| {
-                        visible.contains(range.start) && visible.contains(range.end)
-                    });
+                    let on_screen = editor.is_on_screen(range);
                     let autoscroll = if on_screen {
                         Autoscroll::Fit
                     } else {

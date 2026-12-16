@@ -19,6 +19,10 @@ pub(crate) fn checkable_text(block: &Block) -> Option<Cow<'_, str>> {
         return None;
     }
     let text = block.text();
+    // A table's text has a separator between two cells and between two
+    // rows: each becomes `\n`, one byte for one byte, so the offsets stay
+    // what they are in the block and no word runs across cells.
+    let table = block.kind().is_table();
     let mut masked: Option<String> = None;
     for (range, attrs) in block.spans() {
         if !attrs.code || range.is_empty() {
@@ -27,7 +31,37 @@ pub(crate) fn checkable_text(block: &Block) -> Option<Cow<'_, str>> {
         let masked = masked.get_or_insert_with(|| text.to_string());
         // Spaces are one byte each: the text keeps its length and stays
         // valid UTF-8 (a span starts and ends on character boundaries).
-        masked.replace_range(range.clone(), &" ".repeat(range.len()));
+        if table {
+            // The edge of a cell stays an edge under inline code.
+            let mut covered = String::with_capacity(range.len());
+            for c in text[range.clone()].chars() {
+                if innerword_core::table::is_separator(c) || c == '\n' {
+                    covered.push(c);
+                } else {
+                    covered.extend(std::iter::repeat_n(' ', c.len_utf8()));
+                }
+            }
+            masked.replace_range(range.clone(), &covered);
+        } else {
+            masked.replace_range(range.clone(), &" ".repeat(range.len()));
+        }
+    }
+    if table {
+        let source = masked.as_deref().unwrap_or(text);
+        if source.chars().any(innerword_core::table::is_separator) {
+            return Some(Cow::Owned(
+                source
+                    .chars()
+                    .map(|c| {
+                        if innerword_core::table::is_separator(c) {
+                            '\n'
+                        } else {
+                            c
+                        }
+                    })
+                    .collect(),
+            ));
+        }
     }
     Some(match masked {
         Some(masked) => Cow::Owned(masked),

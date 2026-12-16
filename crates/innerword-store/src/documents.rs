@@ -380,6 +380,10 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // The step goes first, so that a create that fails after it takes it back.
+        if crate::schema::content_holds_a_table(content.content) {
+            crate::schema::take_steps_up_to(&tx, crate::schema::TABLE_SCHEMA_VERSION)?;
+        }
         if let Some(folder) = folder {
             require_live_folder(&tx, folder)?;
         }
@@ -476,6 +480,9 @@ impl Store {
                 });
             }
         };
+        if crate::schema::content_holds_a_table(content.content) {
+            crate::schema::take_steps_up_to(&tx, crate::schema::TABLE_SCHEMA_VERSION)?;
+        }
         if same_text {
             tx.execute(
                 "UPDATE documents SET content = ?2, word_count = ?3, char_count = ?4,
@@ -815,7 +822,7 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::schema::take_steps_above_open(&tx)?;
+        crate::schema::take_steps_up_to(&tx, crate::schema::BOARD_SCHEMA_VERSION)?;
         let meta = insert_item(
             &tx,
             folder,

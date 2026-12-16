@@ -838,7 +838,8 @@ text stay. An old_text that runs across an image is refused: replace the text be
 separately, or give old_text as Markdown with the line of the image in it. In a table old_text has to \
 stay within one cell (in the plain text a row is a line and its cells are separated by tabs); one that runs \
 across cells, into a table or out of one is refused: quote text within one cell, or give the whole table as \
-Markdown as old_text and the new table as new_text. The text as it was is kept as a version first.",
+Markdown as old_text and the new table as new_text. A new_text for a place in a cell stays in that cell: its \
+lines become line breaks there and a tab a space. The text as it was is kept as a version first.",
             false,
             writes(
                 vec![

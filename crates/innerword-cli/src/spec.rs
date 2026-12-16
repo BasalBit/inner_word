@@ -478,7 +478,8 @@ it separately, or give --old as Markdown with the line of the image in it. In a 
 to stay within one cell (in the plain text a row is a line and its cells are separated by tabs): \
 one that runs across cells, into a table or out of one is refused, so that no cell is emptied: \
 quote text within one cell, or give the whole table as Markdown as --old and the new table as \
---new.",
+--new. A --new for a place in a cell stays in that cell: its lines become line breaks there and a \
+tab a space.",
         positionals: &[arg("document", DOCUMENT)],
         options: &[
             value(

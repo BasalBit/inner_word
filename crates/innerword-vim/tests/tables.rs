@@ -1098,3 +1098,25 @@ fn a_visual_selection_from_a_tables_first_character_or_to_its_last_keeps_the_tab
         s.check_invariants().unwrap();
     }
 }
+
+#[test]
+fn a_visual_change_from_outside_a_table_types_above_it() {
+    // Text typed over a selection that starts outside a table never goes
+    // into a cell (review K1): over blocks right above a table an empty
+    // line stays there for it.
+    run(&[
+        c(
+            "ab\n|---\ncd\n---\n▦ a1¦b1",
+            "vjjcX<Esc>",
+            "ab\n|X\n▦ a1¦b1",
+        ),
+        c("ab\n|cd\n▦ a1¦b1‖a2¦b2", "vjcX<Esc>", "ab\n|X\n▦ ¦‖a2¦b2"),
+        // From inside the table the text goes into its first cell.
+        c("▦ a|1¦b1\nxy", "vjcX<Esc>", "▦ |X¦\n"),
+        // A put over such a selection: the same.
+        c("|ab\n---\ncd\n---\n▦ a1¦b1", "yiwjvjjp", "ab\na|b\n▦ a1¦b1"),
+        c("|ab\ncd\n▦ a1¦b1‖a2¦b2", "yiwjvjp", "ab\na|b\n▦ ¦‖a2¦b2"),
+        // A motion is not a selection: `c` over pieces is as before.
+        c("ab\n|cd\n▦ a1¦b1", "c/a1<CR>X<Esc>", "ab\n|X\n▦ a1¦b1"),
+    ]);
+}

@@ -841,7 +841,22 @@ impl Vim {
                     self.registers
                         .delete(info.register, content, true, false, cx.host);
                 }
-                let p = self.delete_target(cx, target, info);
+                // Text typed over a Visual selection that starts outside a
+                // table never goes into a cell, as typing over a selection
+                // in the editor (`EditorState::delete_selection_to_type`):
+                // where the deletion leaves the caret in a table, an empty
+                // line stays above it for the text. (A motion is no
+                // selection: over pieces of cells `c` is a line's change.)
+                let doc = cx.ed.document();
+                let from_outside = !self.by_pieces(cx, *r)
+                    && r.start.block != r.end.block
+                    && !buf::is_table(doc, r.start.block);
+                let mut p = self.delete_target(cx, target, info);
+                if from_outside && buf::is_table(cx.ed.document(), p.block) {
+                    let line = Fragment::new(vec![Block::new(BlockKind::Paragraph)]);
+                    cx.ed.insert_blocks_at(p.block, &line);
+                    p = Position::new(p.block, 0);
+                }
                 cx.ed.set_caret(p);
             }
             Target::Lines(Lines::Blocks(range)) => {
@@ -1647,7 +1662,18 @@ impl Vim {
         let mut put_range: Option<(Position, Position)> = None;
         match &target {
             Target::Chars(r) => {
-                let p = delete_visual_chars(cx, *r);
+                // Text put over a selection that starts outside a table
+                // never goes into a cell, as in `change_target`.
+                let from_outside = !content.linewise
+                    && !content.is_empty()
+                    && r.start.block != r.end.block
+                    && !buf::is_table(cx.ed.document(), r.start.block);
+                let mut p = delete_visual_chars(cx, *r);
+                if from_outside && buf::is_table(cx.ed.document(), p.block) {
+                    let line = Fragment::new(vec![Block::new(BlockKind::Paragraph)]);
+                    cx.ed.insert_blocks_at(p.block, &line);
+                    p = Position::new(p.block, 0);
+                }
                 if content.is_empty() {
                     // Nothing to put: the selection is just deleted.
                     self.set_normal_caret(cx, p);

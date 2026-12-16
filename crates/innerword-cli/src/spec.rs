@@ -479,7 +479,9 @@ to stay within one cell (in the plain text a row is a line and its cells are sep
 one that runs across cells, into a table or out of one is refused, so that no cell is emptied: \
 quote text within one cell, or give the whole table as Markdown as --old and the new table as \
 --new. A --new for a place in a cell stays in that cell: its lines become line breaks there and a \
-tab a space.",
+tab a space. A line break inside a cell reads as a space in the plain text and as <br> in the \
+Markdown: quoted as that space, it stays where --new keeps the space; quoted as <br>, --new says \
+what takes its place.",
         positionals: &[arg("document", DOCUMENT)],
         options: &[
             value(

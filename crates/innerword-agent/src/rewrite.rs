@@ -383,7 +383,7 @@ pub(crate) fn rewrite_blocks(ed: &mut EditorState, range: Range<usize>, new: &[B
 
 /// Gives the tables among `new`, which now stand in the document from block `at` on, the
 /// column widths of the tables among `old` that they replaced: Markdown does not say the
-/// writer's widths, and a rewrite that changed an alignment or the header row should not
+/// writer's widths, and a rewrite that changed the header row should not
 /// lose them. A new table takes the widths of the first old table after the one the table
 /// before it took from (in order, as blocks are paired) that has its number of columns and
 /// widths set. A table whose number of columns changed has none set: a rewrite cannot tell
@@ -521,14 +521,15 @@ fn bag(block: &Block) -> HashMap<String, usize> {
     words
 }
 
-/// Whether two blocks are tables of one shape: the same columns with the same
-/// alignments and the same header flag (the number of rows is not the shape: rows come
-/// and go). Such a table is brought to the other's rows and cells in place
-/// ([`edit_cells`]); any other change of a table replaces it.
+/// Whether two blocks are tables of one shape: as many columns and the same header flag
+/// (the number of rows is not the shape: rows come and go, and neither are the
+/// alignments of the columns, which are set in place). Such a table is brought to the
+/// other's rows, cells and alignments in place ([`edit_block`]); any other change of a
+/// table replaces it.
 fn same_table_shape(a: &Block, b: &Block) -> bool {
     match (a.as_table(), b.as_table()) {
         (Some(x), Some(y)) => {
-            x.aligns() == y.aligns()
+            x.columns() == y.columns()
                 && (x.header() == y.header() || with_the_empty_header_of(a, b).is_some())
         }
         _ => false,
@@ -642,6 +643,7 @@ fn edit_block(ed: &mut EditorState, index: usize, new: &Block) {
     if old.is_table() && new.is_table() {
         let headed = with_the_empty_header_of(&old, new);
         edit_cells(ed, index, &old, headed.as_ref().unwrap_or(new));
+        align_columns(ed, index, new);
         return;
     }
     edit_text(ed, index, 0, &old, new);
@@ -661,8 +663,38 @@ fn edit_block(ed: &mut EditorState, index: usize, new: &Block) {
     }
 }
 
+/// Gives the columns of the table at `index` the alignments of the table `new` (of as many
+/// columns), each that differs set in place as the alignment keys set it with the caret in
+/// the column: the cells, their comments and the widths stay (the review's R1-F6).
+fn align_columns(ed: &mut EditorState, index: usize, new: &Block) {
+    let Some(wanted) = new.as_table() else {
+        return;
+    };
+    let block = ed.document().blocks()[index].clone();
+    let Some(table) = block.as_table() else {
+        return;
+    };
+    if table.columns() != wanted.columns() {
+        return;
+    }
+    let first_row: Vec<usize> = block
+        .cells()
+        .take_while(|(cell, _)| cell.row == 0)
+        .map(|(_, range)| range.start)
+        .collect();
+    for (column, (now, align)) in table.aligns().iter().zip(wanted.aligns()).enumerate() {
+        if now == align {
+            continue;
+        }
+        if let Some(&at) = first_row.get(column) {
+            ed.set_caret(Position::new(index, at));
+            ed.set_alignment(*align);
+        }
+    }
+}
+
 /// Brings the table at `index` (`old`) to `new`, a table of the same shape (columns,
-/// alignments, header), in place: the rows that read the same in both stay as they are
+/// header), in place: the rows that read the same in both stay as they are
 /// and are not touched; between them the rows of the old table are edited into the rows
 /// of the new one in order, one cell at a time, and the rows one has more than the other
 /// are removed from the old table or added to it. A cell that reads the same is not

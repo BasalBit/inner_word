@@ -1880,3 +1880,52 @@ fn a_row_wider_than_the_header_widens_the_table_and_says_so() {
         replaced.warnings
     );
 }
+
+/// A rewrite that changes only the alignment of a column sets it in place: the cells stay
+/// with their comments, colours and widths (the review's R1-F6).
+#[test]
+fn a_column_aligned_otherwise_keeps_the_cells_and_their_comments() {
+    let fx = fixture();
+    let (id, price, quill) = dressed(&fx);
+    let ink = comment(&fx, id, "Ink pot");
+    let before = fx.document(id);
+    let wanted = DRESSED.replace("| --- | ---: |", "| :---: | --- |");
+    let changed = replace(&fx, id, &wanted);
+    assert!(changed.written.changed);
+    assert_eq!(
+        (
+            changed.blocks_added,
+            changed.blocks_removed,
+            changed.blocks_changed
+        ),
+        (0, 0, 1)
+    );
+    assert!(changed.comments_detached.is_empty(), "{changed:?}");
+    let after = fx.document(id);
+    let table = after.blocks()[TABLE].as_table().unwrap();
+    assert_eq!(table.aligns(), [Alignment::Center, Alignment::Left]);
+    assert_eq!(table.widths().to_vec(), [700, 300]);
+    assert_eq!(after.blocks()[TABLE].id(), before.blocks()[TABLE].id());
+    assert_eq!(after.blocks()[TABLE].text(), before.blocks()[TABLE].text());
+    assert_eq!(fx.markdown(id), wanted);
+    assert_eq!(
+        anchors(&fx, id),
+        [
+            (price, Some("Price".into())),
+            (ink, Some("Ink pot".into())),
+            (quill, Some("Quill".into()))
+        ]
+    );
+    // With a cell changed beside it: the cell is edited, the rest stays.
+    let wanted = wanted
+        .replace("| :---: | --- |", "| ---: | :---: |")
+        .replace("| 7 |", "| 8 |");
+    replace(&fx, id, &wanted);
+    let after = fx.document(id);
+    let table = after.blocks()[TABLE].as_table().unwrap();
+    assert_eq!(table.aligns(), [Alignment::Right, Alignment::Center]);
+    assert_eq!(table.widths().to_vec(), [700, 300]);
+    assert_eq!(fx.markdown(id), wanted);
+    assert_eq!(anchors(&fx, id).len(), 3);
+    assert!(anchors(&fx, id).iter().all(|(_, text)| text.is_some()));
+}

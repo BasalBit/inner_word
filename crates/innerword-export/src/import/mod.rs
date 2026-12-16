@@ -180,6 +180,11 @@ pub enum ImportWarningKind {
     /// A link around an image (`[![alt](image)](url)`). The image was kept
     /// and the link left out: an image of a document links nowhere.
     ImageLink,
+    /// A table with a row that has more cells than its header row (GFM
+    /// drops the cells past the header's width). The table was widened to
+    /// its widest row, the new columns left aligned and empty where a row
+    /// has no cell for them, so that no cell's text is lost.
+    RaggedTable,
 }
 
 impl ImportWarningKind {
@@ -188,7 +193,7 @@ impl ImportWarningKind {
     /// `"html_comment"`, `"front_matter"`, `"list_start"`,
     /// `"nesting_too_deep"`, `"quoted_block"`, `"nested_quote"`,
     /// `"link_title"`, `"image_in_text"`, `"image_not_found"`,
-    /// `"image_unsupported"`, `"image_link"`.
+    /// `"image_unsupported"`, `"image_link"`, `"ragged_table"`.
     pub fn code(self) -> &'static str {
         match self {
             ImportWarningKind::Table => "table",
@@ -207,6 +212,7 @@ impl ImportWarningKind {
             ImportWarningKind::ImageNotFound => "image_not_found",
             ImportWarningKind::ImageUnsupported => "image_unsupported",
             ImportWarningKind::ImageLink => "image_link",
+            ImportWarningKind::RaggedTable => "ragged_table",
         }
     }
 
@@ -250,6 +256,9 @@ impl ImportWarningKind {
                 "an image file could not be used and was kept as a link"
             }
             ImportWarningKind::ImageLink => "the link around an image was left out",
+            ImportWarningKind::RaggedTable => {
+                "a table row had more cells than the header row, so the table was widened to hold every cell"
+            }
         }
     }
 
@@ -294,6 +303,9 @@ impl ImportWarningKind {
             }
             // (After a number: "2 links around images were left out".)
             ImportWarningKind::ImageLink => "links around images were left out",
+            ImportWarningKind::RaggedTable => {
+                "tables had rows with more cells than their header rows, so they were widened to hold every cell"
+            }
         };
         format!("{count} {rest}")
     }

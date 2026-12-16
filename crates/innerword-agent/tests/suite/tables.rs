@@ -1720,3 +1720,52 @@ fn rows_come_and_go_in_several_places_at_once() {
         }
     }
 }
+
+/// A row with more cells than the header row: GFM drops the cells past the header's
+/// width; an agent's table keeps every cell, the table widened to its widest row, and the
+/// agent is told (the review's R1-F2).
+#[test]
+fn a_row_wider_than_the_header_widens_the_table_and_says_so() {
+    let fx = fixture();
+    let created = fx
+        .library
+        .create_document(&innerword_agent::CreateDocumentRequest {
+            markdown: "| Name | Age |\n|---|---|\n| Ada | 36 | London |\n".into(),
+            write: claude(),
+            ..Default::default()
+        })
+        .unwrap();
+    let document = fx.document(created.document.id);
+    let index = document.blocks().iter().position(Block::is_table).unwrap();
+    assert_eq!(
+        cells(&document, index),
+        [["Name", "Age", ""], ["Ada", "36", "London"]]
+    );
+    assert_eq!(created.warnings.len(), 1, "{:?}", created.warnings);
+    assert!(
+        created.warnings[0].contains("widened"),
+        "{:?}",
+        created.warnings
+    );
+    // Written into a document that has one, too.
+    let replaced = fx
+        .library
+        .replace_document(&ReplaceDocumentRequest {
+            document: created.document.id.into(),
+            markdown: "| a | b |\n|---|---|\n| c |\n| d | e | f |\n".into(),
+            write: claude(),
+            ..Default::default()
+        })
+        .unwrap();
+    let document = fx.document(created.document.id);
+    let index = document.blocks().iter().position(Block::is_table).unwrap();
+    assert_eq!(
+        cells(&document, index),
+        [["a", "b", ""], ["c", "", ""], ["d", "e", "f"]]
+    );
+    assert!(
+        replaced.warnings.iter().any(|w| w.contains("widened")),
+        "{:?}",
+        replaced.warnings
+    );
+}

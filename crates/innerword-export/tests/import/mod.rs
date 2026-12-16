@@ -922,6 +922,67 @@ fn a_header_of_white_space_keeps_its_row() {
     assert_eq!(describe(&back), ["table(1x2 ll): c¦d"]);
 }
 
+/// GFM drops the cells of a row past the header's width. Reading never
+/// drops a cell's text (`docs/tables-design.md`, 2.4): the table is
+/// widened to its widest row, the new columns left aligned with empty
+/// cells where a row has none, and a warning says the rows were ragged.
+#[test]
+fn a_row_wider_than_the_header_widens_the_table() {
+    let (b, w) = warned("| Name | Age |\n|---|---|\n| Ada | 36 | London |\n");
+    assert_eq!(b, ["table(2x3 header lll): Name¦Age¦⏎Ada¦36¦London"]);
+    assert_eq!(w, [ImportWarningKind::RaggedTable]);
+    // A short row and a long one; the alignments of the header's columns stay.
+    let (b, w) = warned("| a | b |\n|--:|:-:|\n| c |\n| d | e | f |\n");
+    assert_eq!(b, ["table(3x3 header rcl): a¦b¦⏎c¦¦⏎d¦e¦f"]);
+    assert_eq!(w, [ImportWarningKind::RaggedTable]);
+    // Without the pipes at the ends, with formatting and an escaped pipe in
+    // the extra cells, and two more cells than the header has.
+    let (b, w) = warned("a | b\n--|--\nc | d | **e** \\| f | `g`\n");
+    assert_eq!(b, ["table(2x4 header llll): a¦b¦¦⏎c¦d¦[B|e] | f¦[C|g]"]);
+    assert_eq!(w, [ImportWarningKind::RaggedTable]);
+    // Without a header: still none, and the row is whole.
+    let (b, _) = warned("|  |\n|---|\n| x | y |\n");
+    assert_eq!(b, ["table(1x2 ll): x¦y"]);
+    // The line of the warning is the table's.
+    let imported = import("Before.\n\n| a |\n|---|\n| b | c |\n");
+    assert_eq!(
+        imported
+            .warnings
+            .iter()
+            .map(|w| (w.kind, w.line))
+            .collect::<Vec<_>>(),
+        [(ImportWarningKind::RaggedTable, 3)]
+    );
+    assert!(summarize_warnings(&imported.warnings)[0].contains("widened"));
+    // Past the limit of columns it is kept as text, with every cell.
+    let header = format!(
+        "| {} |\n|{}\n",
+        vec!["h"; 20].join(" | "),
+        "---|".repeat(20)
+    );
+    let (b, w) = warned(&format!(
+        "{header}| {} | last |\n",
+        vec!["c"; 20].join(" | ")
+    ));
+    assert_eq!(b.len(), 1);
+    assert!(b[0].starts_with("code: | h"), "{b:?}");
+    assert!(b[0].contains("last"), "{b:?}");
+    assert_eq!(w, [ImportWarningKind::Table]);
+    // A table kept as text in a quote keeps them too.
+    let (b, w) = warned("> | a |\n> |---|\n> | b | c |\n");
+    assert_eq!(b.len(), 1);
+    assert!(b[0].contains('c'), "{b:?}");
+    assert!(w.contains(&ImportWarningKind::Table));
+    // The images of the extra cells are listed for whoever prepares them.
+    assert_eq!(
+        markdown_image_sources("| a |\n|---|\n| b | ![x](one.png) |\n"),
+        ["one.png"]
+    );
+    // A row as wide as the header says nothing.
+    let (_, w) = warned("| a | b |\n|---|---|\n| c | d |\n| e |\n");
+    assert_eq!(w, []);
+}
+
 #[test]
 fn a_table_in_a_list_or_a_quote_stays_text_with_a_warning() {
     // Inside a list item: a block of the item, as before there were tables.

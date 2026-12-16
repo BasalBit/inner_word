@@ -19,7 +19,10 @@
 //!   header": then the row is left out and the table has none), the
 //!   delimiter row gives each column's alignment, every cell is inline text
 //!   with its formatting (`<br>` is a line break in it, `\|` a pipe), and no
-//!   column widths are set: the columns are equal shares.
+//!   column widths are set: the columns are equal shares. A row with more
+//!   cells than the header row (GFM drops the cells past the header's
+//!   width) widens the table to hold them, with
+//!   [`ImportWarningKind::RaggedTable`]: no cell's text is lost.
 //! - A hard line break (a backslash or two spaces before the line end) is
 //!   a line break inside the block. A plain line end inside a paragraph is
 //!   a space, as in every Markdown renderer
@@ -290,6 +293,7 @@ fn parser_options() -> Options {
 pub fn markdown_image_sources(markdown: &str) -> Vec<String> {
     let source = normalize_source(markdown);
     let body_start = find_front_matter(&source).map_or(0, |front| front.end);
+    let (source, _) = widen_ragged_tables(&source, body_start);
     Parser::new_ext(&source[body_start..], parser_options())
         .filter_map(|event| match event {
             Event::Start(Tag::Image { dest_url, .. }) => Some(dest_url.to_string()),
@@ -374,8 +378,10 @@ pub fn from_markdown_with_images(
         front_text = Some(content);
     }
     let front_blocks = drafts.len();
+    let (source, widened) = widen_ragged_tables(&source, body_start);
 
     let mut importer = Importer::new(&source, options, drafts, warnings, images);
+    importer.widened = widened;
     for (event, range) in
         Parser::new_ext(&source[body_start..], parser_options()).into_offset_iter()
     {
@@ -444,6 +450,141 @@ fn normalize_source(markdown: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(text)
     }
+}
+
+// ----- ragged tables ----------------------------------------------------------------------
+
+/// The text with every table whose rows have more cells than its header row
+/// widened to its widest row, and where those tables begin in it.
+///
+/// GFM (and so the parser) drops the cells of a row past the width of the
+/// header row. Reading never drops a cell's text (`docs/tables-design.md`,
+/// 2.4), so the header row and the delimiter row of such a table get as
+/// many empty cells more as the widest row has cells beyond them, before
+/// the text is parsed: the parser then reads every cell of every row,
+/// pads the shorter rows as it does any short row, and a table that is
+/// now past the limit of columns is kept as text as any such table is.
+/// Only the ends of two lines change, so every line keeps its number.
+/// The Markdown before `body_start` (front matter) is not looked at.
+fn widen_ragged_tables(source: &str, body_start: usize) -> (Cow<'_, str>, Vec<usize>) {
+    struct Wide {
+        start: usize,
+        head: std::ops::Range<usize>,
+        extra: usize,
+    }
+    let mut wide: Vec<Wide> = Vec::new();
+    let mut current: Option<Wide> = None;
+    let mut cell_end = 0;
+    for (event, range) in
+        Parser::new_ext(&source[body_start..], parser_options()).into_offset_iter()
+    {
+        let range = body_start + range.start..body_start + range.end;
+        match event {
+            Event::Start(Tag::Table(_)) => {
+                current = Some(Wide {
+                    start: range.start,
+                    head: range.clone(),
+                    extra: 0,
+                });
+            }
+            Event::Start(Tag::TableHead) => {
+                if let Some(table) = &mut current {
+                    table.head = range;
+                }
+            }
+            Event::Start(Tag::TableRow) => cell_end = range.start,
+            Event::End(TagEnd::TableCell) => cell_end = cell_end.max(range.end),
+            Event::End(TagEnd::TableRow) => {
+                if let Some(table) = &mut current {
+                    let rest = source.get(cell_end..range.end).unwrap_or("");
+                    table.extra = table.extra.max(cells_past_the_last(rest));
+                }
+            }
+            Event::End(TagEnd::Table) => {
+                if let Some(table) = current.take().filter(|table| table.extra > 0) {
+                    wide.push(table);
+                }
+            }
+            _ => {}
+        }
+    }
+    if wide.is_empty() {
+        return (Cow::Borrowed(source), Vec::new());
+    }
+    // The ends of the header row and the delimiter row of each table, and
+    // what goes there.
+    let mut insertions: Vec<(usize, String)> = Vec::new();
+    for table in &wide {
+        let line_end = |from: usize| source[from..].find('\n').map_or(source.len(), |i| from + i);
+        let head_end = line_end(table.head.start);
+        let rule_end = line_end((head_end + 1).min(source.len()));
+        let content_end = |start: usize, end: usize| start + source[start..end].trim_end().len();
+        let head_at = content_end(table.head.start, head_end);
+        let rule_at = content_end((head_end + 1).min(rule_end), rule_end);
+        let head_closed = ends_with_a_pipe(&source[table.head.start..head_at]);
+        let rule_closed = source[..rule_at].ends_with('|');
+        let head = " |".repeat(table.extra + usize::from(!head_closed));
+        let rule = if rule_closed {
+            "---|".repeat(table.extra)
+        } else {
+            "|---".repeat(table.extra)
+        };
+        insertions.push((head_at, head));
+        insertions.push((rule_at, rule));
+    }
+    let mut out = String::with_capacity(source.len() + 64);
+    let mut starts = Vec::with_capacity(wide.len());
+    let mut from = 0;
+    let mut next = wide.iter().map(|table| table.start).peekable();
+    for (at, text) in insertions {
+        while let Some(start) = next.next_if(|start| *start <= at) {
+            starts.push(start + out.len() - from);
+        }
+        out.push_str(&source[from..at]);
+        out.push_str(&text);
+        from = at;
+    }
+    out.push_str(&source[from..]);
+    (Cow::Owned(out), starts)
+}
+
+/// How many cells a row has after the last cell the parser read of it:
+/// `rest` is the row's text from the end of that cell to the end of the
+/// line. The pipe that ends the cell read last begins it; cells are
+/// divided by pipes that no backslash escapes (inside a code span too, as
+/// GFM says), and a pipe at the end of the line closes the row.
+fn cells_past_the_last(rest: &str) -> usize {
+    let rest = rest.trim();
+    let rest = rest.strip_prefix('|').unwrap_or(rest);
+    if rest.trim().is_empty() {
+        return 0;
+    }
+    let mut cells = 1;
+    let mut escaped = false;
+    for c in rest.chars() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '|' {
+            cells += 1;
+        }
+    }
+    if ends_with_a_pipe(rest) {
+        cells -= 1;
+    }
+    cells
+}
+
+/// Whether a row's line ends with a pipe that closes it (one no backslash
+/// escapes).
+fn ends_with_a_pipe(line: &str) -> bool {
+    let line = line.trim_end();
+    let Some(before) = line.strip_suffix('|') else {
+        return false;
+    };
+    let backslashes = before.len() - before.trim_end_matches('\\').len();
+    backslashes % 2 == 0
 }
 
 // ----- front matter -----------------------------------------------------------------------
@@ -1181,6 +1322,9 @@ struct Importer<'a> {
     grid: Option<Grid>,
     /// The label of a footnote definition, to put before its first block.
     footnote: Option<String>,
+    /// Where the tables begin that were widened to their widest row
+    /// ([`widen_ragged_tables`]).
+    widened: Vec<usize>,
 }
 
 /// A table that becomes a table block while it is read: its cells are
@@ -1241,6 +1385,7 @@ impl<'a> Importer<'a> {
             table: None,
             grid: None,
             footnote: None,
+            widened: Vec::new(),
         }
     }
 
@@ -2087,6 +2232,11 @@ impl<'a> Importer<'a> {
                     warnings: self.warnings.len(),
                     problems: self.problems.len(),
                 });
+                // Said after the table's count of warnings is taken: a table
+                // that is kept as text at its end says only that.
+                if block && self.widened.contains(&offset) {
+                    self.warn(ImportWarningKind::RaggedTable, offset);
+                }
                 self.table = Some(Table {
                     columns,
                     rows: Vec::new(),

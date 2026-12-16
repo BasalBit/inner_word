@@ -23,7 +23,7 @@ use innerword_core::{EditorState, Position, TextRange, text};
 use crate::{
     config::CaretStyle,
     editor::Editor,
-    layout::{BlockLayout, DocumentLayout, Lay, Placed},
+    layout::{BlockLayout, DocumentLayout, Lay, Placed, RowWindow},
 };
 
 /// Width of the bar caret.
@@ -171,7 +171,7 @@ impl Editor {
                 let view = lay.view();
                 rects.extend(
                     placed
-                        .rects(local.start..end, 0..usize::MAX)
+                        .rects(local.start..end, &RowWindow::all())
                         .into_iter()
                         .map(|rect| view.rect(rect)),
                 );
@@ -231,7 +231,7 @@ impl Editor {
             let placed = lay.placed(index)?;
             // Shaping the block may have moved it: ask again.
             let view = lay.view();
-            let row = placed.row_at(view.layout_y(point.y));
+            let row = placed.row_at_point(view.layout_x(point.x), view.layout_y(point.y));
             let x = view.layout_x(point.x) - placed.layout.text_left;
             let (offset, upstream) = if affine {
                 placed.layout.caret_for_x(row, x)
@@ -256,7 +256,7 @@ impl Editor {
             let placed = lay.placed(index)?;
             let view = lay.view();
             let y = view.layout_y(point.y);
-            let row = placed.row_at(y);
+            let row = placed.row_at_point(view.layout_x(point.x), y);
             let row_top = placed.row_top(row);
             if placed.layout.void || y < row_top || y >= row_top + placed.layout.line_height {
                 return None;
@@ -276,7 +276,10 @@ impl Editor {
 
     /// The range of positions on screen: from the start of the first
     /// visible row to the end of the last one, partially visible rows
-    /// included.
+    /// included. A range that holds every position on screen: in a table
+    /// the rows in view are a few lines of each cell, and the range runs
+    /// from the smallest start to the largest end among them, so it can
+    /// hold lines that are not in view (`docs/tables-design.md`, 4.9).
     pub fn visible_range(&self) -> Option<TextRange> {
         let document = self.state.document();
         self.with_layout(|lay| {
@@ -285,8 +288,20 @@ impl Editor {
             let mut edge = |y: Pixels, end: bool| {
                 let index = lay.block_at(y);
                 let placed = lay.placed(index)?;
-                let row = &placed.layout.rows[placed.row_at(y)];
-                let offset = if end { row.range.end } else { row.range.start };
+                let rows = &placed.layout.rows;
+                let offset = if placed.layout.table.is_some() {
+                    let window = placed.rows_between(top, bottom);
+                    let in_view = window.iter().filter_map(|row| rows.get(row));
+                    if end {
+                        in_view.map(|row| row.range.end).max()
+                    } else {
+                        in_view.map(|row| row.range.start).min()
+                    }
+                    .unwrap_or(0)
+                } else {
+                    let row = &rows[placed.row_at(y)];
+                    if end { row.range.end } else { row.range.start }
+                };
                 Some(document.clamp_position(Position::new(index, offset)))
             };
             Some(TextRange::new(edge(top, false)?, edge(bottom, true)?))

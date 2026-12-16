@@ -174,7 +174,17 @@ impl<'a> RowOracle<'a> {
                     break;
                 }
                 let block = &placed.layout;
-                let window = placed.row_at(top)..placed.row_at(bottom) + 1;
+                // In a table the rows of the bands in view, top to bottom
+                // and then left to right (Vim's `H`, `M` and `L` read them
+                // in that order).
+                let mut window: Vec<usize> = placed
+                    .rows_between(top, bottom)
+                    .iter()
+                    .take_while(|row| *row < block.rows.len())
+                    .collect();
+                if let Some(table) = &block.table {
+                    window.sort_by_key(|row| (table.row_band[*row], table.row_cell[*row]));
+                }
                 for row_ix in window {
                     let row = &block.rows[row_ix];
                     let row_top = placed.row_top(row_ix);

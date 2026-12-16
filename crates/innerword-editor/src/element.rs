@@ -505,8 +505,9 @@ impl Editor {
                 let env = lay.env();
                 let block_layout = &placed.layout;
                 // Only the rows in the viewport are planned: a long block
-                // costs what is visible of it.
-                let rows = placed.row_at(view_top)..placed.row_at(view_bottom) + 1;
+                // costs what is visible of it. (In a table the rows of the
+                // bands in view, which are not a range of rows.)
+                let rows = placed.rows_between(view_top, view_bottom);
 
                 decorations::plan_block(
                     &mut ScreenSink {
@@ -549,7 +550,7 @@ impl Editor {
                         } else {
                             colors.comment
                         };
-                        for rect in placed.ink_rects(range, rows.clone()) {
+                        for rect in placed.ink_rects(range, &rows) {
                             let rect = view.rect(rect);
                             #[cfg(test)]
                             tints.push(rect);
@@ -573,7 +574,7 @@ impl Editor {
                         let Some(local) = document.range_in_block(*range, index) else {
                             continue;
                         };
-                        for rect in placed.ink_rects(local, rows.clone()) {
+                        for rect in placed.ink_rects(local, &rows) {
                             let rect = view.rect(rect);
                             #[cfg(test)]
                             tints.push(rect);
@@ -602,7 +603,7 @@ impl Editor {
                         let top = view.len(block_layout.baseline)
                             + (spelling::wave_offset(block_layout.font_size) * zoom).max(px(1.));
                         for range in marks {
-                            for (row, rect) in placed.row_rects(range.clone(), rows.clone()) {
+                            for (row, rect) in placed.row_rects(range.clone(), &rows) {
                                 let row_bytes = &block_layout.rows[row].range;
                                 let rect = if range.end > row_bytes.end {
                                     // The mark goes on in the next row: no
@@ -614,7 +615,7 @@ impl Editor {
                                         .get(start..row_bytes.end)
                                         .map_or(0, |piece| piece.trim_end().len());
                                     match placed
-                                        .rects(start..start + kept, row..row + 1)
+                                        .rects(start..start + kept, &(row..row + 1).into())
                                         .first()
                                         .filter(|_| kept > 0)
                                     {
@@ -647,7 +648,7 @@ impl Editor {
                         local.end
                     };
                     if block.is_void() || local.start < end {
-                        let mut rects = placed.row_rects(local.start..end, rows.clone());
+                        let mut rects = placed.row_rects(local.start..end, &rows);
                         // The selection is one shape: where it goes on in
                         // the next block, the space between the two blocks
                         // belongs to it (as tall as the gap, as wide as
@@ -661,10 +662,12 @@ impl Editor {
                                         .is_some_and(|next| next.is_void())));
                         // (A picture is tinted as a picture: its box, and
                         // nothing under it.)
+                        // (In a table that is a row in its last band, which
+                        // need not be its last row.)
                         if continues
                             && block_layout.image.is_none()
                             && let Some((row, last)) = rects.last_mut()
-                            && *row + 1 == block_layout.rows.len()
+                            && block_layout.band_of(*row) + 1 == block_layout.band_count()
                         {
                             let next_top = lay.layout.first_row_top(index + 1);
                             if next_top > last.bottom()
@@ -705,7 +708,7 @@ impl Editor {
                         })
                         .filter(|clause| clause.start < clause.end);
                     let mut underline = |range: std::ops::Range<usize>, thickness: Pixels| {
-                        for rect in placed.rects(range, rows.clone()) {
+                        for rect in placed.rects(range, &rows) {
                             let rect = view.rect(rect);
                             let y = rect.top()
                                 + view.len(block_layout.baseline + block_layout.descent * 0.6);
@@ -726,13 +729,39 @@ impl Editor {
 
                 // Text.
                 if !block_layout.void {
-                    for row in rows.clone() {
+                    for row in rows.iter().take_while(|row| *row < block_layout.rows.len()) {
                         plan.rows.push(PlannedRow {
                             layout: placed.layout.clone(),
                             row,
                             origin: view.point(point(block_layout.text_left, placed.row_top(row))),
                             zoom,
                         });
+                    }
+                    // The header row of a table drawn again at the top of a
+                    // later sheet: its own rows at the copy's place, and
+                    // nothing else (no selection, marks or tints on it).
+                    let header_rows = placed.header_rows();
+                    if !header_rows.is_empty() {
+                        let height = block_layout
+                            .table
+                            .as_ref()
+                            .map_or(px(0.), |table| table.header_height());
+                        for copy in placed.header_copies() {
+                            if copy >= view_bottom || copy + height <= view_top {
+                                continue;
+                            }
+                            for row in header_rows.clone() {
+                                plan.rows.push(PlannedRow {
+                                    layout: placed.layout.clone(),
+                                    row,
+                                    origin: view.point(point(
+                                        block_layout.text_left,
+                                        copy + block_layout.rows[row].y,
+                                    )),
+                                    zoom,
+                                });
+                            }
+                        }
                     }
                 }
 

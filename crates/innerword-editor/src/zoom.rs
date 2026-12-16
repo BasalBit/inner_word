@@ -258,7 +258,7 @@ impl Editor {
             // Shaping the block may have moved it.
             let view = lay.view();
             let (x, y) = (view.layout_x(point.x), view.layout_y(point.y));
-            let row = placed.row_at(y);
+            let row = placed.row_at_point(x, y);
             Some(PendingScroll::Anchor {
                 position: Position::new(index, placed.layout.rows[row].range.start),
                 dy: y - placed.row_top(row),

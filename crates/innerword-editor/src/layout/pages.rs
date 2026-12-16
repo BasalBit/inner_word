@@ -36,7 +36,11 @@ use std::rc::Rc;
 use gpui::{Pixels, px};
 use innerword_core::PageSetup;
 
-use super::{block::Measure, style::Group};
+use super::{
+    block::Measure,
+    style::{Group, TABLE_HEADER_RULE, TABLE_PAD_Y},
+    table::row_height,
+};
 
 /// Space between two sheets, in layout units (it zooms with the sheets).
 pub(crate) const PAGE_GAP: f32 = 20.;
@@ -117,11 +121,14 @@ impl PageGeometry {
 
 /// Rows from `first_row` on are `shift` further down than the block's box
 /// alone would put them (cumulative: the last entry at or before a row
-/// applies).
+/// applies). In a table `first_row` counts bands (see `layout::table`):
+/// every entry starts a sheet, and `header` says that the table's header
+/// row is drawn again at the top of that sheet, above the band.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RowShift {
     pub(crate) first_row: u32,
     pub(crate) shift: f32,
+    pub(crate) header: bool,
 }
 
 /// The shift of row `row` for a block's shifts.
@@ -311,6 +318,7 @@ pub(crate) fn place_paged(
         shifts.push(RowShift {
             first_row: row,
             shift: content_top(sheet) - natural,
+            header: false,
         });
         row += rows_here;
     }
@@ -322,6 +330,161 @@ pub(crate) fn place_paged(
         page_y: y,
         end_page: sheet,
         shifts: Some(shifts.into()),
+    }
+}
+
+/// Page view: a table's rows distributed over sheets
+/// (`docs/tables-design.md`, 4.3 and 4.10). `bands` are the lines of each
+/// of its rows (see `layout::table`); the shifts count bands.
+///
+/// - The table starts on a sheet where it is when what it keeps together
+///   fits under the block before it: its first row whole, or with a header
+///   row the header and the row after it whole, or else the header and
+///   the first line of that row. What does not fit on a fresh sheet either
+///   is not kept: the table then starts where it falls.
+/// - A row that does not fit in what is left of a sheet moves to the next
+///   sheet whole when it fits there (on a later sheet the room is the text
+///   area less the repeated header); a row taller than that breaks between
+///   its bands, filling each sheet. The row right after the header row
+///   breaks rather than move, so the header never stands alone at the
+///   foot of a sheet.
+/// - A header row no taller than a third of the text area is drawn again
+///   at the top of each later sheet (a table with nothing but a header row
+///   has no copy), and the first band there stands below it.
+pub(crate) fn place_table_paged(
+    geometry: &PageGeometry,
+    pad_top: f32,
+    previous: Option<Previous>,
+    measure: &Measure,
+    bands: &[u32],
+) -> Placement {
+    let page_height = f32::from(geometry.content_height);
+    let pitch = f32::from(geometry.pitch());
+    let content_top = |page: u32| pad_top + pitch * page as f32 + f32::from(geometry.margin_top);
+    let line_height = measure.line_height.max(1.);
+    let header = measure.table.is_some_and(|table| table.header);
+    let bands: &[u32] = if bands.is_empty() { &[1] } else { bands };
+    let heights: Vec<f32> = bands
+        .iter()
+        .enumerate()
+        .map(|(row, lines)| row_height((*lines).max(1), line_height, header && row == 0))
+        .collect();
+    // One band with the paddings of its row around it.
+    let one_band = 2. * TABLE_PAD_Y + line_height;
+    // The header row drawn again at the top of each later sheet.
+    let copy = if header && bands.len() > 1 && heights[0] <= page_height / 3. + EPSILON {
+        heights[0]
+    } else {
+        0.
+    };
+
+    let (mut page, mut y) = match previous {
+        None => (0, 0.),
+        Some(previous) if previous.measure.page_break => (previous.end_page + 1, 0.),
+        Some(previous) => (
+            previous.end_page,
+            previous.end + gap(previous.measure, measure),
+        ),
+    };
+    if y > 0. {
+        // What has to fit under `y` for the table to start on this sheet.
+        let fits = |height: f32| height <= page_height + EPSILON;
+        let needed = if header && bands.len() > 1 {
+            let together = heights[0] + heights[1];
+            let start = heights[0] + one_band;
+            if fits(together) {
+                together
+            } else if fits(start) {
+                start
+            } else {
+                one_band
+            }
+        } else if fits(heights[0]) {
+            heights[0]
+        } else {
+            one_band
+        };
+        if y + needed > page_height + EPSILON {
+            page += 1;
+            y = 0.;
+        }
+    }
+
+    let top = content_top(page) + y;
+    let (first_page, first_y) = (page, y);
+    // How many bands fit in `room` with their row's paddings and `rule`.
+    let fit = |room: f32, rule: f32| -> u32 {
+        ((room - 2. * TABLE_PAD_Y - rule + EPSILON) / line_height)
+            .floor()
+            .max(0.) as u32
+    };
+    let mut shifts: Vec<RowShift> = Vec::new();
+    // Goes on on the next sheet with `band` (whose top is `band_y` from
+    // the box's top, without a shift) as its first band, below the copy.
+    let mut next_sheet = |page: &mut u32, band: u32, band_y: f32| {
+        *page += 1;
+        shifts.push(RowShift {
+            first_row: band,
+            shift: content_top(*page) + copy + TABLE_PAD_Y - (top + band_y),
+            header: copy > 0.,
+        });
+    };
+    // Where the next row's box starts: block-local without shifts, and in
+    // the text area of the sheet `page`.
+    let mut natural = 0.;
+    let mut band = 0u32;
+    for (row, (lines, height)) in bands.iter().zip(&heights).enumerate() {
+        let lines = (*lines).max(1);
+        let rule = if header && row == 0 {
+            TABLE_HEADER_RULE
+        } else {
+            0.
+        };
+        if y + height <= page_height + EPSILON {
+            y += height;
+        } else if *height <= page_height - copy + EPSILON
+            && !(header && row == 1)
+            && y > copy + EPSILON
+        {
+            // Whole, on the next sheet.
+            next_sheet(&mut page, band, natural + TABLE_PAD_Y);
+            y = copy + height;
+        } else {
+            // Taller than a sheet: between its bands, filling each sheet.
+            let mut piece_top = y;
+            let mut take = fit(page_height - y, rule);
+            let mut done = 0u32;
+            if take == 0 {
+                next_sheet(&mut page, band, natural + TABLE_PAD_Y);
+                piece_top = copy;
+                take = fit(page_height - copy, rule).max(1);
+            }
+            loop {
+                let here = take.min(lines - done);
+                done += here;
+                if done >= lines {
+                    y = piece_top + 2. * TABLE_PAD_Y + here as f32 * line_height + rule;
+                    break;
+                }
+                next_sheet(
+                    &mut page,
+                    band + done,
+                    natural + TABLE_PAD_Y + done as f32 * line_height,
+                );
+                piece_top = copy;
+                take = fit(page_height - copy, rule).max(1);
+            }
+        }
+        natural += height;
+        band += lines;
+    }
+    Placement {
+        top,
+        end: y,
+        page: first_page,
+        page_y: first_y,
+        end_page: page,
+        shifts: (!shifts.is_empty()).then(|| shifts.into()),
     }
 }
 

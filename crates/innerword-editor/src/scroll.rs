@@ -461,9 +461,14 @@ impl Editor {
             let moved_sideways = bring_into_view_sideways(lay, row.left());
             // Writing on the last line of a document in flow view: room
             // under it.
+            // (In a table the lowest line is its last band, which need not
+            // hold its last row.)
             let last_row = position.block + 1 == document.block_count()
-                && placed.layout.row_for_caret(position.offset, upstream) + 1
-                    == placed.layout.rows.len();
+                && placed
+                    .layout
+                    .band_of(placed.layout.row_for_caret(position.offset, upstream))
+                    + 1
+                    == placed.layout.band_count();
             let below = if request == PendingScroll::Writing
                 && last_row
                 && !compact

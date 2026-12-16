@@ -3,6 +3,7 @@
 //! - [`style`]: attributes to fonts, colours and block metrics.
 //! - [`block`]: one block's shaped lines, visual rows and hit testing.
 //! - [`pages`]: placement of block boxes in flow view and on sheets.
+//! - [`table`]: a table's cells, rows and bands.
 //! - this module: [`DocumentLayout`], which ties them together.
 //!
 //! # Design
@@ -64,6 +65,7 @@
 pub(crate) mod block;
 pub(crate) mod pages;
 pub(crate) mod style;
+pub(crate) mod table;
 pub(crate) mod wrap;
 
 use std::{collections::HashMap, ops::Range, rc::Rc, sync::Arc, time::Instant};
@@ -72,14 +74,16 @@ use gpui::{Bounds, Pixels, Point, SharedString, TextRun, WindowTextSystem, point
 use innerword_core::{Block, BlockId, BlockKind, BlockSplice, Document, ImageWidth, Stats};
 
 use block::Reflow;
-pub(crate) use block::{BlockLayout, Measure};
+pub(crate) use block::{BlockLayout, Measure, RowWindow};
 pub(crate) use pages::PageGeometry;
 pub(crate) use style::LayoutStyle;
 use style::Marker;
 
 use pages::{
-    KEEP_LOOKAHEAD, Placement, Previous, RowShift, kept_height, place_flow, place_paged, row_shift,
+    KEEP_LOOKAHEAD, Placement, Previous, RowShift, kept_height, place_flow, place_paged,
+    place_table_paged, row_shift,
 };
+use style::TABLE_PAD_Y;
 
 /// Shaped layouts kept after an eviction pass.
 const LAYOUT_CACHE_KEEP: usize = 500;
@@ -210,6 +214,9 @@ struct Slot {
     /// [`Marker::digits`] of the numbered list the block is in.
     digits: u8,
     measure: Measure,
+    /// A table: the bands (lines) of each of its rows, which placement
+    /// distributes over sheets. `None` for every other block.
+    bands: Option<Rc<[u32]>>,
     /// `measure` comes from shaping, not from an estimate.
     measured: bool,
     /// Word counts of the block; `None` until counted.
@@ -274,6 +281,33 @@ pub(crate) struct DocumentLayout {
     /// width a resize with the pointer shows before it is stored (see
     /// [`DocumentLayout::set_image_preview`]).
     image_preview: Option<(BlockId, ImageWidth)>,
+    /// A table that is laid out at other column widths than its own: what
+    /// a drag of a column's border shows before it is stored (see
+    /// [`DocumentLayout::set_table_preview`]).
+    table_preview: Option<(BlockId, Box<[u16]>)>,
+}
+
+/// The column widths `block` is laid out at when it is the table of
+/// `preview`.
+fn previewed_widths<'a>(
+    preview: &'a Option<(BlockId, Box<[u16]>)>,
+    block: &Block,
+) -> Option<&'a [u16]> {
+    match preview {
+        Some((id, widths)) if *id == block.id() && block.is_table() => Some(widths),
+        _ => None,
+    }
+}
+
+/// Whether the measure of a slot can stand for `block` until it is
+/// measured: the same shape of measure (a table's or not), and for a
+/// table bands for each of its rows.
+fn measure_fits(measure: &Measure, bands: Option<&Rc<[u32]>>, block: &Block) -> bool {
+    if block.is_table() {
+        measure.table.is_some() && bands.is_some_and(|bands| bands.len() == block.row_count())
+    } else {
+        measure.table.is_none()
+    }
 }
 
 /// `block` as the layout sees it: with the width of `preview` when it is
@@ -354,6 +388,7 @@ impl DocumentLayout {
             marker_em: None,
             seamed: Vec::new(),
             image_preview: None,
+            table_preview: None,
         };
         layout.reset(document, revision);
         layout
@@ -366,6 +401,7 @@ impl DocumentLayout {
         self.layouts.clear();
         self.seamed.clear();
         self.image_preview = None;
+        self.table_preview = None;
         self.scroll = ScrollPosition::Top;
         self.scroll_x = None;
         self.stats_shown = Stats::default();
@@ -411,16 +447,20 @@ impl DocumentLayout {
             old => {
                 // A changed block usually keeps its row count: its old
                 // measure is the best estimate.
-                let measure = match (&old, &self.env) {
-                    (Some(old), _) => old.measure,
-                    (None, Some(env)) => Measure::estimate(
-                        &previewed(self.image_preview, block),
-                        &env.style,
-                        env.column_width,
-                        self.advance,
-                        Marker::NONE,
+                let old = old.filter(|old| measure_fits(&old.measure, old.bands.as_ref(), block));
+                let (measure, bands) = match (&old, &self.env) {
+                    (Some(old), _) => (old.measure, old.bands.clone()),
+                    (None, Some(env)) => (
+                        Measure::estimate(
+                            &previewed(self.image_preview, block),
+                            &env.style,
+                            env.column_width,
+                            self.advance,
+                            Marker::NONE,
+                        ),
+                        table::estimated_bands(block),
                     ),
-                    (None, None) => Measure::default(),
+                    (None, None) => (Measure::default(), table::estimated_bands(block)),
                 };
                 let stats = if block.len() <= *budget {
                     *budget -= block.len();
@@ -435,6 +475,7 @@ impl DocumentLayout {
                     list: list_key(block),
                     digits: 0,
                     measure,
+                    bands,
                     measured: false,
                     stats,
                     large: block.len() > EAGER_STATS_BYTES,
@@ -754,6 +795,7 @@ impl DocumentLayout {
                 self.advance,
                 marker,
             );
+            slot.bands = table::estimated_bands(block);
             slot.measured = false;
         }
         self.unmeasured = self.slots.len();
@@ -789,8 +831,10 @@ impl DocumentLayout {
                 self.advance,
                 marker,
             );
-            if measure != slot.measure {
+            let bands = table::estimated_bands(block);
+            if measure != slot.measure || bands != slot.bands {
                 slot.measure = measure;
+                slot.bands = bands;
                 first.get_or_insert(index);
             }
         }
@@ -820,8 +864,15 @@ impl DocumentLayout {
 
     // --- Measuring ---------------------------------------------------------
 
-    /// Records the real measure of block `index`.
-    fn note_measure(&mut self, index: usize, measure: Measure, sample: Option<(f32, f32)>) {
+    /// Records the real measure of block `index` (and of a table the
+    /// bands of each of its rows).
+    fn note_measure(
+        &mut self,
+        index: usize,
+        measure: Measure,
+        bands: Option<Rc<[u32]>>,
+        sample: Option<(f32, f32)>,
+    ) {
         let Some(slot) = self.slots.get_mut(index) else {
             return;
         };
@@ -835,8 +886,9 @@ impl DocumentLayout {
                 self.calibration.1 += units;
             }
         }
-        if slot.measure != measure {
+        if slot.measure != measure || slot.bands != bands {
             slot.measure = measure;
+            slot.bands = bands;
             // Headings just before are kept with this block.
             self.placed = self.placed.min(index.saturating_sub(KEEP_LOOKAHEAD));
             self.measure_changes += 1;
@@ -857,7 +909,7 @@ impl DocumentLayout {
             cached.epoch = self.epoch;
             let layout = cached.layout.clone();
             if !self.slots[index].measured {
-                self.note_measure(index, layout.measure, None);
+                self.note_measure(index, layout.measure, layout.table_bands(), None);
             }
             return Some(layout);
         }
@@ -887,6 +939,7 @@ impl DocumentLayout {
             marker,
             previous.as_deref(),
             reflow,
+            previewed_widths(&self.table_preview, block),
         ));
         self.layouts.insert(
             id,
@@ -905,13 +958,16 @@ impl DocumentLayout {
             }
             _ => {}
         }
-        let sample = (!block.kind().is_code() && !block.is_void()).then(|| {
-            (
-                f32::from(layout.natural_width),
-                block.len() as f32 * f32::from(layout.font_size),
-            )
-        });
-        self.note_measure(index, layout.measure, sample);
+        // (A table's cells are as wide as their columns: no measure of how
+        // wide its text runs in a column.)
+        let sample =
+            (!block.kind().is_code() && !block.is_void() && !block.is_table()).then(|| {
+                (
+                    f32::from(layout.natural_width),
+                    block.len() as f32 * f32::from(layout.font_size),
+                )
+            });
+        self.note_measure(index, layout.measure, layout.table_bands(), sample);
         Some(layout)
     }
 
@@ -947,14 +1003,15 @@ impl DocumentLayout {
         let (Some(block), Some(env)) = (document.block(index), self.env.as_ref()) else {
             return;
         };
-        let (measure, _) = block::measure_block(
+        let (measure, _, bands) = block::measure_block(
             &previewed(self.image_preview, block),
             &env.style,
             env.column_width,
             &env.text_system,
             marker,
+            previewed_widths(&self.table_preview, block),
         );
-        self.note_measure(index, measure, None);
+        self.note_measure(index, measure, bands, None);
     }
 
     pub(crate) fn is_measured(&self, index: usize) -> bool {
@@ -1000,6 +1057,57 @@ impl DocumentLayout {
                 self.refine_cursor = self.refine_cursor.min(index);
             }
         }
+    }
+
+    /// Lays the table `preview.0` out at the column widths `preview.1`
+    /// (thousandths, as `Table::widths`) instead of at its own, until this
+    /// is called with `None`: what a drag of a column's border shows while
+    /// it lasts (`docs/tables-design.md`, 4.11). As with an image's
+    /// preview, the document is not touched: the block is laid out again,
+    /// its cells that keep their width taken over, and what comes after it
+    /// is placed again.
+    // The drag of a column's border (stage 3 of the design) calls it; until
+    // then only the tests do.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn set_table_preview(
+        &mut self,
+        preview: Option<(BlockId, Box<[u16]>)>,
+        document: &Document,
+    ) {
+        if self.table_preview == preview {
+            return;
+        }
+        let before = self.table_preview.as_ref().map(|(id, _)| *id);
+        self.table_preview = preview;
+        let after = self.table_preview.as_ref().map(|(id, _)| *id);
+        for id in [before, after.filter(|id| Some(*id) != before)]
+            .into_iter()
+            .flatten()
+        {
+            let Some(index) = self.slots.iter().position(|slot| slot.id == id) else {
+                self.layouts.remove(&id);
+                continue;
+            };
+            if document.block(index).is_some_and(|block| block.id() == id) && self.env.is_some() {
+                // Laid out again now (the old layout lends the cells that
+                // keep their width), which places what follows again.
+                self.shape(index, document, Reflow::Edit);
+            } else {
+                self.layouts.remove(&id);
+                if std::mem::take(&mut self.slots[index].measured) {
+                    self.unmeasured += 1;
+                    self.placed = self.placed.min(index.saturating_sub(KEEP_LOOKAHEAD));
+                    self.refine_cursor = self.refine_cursor.min(index);
+                }
+            }
+        }
+    }
+
+    /// The column widths the table `id` is laid out at while a border is
+    /// dragged (see [`Self::set_table_preview`]).
+    #[cfg(test)]
+    pub(crate) fn table_preview(&self) -> Option<(BlockId, Box<[u16]>)> {
+        self.table_preview.clone()
     }
 
     /// The width the image block `id` is laid out at while it is being
@@ -1162,8 +1270,11 @@ impl DocumentLayout {
         let (pad_top, page) = self.env.as_ref().map_or((0., None), |env| {
             (f32::from(env.pad_top), env.page.as_ref())
         });
-        let place = match page {
-            Some(geometry) => place_paged(
+        let place = match (page, &self.slots[index].bands) {
+            (Some(geometry), Some(bands)) if measure.table.is_some() => {
+                place_table_paged(geometry, pad_top, previous, measure, bands)
+            }
+            (Some(geometry), _) => place_paged(
                 geometry,
                 pad_top,
                 previous,
@@ -1173,7 +1284,7 @@ impl DocumentLayout {
                     self.slots[index + 1..].iter().map(|slot| &slot.measure),
                 ),
             ),
-            None => place_flow(previous, measure, pad_top),
+            (None, _) => place_flow(previous, measure, pad_top),
         };
         self.slots[index].place = place;
         self.placed = index + 1;
@@ -1213,7 +1324,13 @@ impl DocumentLayout {
         let index = index.min(last);
         self.place_through(index);
         let slot = &self.slots[index];
-        px(slot.place.top + slot.measure.pad_top)
+        // (A table's first line has its cell's padding above it.)
+        let pad = if slot.measure.table.is_some() {
+            TABLE_PAD_Y
+        } else {
+            slot.measure.pad_top
+        };
+        px(slot.place.top + pad)
     }
 
     /// The block whose box top is the last one at or above content-space
@@ -1422,6 +1539,7 @@ impl DocumentLayout {
             marker,
             None,
             Reflow::Edit,
+            previewed_widths(&self.table_preview, block),
         )
     }
 
@@ -1482,17 +1600,33 @@ pub(crate) struct Segment {
     /// Content-space top and bottom of the segment's part of the box.
     pub(crate) top: Pixels,
     pub(crate) bottom: Pixels,
+    /// A table whose header row is drawn again at the top of this sheet:
+    /// the content-space top of that copy, which is as tall as the header
+    /// row and stands right above `top` (`docs/tables-design.md`, 4.10).
+    pub(crate) header: Option<Pixels>,
 }
 
 impl Placed {
+    /// The shift of band `band` (a row for every block but a table).
+    fn band_shift(&self, band: usize) -> Pixels {
+        row_shift(self.shifts.as_deref(), band)
+    }
+
     fn shift(&self, row: usize) -> Pixels {
-        row_shift(self.shifts.as_deref(), row)
+        self.band_shift(self.layout.band_of(row))
     }
 
     /// Content-space y of the top of row `row`.
     pub(crate) fn row_top(&self, row: usize) -> Pixels {
         let row = row.min(self.layout.rows.len() - 1);
         self.top + self.layout.rows[row].y + self.shift(row)
+    }
+
+    /// Content-space y of the top of band `band` (a row for every block
+    /// but a table).
+    pub(crate) fn band_top(&self, band: usize) -> Pixels {
+        let band = band.min(self.layout.band_count() - 1);
+        self.top + self.layout.band_y(band) + self.band_shift(band)
     }
 
     /// The sheet (0-based) row `row` is on: the sheet of the block's first
@@ -1502,8 +1636,9 @@ impl Placed {
     /// from the edge of a sheet. 0 in flow view.
     pub(crate) fn row_page(&self, row: usize) -> usize {
         let row = row.min(self.layout.rows.len() - 1);
+        let band = self.layout.band_of(row);
         let moved = self.shifts.as_deref().map_or(0, |shifts| {
-            shifts.partition_point(|shift| shift.first_row as usize <= row)
+            shifts.partition_point(|shift| shift.first_row as usize <= band)
         });
         self.page as usize + moved
     }
@@ -1526,9 +1661,14 @@ impl Placed {
             text_top + self.page_y
         } else {
             // The first row of a later sheet stands at the top of the text
-            // area.
+            // area; a table's first band below the copy of its header and
+            // its cell's padding.
             let first = starts[segment];
-            text_top - self.layout.rows[first].y - self.shift(first)
+            let below = match &self.layout.table {
+                Some(_) => px(TABLE_PAD_Y) + self.header_copy_above(first).unwrap_or(px(0.)),
+                None => px(0.),
+            };
+            text_top + below - self.layout.band_y(first) - self.band_shift(first)
         };
         Placed {
             layout: self.layout.clone(),
@@ -1539,25 +1679,58 @@ impl Placed {
         }
     }
 
-    /// First row of each segment, with the row count as the last entry.
+    /// The height of the copy of a table's header row that stands above
+    /// band `band`, when a later sheet starts with that band and shows
+    /// the copy.
+    fn header_copy_above(&self, band: usize) -> Option<Pixels> {
+        let table = self.layout.table.as_ref()?;
+        let shifts = self.shifts.as_deref()?;
+        shifts
+            .iter()
+            .find(|shift| shift.first_row as usize == band && shift.header)
+            .map(|_| table.header_height())
+    }
+
+    /// First band of each segment (a row for every block but a table),
+    /// with the band count as the last entry.
     pub(crate) fn segment_starts(&self) -> Vec<usize> {
-        let rows = self.layout.rows.len();
+        let bands = self.layout.band_count();
         let mut starts = vec![0];
         if let Some(shifts) = &self.shifts {
             starts.extend(
                 shifts
                     .iter()
                     .map(|shift| shift.first_row as usize)
-                    .filter(|row| *row > 0 && *row < rows),
+                    .filter(|band| *band > 0 && *band < bands),
             );
         }
-        starts.push(rows);
+        starts.push(bands);
         starts
     }
 
     /// The rows on each sheet.
     pub(crate) fn segments(&self) -> Vec<Segment> {
         let starts = self.segment_starts();
+        if let Some(table) = &self.layout.table {
+            return starts
+                .windows(2)
+                .map(|pair| {
+                    let (first, last) = (pair[0], pair[1] - 1);
+                    let top = self.band_top(first) - px(TABLE_PAD_Y);
+                    let bottom =
+                        self.band_top(last) + self.layout.line_height + table.below_band(last);
+                    let header = self
+                        .header_copy_above(first)
+                        .filter(|_| first > 0)
+                        .map(|height| top - height);
+                    Segment {
+                        top,
+                        bottom,
+                        header,
+                    }
+                })
+                .collect();
+        }
         let pad_top = px(self.layout.measure.pad_top);
         let pad_bottom = px(self.layout.measure.pad_bottom);
         let last = starts.len() - 2;
@@ -1570,14 +1743,45 @@ impl Placed {
                 let bottom = self.row_top(rows.end - 1)
                     + self.layout.line_height
                     + if ix == last { pad_bottom } else { px(0.) };
-                Segment { top, bottom }
+                Segment {
+                    top,
+                    bottom,
+                    header: None,
+                }
             })
             .collect()
     }
 
+    /// The band at content-space `y`, clamped: the last one whose top is
+    /// at or above it (above the block its first one, between two sheets
+    /// the last one of the upper sheet).
+    pub(crate) fn band_at(&self, y: Pixels) -> usize {
+        let count = self.layout.band_count();
+        let (mut low, mut high) = (0, count);
+        // The band tops grow down the block (a shift only moves down).
+        while low < high {
+            let middle = (low + high) / 2;
+            if self.band_top(middle) <= y {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        low.saturating_sub(1)
+    }
+
     /// The row at content-space `y`, clamped: above the block its first
-    /// row, between two sheets the last row of the upper one.
+    /// row, between two sheets the last row of the upper one. In a table
+    /// the first row (the leftmost cell's) of the band at `y`; what is
+    /// under a point there is [`Self::row_at_point`].
     pub(crate) fn row_at(&self, y: Pixels) -> usize {
+        if let Some(table) = &self.layout.table {
+            let band = self.band_at(y);
+            return table.bands[band]
+                .rows
+                .first()
+                .map_or(0, |row| *row as usize);
+        }
         let starts = self.segment_starts();
         let mut found = 0;
         for pair in starts.windows(2) {
@@ -1591,6 +1795,79 @@ impl Placed {
         found
     }
 
+    /// The row under the point (`x` from the column's left edge, `y` in
+    /// content space), clamped: [`Self::row_at`] for every block but a
+    /// table; in a table the line of the cell under `x` in the band at
+    /// `y`, or that cell's last line where it has fewer lines than the
+    /// band's row.
+    pub(crate) fn row_at_point(&self, x: Pixels, y: Pixels) -> usize {
+        let Some(table) = &self.layout.table else {
+            return self.row_at(y);
+        };
+        let band = self.band_at(y);
+        let table_row = table.bands[band].row as usize;
+        let Some(cell) = table.cell_at_x(table_row, x) else {
+            return self.row_at(y);
+        };
+        let first_band = table.rows[table_row].bands.start as usize;
+        let line = (band - first_band).min(cell.rows.len().saturating_sub(1));
+        cell.rows.start + line
+    }
+
+    /// The rows between two content-space heights: every row of the bands
+    /// from the one at `top` to the one at `bottom`.
+    pub(crate) fn rows_between(&self, top: Pixels, bottom: Pixels) -> RowWindow {
+        let Some(table) = &self.layout.table else {
+            return RowWindow::Range(self.row_at(top)..self.row_at(bottom) + 1);
+        };
+        let bands = self.band_at(top)..self.band_at(bottom) + 1;
+        let mut rows: Vec<usize> = table.bands[bands]
+            .iter()
+            .flat_map(|band| band.rows.iter().map(|row| *row as usize))
+            .collect();
+        rows.sort_unstable();
+        RowWindow::Rows(rows)
+    }
+
+    /// The rows on the block's sheet `segment` (see
+    /// [`Self::segment_starts`]).
+    pub(crate) fn sheet_rows(&self, segment: usize) -> RowWindow {
+        let starts = self.segment_starts();
+        let segment = segment.min(starts.len().saturating_sub(2));
+        let bands = starts[segment]..starts[segment + 1];
+        let Some(table) = &self.layout.table else {
+            return RowWindow::Range(bands);
+        };
+        let mut rows: Vec<usize> = table.bands[bands]
+            .iter()
+            .flat_map(|band| band.rows.iter().map(|row| *row as usize))
+            .collect();
+        rows.sort_unstable();
+        RowWindow::Rows(rows)
+    }
+
+    /// The rows of a table's header row, which a copy of it draws at its
+    /// own top (`0..0` for every other block).
+    pub(crate) fn header_rows(&self) -> Range<usize> {
+        self.layout
+            .table
+            .as_ref()
+            .map_or(0..0, |table| table.header_rows())
+    }
+
+    /// The content-space top of each copy of a table's header row on the
+    /// sheets after its first (none for every other block, in flow view
+    /// and for a table without a header row that repeats).
+    pub(crate) fn header_copies(&self) -> Vec<Pixels> {
+        if self.layout.table.is_none() {
+            return Vec::new();
+        }
+        self.segments()
+            .iter()
+            .filter_map(|segment| segment.header)
+            .collect()
+    }
+
     /// The picture of an image block: x from the column's left edge, y in
     /// content space. `None` for every other block.
     pub(crate) fn image_rect(&self) -> Option<Bounds<Pixels>> {
@@ -1600,8 +1877,13 @@ impl Placed {
     }
 
     /// The bottom of the block's box in content space: under its last row
-    /// and its inner padding, on the sheet that row is on.
+    /// and its inner padding, on the sheet that row is on. A table's under
+    /// its last band, which need not hold its last row.
     pub(crate) fn bottom(&self) -> Pixels {
+        if let Some(table) = &self.layout.table {
+            let last = self.layout.band_count() - 1;
+            return self.band_top(last) + self.layout.line_height + table.below_band(last);
+        }
         let last = self.layout.rows.len() - 1;
         self.row_top(last) + self.layout.line_height + px(self.layout.measure.pad_bottom)
     }
@@ -1621,7 +1903,7 @@ impl Placed {
 
     /// One rectangle per row for the bytes in `range`, one row high. Only
     /// the rows in `rows` are looked at.
-    pub(crate) fn rects(&self, range: Range<usize>, rows: Range<usize>) -> Vec<Bounds<Pixels>> {
+    pub(crate) fn rects(&self, range: Range<usize>, rows: &RowWindow) -> Vec<Bounds<Pixels>> {
         self.row_rects(range, rows)
             .into_iter()
             .map(|(_, bounds)| bounds)
@@ -1632,7 +1914,7 @@ impl Placed {
     pub(crate) fn row_rects(
         &self,
         range: Range<usize>,
-        rows: Range<usize>,
+        rows: &RowWindow,
     ) -> Vec<(usize, Bounds<Pixels>)> {
         self.layout
             .rects_for_range(range, rows)
@@ -1643,7 +1925,7 @@ impl Placed {
 
     /// Like [`Self::rects`], but only as high as the text's ink: what
     /// highlights and tints behind text cover.
-    pub(crate) fn ink_rects(&self, range: Range<usize>, rows: Range<usize>) -> Vec<Bounds<Pixels>> {
+    pub(crate) fn ink_rects(&self, range: Range<usize>, rows: &RowWindow) -> Vec<Bounds<Pixels>> {
         let (ink_top, ink_height) = self.layout.ink_box();
         self.layout
             .rects_for_range(range, rows)

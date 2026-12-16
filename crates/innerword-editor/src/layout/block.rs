@@ -71,6 +71,7 @@ use innerword_core::{Alignment, Block, BlockKind, ImageId, text};
 
 use super::{
     style::{BlockMetrics, Decorations, Group, LayoutStyle, Marker},
+    table::{self, TableLayout},
     wrap::{self, INLINE_CODE_PAD, INLINE_CODE_SCALE, WrapGlyph},
 };
 
@@ -150,6 +151,23 @@ pub(crate) struct Measure {
     pub(crate) keep_together: bool,
     /// The next block starts a new page (page view).
     pub(crate) page_break: bool,
+    /// A table: what its rows add to its bands (see `layout::table`).
+    pub(crate) table: Option<TableMeasure>,
+}
+
+/// What the measure of a table has besides its bands (`rows` counts its
+/// bands). The bands of each table row are kept beside the measure, in
+/// the layout's slot, for placement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TableMeasure {
+    /// The height of the table that is not in its bands: the paddings of
+    /// every row, and the room of the header's rule.
+    pub(crate) extra: f32,
+    /// The first row is the header row.
+    pub(crate) header: bool,
+    /// What has to fit on a sheet for the table to start there (see
+    /// [`Measure::lead`]).
+    pub(crate) lead: f32,
 }
 
 impl Default for Measure {
@@ -166,6 +184,7 @@ impl Default for Measure {
             keep_with_next: false,
             keep_together: false,
             page_break: false,
+            table: None,
         }
     }
 }
@@ -185,19 +204,28 @@ impl Measure {
             keep_with_next: heading,
             keep_together: heading || kind.is_void(),
             page_break: matches!(kind, BlockKind::PageBreak),
+            table: None,
         }
     }
 
     /// Height of the block's box: padding and rows, without outer space.
     pub(crate) fn height(&self) -> f32 {
-        self.pad_top + self.rows as f32 * self.line_height + self.pad_bottom
+        let height = self.pad_top + self.rows as f32 * self.line_height + self.pad_bottom;
+        match &self.table {
+            Some(table) => height + table.extra,
+            None => height,
+        }
     }
 
     /// What has to fit on a sheet for the block to start there: all of a
     /// block that stays together or has no more than three rows, otherwise
     /// its first two rows (no single row is left behind at the bottom of a
-    /// sheet).
+    /// sheet). A table's first row, or its header row and the first line
+    /// of the row after it (`layout::table`).
     pub(crate) fn lead(&self) -> f32 {
+        if let Some(table) = &self.table {
+            return table.lead;
+        }
         if self.keep_together || self.rows <= 3 {
             self.height()
         } else {
@@ -215,14 +243,17 @@ impl Measure {
         marker: Marker,
     ) -> Self {
         let metrics = style.metrics(block, marker, column_width);
+        if block.is_table() {
+            // One line per table row.
+            return table::estimate(block, &metrics).0;
+        }
         let rows = if block.is_void() {
             1
         } else {
             let width = f32::from(text_width(&metrics, column_width)).max(1.);
             let per_byte = (f32::from(metrics.font_size) * advance).max(0.01);
             let fit = (width / per_byte).max(1.);
-            // A table's flat text: its rows are lines (see `measure`).
-            let text = block.flat_text();
+            let text = block.text();
             if text.len() as f32 <= fit && !block.kind().is_code() {
                 // The common case needs no scan: one short line (a soft
                 // break in it is rare and only costs one row of error).
@@ -271,7 +302,7 @@ impl PartialEq for RowPrint {
 }
 
 /// One hard line of a block.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Line {
     pub(crate) layout: Arc<WrappedLineLayout>,
     pub(crate) text: SharedString,
@@ -343,6 +374,81 @@ pub(crate) struct Row {
     pub(crate) code: Vec<CodeFragment>,
 }
 
+impl Row {
+    /// An empty row at `offset`: what a block without text has.
+    pub(crate) fn empty(offset: usize) -> Row {
+        Row {
+            range: offset..offset,
+            line: 0,
+            x_start: px(0.),
+            width: px(0.),
+            y: px(0.),
+            soft_wrapped: false,
+            glyphs: (GlyphPos { run: 0, glyph: 0 }, GlyphPos { run: 0, glyph: 0 }),
+            dx: px(0.),
+            justify: None,
+            code: Vec::new(),
+        }
+    }
+}
+
+/// The rows a question about a stretch of height answers (the viewport, a
+/// sheet): a range of row indices for every block but a table, and for a
+/// table the rows of the bands in it, which are not a range once a table
+/// row has more than one line (`docs/tables-design.md`, 4.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RowWindow {
+    Range(Range<usize>),
+    /// Row indices, ascending.
+    Rows(Vec<usize>),
+}
+
+impl RowWindow {
+    /// Every row.
+    pub(crate) fn all() -> RowWindow {
+        RowWindow::Range(0..usize::MAX)
+    }
+
+    pub(crate) fn contains(&self, row: usize) -> bool {
+        match self {
+            RowWindow::Range(range) => range.contains(&row),
+            RowWindow::Rows(rows) => rows.binary_search(&row).is_ok(),
+        }
+    }
+
+    /// The first row in it (or where it would be).
+    pub(crate) fn start(&self) -> usize {
+        match self {
+            RowWindow::Range(range) => range.start,
+            RowWindow::Rows(rows) => rows.first().copied().unwrap_or(0),
+        }
+    }
+
+    /// One past the last row in it.
+    pub(crate) fn end(&self) -> usize {
+        match self {
+            RowWindow::Range(range) => range.end,
+            RowWindow::Rows(rows) => rows.last().map_or(0, |row| row + 1),
+        }
+    }
+
+    /// Its rows, ascending. (A window of every row is bounded by the
+    /// caller.)
+    pub(crate) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        let (range, rows) = match self {
+            RowWindow::Range(range) => (range.clone(), &[][..]),
+            RowWindow::Rows(rows) => (0..0, rows.as_slice()),
+        };
+        range.chain(rows.iter().copied())
+    }
+}
+
+impl From<Range<usize>> for RowWindow {
+    fn from(range: Range<usize>) -> Self {
+        RowWindow::Range(range)
+    }
+}
+
 /// Where the picture of an image block is, in the block's box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ImageBox {
@@ -398,6 +504,8 @@ pub(crate) struct BlockLayout {
     pieces: Vec<Piece>,
     /// What the pieces were shaped from.
     source: Option<Source>,
+    /// A table's columns, rows, cells and bands (see `layout::table`).
+    pub(crate) table: Option<Box<TableLayout>>,
 }
 
 /// A run of whole rows of a block that was shaped in pieces.
@@ -441,27 +549,28 @@ pub(crate) fn font_runs(block: &Block, style: &LayoutStyle) -> Vec<(usize, Font)
 }
 
 /// Shapes slices of one block's text.
-struct Shaper<'a> {
-    text: &'a str,
-    runs: &'a [(usize, Font)],
-    font_size: Pixels,
-    text_width: Pixels,
-    ink: Hsla,
+#[derive(Clone, Copy)]
+pub(super) struct Shaper<'a> {
+    pub(super) text: &'a str,
+    pub(super) runs: &'a [(usize, Font)],
+    pub(super) font_size: Pixels,
+    pub(super) text_width: Pixels,
+    pub(super) ink: Hsla,
     /// The inline code of the block (see `LayoutStyle::code_ranges`).
-    code: &'a [Range<usize>],
-    text_system: &'a WindowTextSystem,
+    pub(super) code: &'a [Range<usize>],
+    pub(super) text_system: &'a WindowTextSystem,
 }
 
 /// The hard lines and the rows of a slice. Row offsets are block offsets;
 /// `Row::line` counts from the slice's first line; `Row::y` is not set.
-struct Shaped {
-    lines: Vec<Line>,
-    rows: Vec<Row>,
+pub(super) struct Shaped {
+    pub(super) lines: Vec<Line>,
+    pub(super) rows: Vec<Row>,
 }
 
 impl Shaper<'_> {
     /// Shapes `text[range]`, which must start at the start of a row.
-    fn shape(&self, range: Range<usize>) -> Shaped {
+    pub(super) fn shape(&self, range: Range<usize>) -> Shaped {
         #[cfg(test)]
         SHAPED_BYTES.with(|bytes| bytes.set(bytes.get() + range.len()));
         let slice: SharedString = self.text[range.clone()].to_string().into();
@@ -759,26 +868,40 @@ fn runs_suffix(
 }
 
 /// The measure of `block` at `column_width`, without keeping its layout.
-/// Also returns the sum of its line widths (for calibrating estimates).
+/// Also returns the sum of its line widths (for calibrating estimates)
+/// and, for a table, the bands of each of its rows. `widths` are the
+/// column widths a table is laid out at instead of its own.
 pub(crate) fn measure_block(
     block: &Block,
     style: &LayoutStyle,
     column_width: Pixels,
     text_system: &WindowTextSystem,
     marker: Marker,
-) -> (Measure, Pixels) {
+    widths: Option<&[u16]>,
+) -> (Measure, Pixels, Option<std::rc::Rc<[u32]>>) {
     let metrics = style.metrics(block, marker, column_width);
     if block.is_void() {
-        return (Measure::new(&metrics, block.kind(), 1), px(0.));
+        return (Measure::new(&metrics, block.kind(), 1), px(0.), None);
+    }
+    if block.is_table() {
+        // A table is measured by laying it out: its cells and bands are
+        // what its height is.
+        let layout = BlockLayout::shape(
+            block,
+            style,
+            column_width,
+            text_system,
+            marker,
+            None,
+            Reflow::Edit,
+            widths,
+        );
+        return (layout.measure, px(0.), layout.table_bands());
     }
     let runs = font_runs(block, style);
     let code = style.code_ranges(block);
-    // A table is shaped as the paragraph of its flat text (a cell edge a
-    // tab, a row edge a line break: the same offsets) until the editor
-    // learns tables, so no separator reaches the text system.
-    let flat = block.flat_text();
     let shaper = Shaper {
-        text: &flat,
+        text: block.text(),
         runs: &runs,
         font_size: metrics.font_size,
         text_width: text_width(&metrics, column_width),
@@ -808,7 +931,7 @@ pub(crate) fn measure_block(
             None => break,
         }
     }
-    (Measure::new(&metrics, block.kind(), rows), natural)
+    (Measure::new(&metrics, block.kind(), rows), natural, None)
 }
 
 impl BlockLayout {
@@ -816,7 +939,10 @@ impl BlockLayout {
     /// the gutter its numbered list needs ([`Marker::NONE`] otherwise).
     /// `previous` is an earlier layout of the same block, if one is at
     /// hand: a very long block takes over what did not change from it
-    /// (see the module documentation).
+    /// (see the module documentation), a table the cells that did not
+    /// change. `widths` are the column widths a table is laid out at
+    /// instead of its own (the preview of a drag).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn shape(
         block: &Block,
         style: &LayoutStyle,
@@ -825,6 +951,7 @@ impl BlockLayout {
         marker: Marker,
         previous: Option<&BlockLayout>,
         reflow: Reflow,
+        widths: Option<&[u16]>,
     ) -> Self {
         let metrics = style.metrics(block, marker, column_width);
         let text_width = text_width(&metrics, column_width);
@@ -868,6 +995,7 @@ impl BlockLayout {
             natural_width: px(0.),
             pieces: Vec::new(),
             source: None,
+            table: None,
         };
         // Rows that were shaped now (the others came with their alignment
         // from `previous`).
@@ -888,10 +1016,8 @@ impl BlockLayout {
                 let bottom = (baseline + down + pad).min(metrics.line_height);
                 layout.code_box = (top, (bottom - top).max(px(1.)));
             }
-            // A table's flat text, as in `measure`.
-            let flat = block.flat_text();
             let shaper = Shaper {
-                text: &flat,
+                text: block.text(),
                 runs: &runs,
                 font_size: metrics.font_size,
                 text_width,
@@ -899,6 +1025,19 @@ impl BlockLayout {
                 code: &code,
                 text_system,
             };
+            if let Some(table) = block.as_table() {
+                table::shape_table(
+                    &mut layout,
+                    block,
+                    table,
+                    widths,
+                    shaper,
+                    column_width,
+                    &metrics,
+                    previous.and_then(|previous| previous.table.as_deref()),
+                );
+                return layout;
+            }
             let (whole_limit, piece_bytes) = piece_limits();
             if shaper.text.len() <= whole_limit {
                 let shaped = shaper.shape(0..shaper.text.len());
@@ -929,18 +1068,7 @@ impl BlockLayout {
         if layout.rows.is_empty() {
             // A void block, or a shaping failure: one empty row keeps every
             // caller's "there is always a row" assumption true.
-            layout.rows.push(Row {
-                range: 0..0,
-                line: 0,
-                x_start: px(0.),
-                width: px(0.),
-                y: px(0.),
-                soft_wrapped: false,
-                glyphs: (GlyphPos { run: 0, glyph: 0 }, GlyphPos { run: 0, glyph: 0 }),
-                dx: px(0.),
-                justify: None,
-                code: Vec::new(),
-            });
+            layout.rows.push(Row::empty(0));
             layout.pieces.clear();
             layout.source = None;
         }
@@ -967,6 +1095,65 @@ impl BlockLayout {
     /// reflowing its rows (see the module documentation).
     pub(crate) fn has_seam(&self) -> bool {
         self.pieces.iter().any(|piece| piece.seam)
+    }
+
+    /// A table's bands of each of its rows; `None` for any other block.
+    pub(crate) fn table_bands(&self) -> Option<std::rc::Rc<[u32]>> {
+        self.table.as_ref().map(|table| table.row_bands())
+    }
+
+    /// How many bands the block has: its rows, or a table's line slots.
+    pub(crate) fn band_count(&self) -> usize {
+        match &self.table {
+            Some(table) => table.bands.len(),
+            None => self.rows.len(),
+        }
+    }
+
+    /// The band row `row_ix` stands in: the row itself, but in a table.
+    pub(crate) fn band_of(&self, row_ix: usize) -> usize {
+        match &self.table {
+            Some(table) => table.row_band.get(row_ix).map_or(0, |band| *band as usize),
+            None => row_ix,
+        }
+    }
+
+    /// The top of band `band`, from the top of the block's box.
+    pub(crate) fn band_y(&self, band: usize) -> Pixels {
+        match &self.table {
+            Some(table) => table
+                .bands
+                .get(band.min(table.bands.len().saturating_sub(1)))
+                .map_or(px(0.), |band| band.y),
+            None => self.rows[band.min(self.rows.len() - 1)].y,
+        }
+    }
+
+    /// The right edge of the text box row `row_ix` is wrapped in, from the
+    /// left edge of the block's text box: the text width, or in a table
+    /// the right edge of the row's cell's text.
+    pub(crate) fn row_edge(&self, row_ix: usize) -> Pixels {
+        match &self.table {
+            Some(table) => table
+                .row_cell
+                .get(row_ix)
+                .and_then(|cell| table.cells.get(*cell as usize))
+                .map_or(self.text_width, |cell| cell.text_left + cell.width),
+            None => self.text_width,
+        }
+    }
+
+    /// How wide the text of row `row_ix` is drawn, from its first glyph,
+    /// without the white space at its end: what aligning it moves.
+    pub(super) fn visible_width(&self, row_ix: usize) -> Pixels {
+        let row = &self.rows[row_ix];
+        let Some(line) = self.lines.get(row.line) else {
+            return px(0.);
+        };
+        let local = row.range.start - line.start..row.range.end - line.start;
+        let row_text = line.text.get(local.clone()).unwrap_or("");
+        let trimmed = local.start + row_text.trim_end().len();
+        self.drawn_x(row, trimmed)
     }
 
     /// Fills `lines`, `rows` and `pieces` for a long text: what `previous`
@@ -1289,7 +1476,7 @@ impl BlockLayout {
     /// first glyph, without alignment or justification: its shaped x,
     /// moved by what the inline code before it saves. A position at
     /// either end of a stretch of code is outside its chip.
-    fn drawn_x(&self, row: &Row, index: usize) -> Pixels {
+    pub(super) fn drawn_x(&self, row: &Row, index: usize) -> Pixels {
         let shaped = self.natural_x(row, index);
         let mut saved = px(0.);
         for code in &row.code {
@@ -1459,7 +1646,7 @@ impl BlockLayout {
         // The white space a row wraps at hangs past the text box, and a
         // caret in it is drawn at the edge: that is where it is found.
         let edge = if row.soft_wrapped {
-            self.text_width
+            self.row_edge(row_ix)
         } else {
             Pixels::MAX
         };
@@ -1526,7 +1713,7 @@ impl BlockLayout {
         let mut x = self.x_in_row(row_ix, offset);
         if row.soft_wrapped {
             // The white space a row wraps at hangs past the text box.
-            x = x.min(self.text_width);
+            x = x.min(self.row_edge(row_ix));
         }
         (
             row_ix,
@@ -1559,8 +1746,9 @@ impl BlockLayout {
         if row.soft_wrapped {
             // The white space a row wraps at hangs past the text box;
             // what is painted for it stays inside.
-            x0 = x0.min(self.text_width);
-            x1 = x1.min(self.text_width);
+            let edge = self.row_edge(row_ix);
+            x0 = x0.min(edge);
+            x1 = x1.min(edge);
         }
         if covers_break {
             x1 += self.font_size * NEWLINE_STUB;
@@ -1580,12 +1768,12 @@ impl BlockLayout {
 
     /// One rectangle per row for the bytes in `range`: `(row, rectangle)`,
     /// block-local, one row high. Only rows inside `window` are looked at
-    /// (pass `0..usize::MAX` for all). A void block is one rectangle across
-    /// its row; an image is its picture.
+    /// (pass [`RowWindow::all`] for all). A void block is one rectangle
+    /// across its row; an image is its picture.
     pub(crate) fn rects_for_range(
         &self,
         range: Range<usize>,
-        window: Range<usize>,
+        window: &RowWindow,
     ) -> Vec<(usize, Bounds<Pixels>)> {
         if let Some(picture) = self.image_bounds() {
             return vec![(0, picture)];
@@ -1600,12 +1788,15 @@ impl BlockLayout {
                 ),
             )];
         }
-        let first = self.row_for_offset(range.start).max(window.start);
+        let first = self.row_for_offset(range.start).max(window.start());
         let mut rects = Vec::new();
-        for row_ix in first..self.rows.len().min(window.end) {
+        for row_ix in first..self.rows.len().min(window.end()) {
             let row = &self.rows[row_ix];
             if row.range.start > range.end {
                 break;
+            }
+            if !window.contains(row_ix) {
+                continue;
             }
             if let Some((x0, x1)) = self.span_in_row(row_ix, &range) {
                 rects.push((

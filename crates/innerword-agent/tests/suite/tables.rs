@@ -1929,3 +1929,83 @@ fn a_column_aligned_otherwise_keeps_the_cells_and_their_comments() {
     assert_eq!(anchors(&fx, id).len(), 3);
     assert!(anchors(&fx, id).iter().all(|(_, text)| text.is_some()));
 }
+
+/// A text that quotes cells the way the Markdown an agent reads writes them, `|` between
+/// them, is the same place as the plain text with tabs: an edit refuses it with the
+/// sentence across cells (exit code 2, not "not found") and `find` marks it (the review's
+/// R3-1).
+#[test]
+fn cells_quoted_with_pipes_are_refused_and_marked_as_across_cells() {
+    let fx = fixture();
+    let doc = fx.create(
+        None,
+        "# People\n\nintro\n\n| Name | Work | City | Year |\n| --- | --- | --- | --- |\n| **Ann** | Novelist | Rome | 2019 |\n\nafter\n",
+    );
+    let id = doc.id;
+    let before = fx.dump();
+    for (old, case) in [
+        ("Novelist | Rome", "runs across cells of a table"),
+        ("| Ann | Novelist | Rome |", "runs across cells of a table"),
+        ("| **Ann** | Novelist |", "runs across cells of a table"),
+        ("Year |\n| Ann | Novelist", "runs across cells of a table"),
+        (
+            "| Name | Work | City | Year |\n| Ann | Novelist | Rome | 2019 |",
+            "runs across cells of a table",
+        ),
+        ("intro\n| Name | Work", "runs into a table"),
+        ("| Rome | 2019 |\nafter", "runs out of a table"),
+    ] {
+        // A dry run says the same, as the real one.
+        let dry = fx.library.edit(&EditRequest {
+            document: id.into(),
+            old_text: old.into(),
+            new_text: "X".into(),
+            write: innerword_agent::WriteOptions::dry_run(),
+            ..Default::default()
+        });
+        assert!(refused(dry).contains(case), "{old:?}");
+        let message = refused(edit(&fx, id, old, "X"));
+        assert!(message.contains(case), "{old:?}: {message}");
+        assert!(
+            message.contains("give the whole table as Markdown"),
+            "{old:?}: {message}"
+        );
+        // `find` marks it.
+        let found = find(&fx, id, old);
+        assert_eq!(found.count, 1, "{old:?}: {found:?}");
+        assert!(found.occurrences[0].across_cells, "{old:?}: {found:?}");
+    }
+    assert_eq!(fx.dump(), before, "nothing was written");
+    // What is not there is still not found.
+    assert!(matches!(
+        edit(&fx, id, "Novelist | Paris", "X"),
+        Err(Error::NoMatch { .. })
+    ));
+    // A paragraph's own pipes are its text.
+    let other = fx.create(None, "a | b\n\n| x | y |\n| --- | --- |\n| a | b |\n");
+    let found = find(&fx, other.id, "a | b");
+    assert_eq!(found.count, 1);
+    assert!(!found.occurrences[0].across_cells);
+    // One cell quoted as Markdown still edits that cell.
+    edit(&fx, id, "**Ann**", "**Anne**").unwrap();
+    edit(&fx, id, "Novelist", "Poet").unwrap();
+    assert_eq!(
+        cells(&fx.document(id), 2),
+        [
+            ["Name", "Work", "City", "Year"],
+            ["Anne", "Poet", "Rome", "2019"]
+        ]
+    );
+    // And a whole table given as Markdown still changes its shape.
+    edit(
+        &fx,
+        id,
+        "| Name | Work | City | Year |\n| --- | --- | --- | --- |\n| **Anne** | Poet | Rome | 2019 |",
+        "| Name | City |\n| --- | --- |\n| Anne | Rome |",
+    )
+    .unwrap();
+    assert_eq!(
+        cells(&fx.document(id), 2),
+        [["Name", "City"], ["Anne", "Rome"]]
+    );
+}

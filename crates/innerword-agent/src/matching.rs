@@ -236,12 +236,101 @@ pub(crate) fn find(document: &Document, wanted: &str, literal: bool) -> Result<M
                 whole_table: blocks.len() == 1 && blocks[0].is_table(),
             });
         }
+        let ranges = quoted_rows(document, &flat, needle);
+        if !ranges.is_empty() {
+            return Ok(Matches {
+                ranges,
+                matched_as: Some(MatchedAs::Markdown),
+                whole_table: false,
+            });
+        }
     }
     Ok(Matches {
         ranges: Vec::new(),
         matched_as: None,
         whole_table: false,
     })
+}
+
+/// Where a text that quotes cells of a table as the Markdown an agent reads writes them
+/// stands: a row is a line, its cells are divided by `|` (`Novelist | Rome`, `| Ann |
+/// Novelist |`), and lines of text may stand before and after the rows. Such a quote is
+/// no Markdown table (it has no delimiter row) and reads as a paragraph with pipes in it,
+/// which the document does not have; read as the rows of a table it is the place it
+/// quotes, across cells, into a table or out of one, which an edit refuses and `find`
+/// marks ([`touches_a_table`]) as it does for the same quote with tabs between the
+/// cells. Only such places are answered: a quote that lies inside one cell is the text of
+/// that cell, and is found as such or not at all (its new text would be read as a
+/// paragraph with pipes). Each row is read as the one row of a table under an empty
+/// header row (which says "no header"), with as many cells as it has.
+fn quoted_rows(document: &Document, flat: &Flat, needle: &str) -> Vec<TextRange> {
+    let lines: Vec<&str> = needle.lines().collect();
+    let Some(first) = lines.iter().position(|line| holds_a_pipe(line)) else {
+        return Vec::new();
+    };
+    let last = lines
+        .iter()
+        .rposition(|line| holds_a_pipe(line))
+        .unwrap_or(first);
+    if !lines[first..=last].iter().all(|line| holds_a_pipe(line)) {
+        return Vec::new();
+    }
+    // Each row by itself, so that a row with fewer cells than another (a quote that
+    // begins or ends inside a row) is not padded with empty cells.
+    let mut texts: Vec<String> = Vec::with_capacity(last - first + 3);
+    let text_of = |markdown: &str| -> String {
+        markdown_in::read_against(markdown, document)
+            .blocks()
+            .iter()
+            .map(|block| block.flat_text().into_owned())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    if first > 0 {
+        texts.push(text_of(&lines[..first].join("\n")));
+    }
+    for line in &lines[first..=last] {
+        // A row that does not begin with a pipe begins with a cell, as GFM reads it.
+        let line = line.trim();
+        let row = if line.starts_with('|') {
+            line.to_string()
+        } else {
+            format!("| {line}")
+        };
+        let read = markdown_in::read_against(&format!("|  |\n| --- |\n{row}\n"), document);
+        match read.blocks() {
+            [table] if table.is_table() => texts.push(table.flat_text().into_owned()),
+            _ => return Vec::new(),
+        }
+    }
+    if last + 1 < lines.len() {
+        texts.push(text_of(&lines[last + 1..].join("\n")));
+    }
+    let as_text = texts.join("\n");
+    let as_text = as_text.trim_matches('\n');
+    if as_text.is_empty() {
+        return Vec::new();
+    }
+    flat.find(document, as_text)
+        .into_iter()
+        .filter(|range| touches_a_table(document, range, false).is_some())
+        .collect()
+}
+
+/// Whether a line of a quote holds a pipe that no backslash escapes: what divides two
+/// cells of a row in Markdown.
+fn holds_a_pipe(line: &str) -> bool {
+    let mut escaped = false;
+    for c in line.chars() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '|' {
+            return true;
+        }
+    }
+    false
 }
 
 /// The pictures of the image blocks among `blocks`, in order.

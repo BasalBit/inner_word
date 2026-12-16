@@ -1429,6 +1429,39 @@ impl DocumentLayout {
     pub(crate) fn unmeasured(&self) -> usize {
         self.unmeasured
     }
+
+    /// Every block's placement and measure as text, one line a block: what
+    /// a test holds equal before and after a change to placement. Places
+    /// everything first.
+    #[cfg(test)]
+    pub(crate) fn placement_print(&mut self) -> String {
+        use std::fmt::Write;
+        self.place_all();
+        let mut out = String::new();
+        for slot in &self.slots {
+            let (place, measure) = (&slot.place, &slot.measure);
+            let _ = write!(
+                out,
+                "{:.3} {:.3} {} {:.3} {} r{} lh{:.3} pt{:.3} pb{:.3}",
+                place.top,
+                place.end,
+                place.page,
+                place.page_y,
+                place.end_page,
+                measure.rows,
+                measure.line_height,
+                measure.pad_top,
+                measure.pad_bottom,
+            );
+            if let Some(shifts) = &place.shifts {
+                for shift in shifts.iter() {
+                    let _ = write!(out, " {}:{:.3}", shift.first_row, shift.shift);
+                }
+            }
+            out.push('\n');
+        }
+        out
+    }
 }
 
 /// A block's shaped layout together with where it is.

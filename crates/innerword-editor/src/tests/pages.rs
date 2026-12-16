@@ -376,7 +376,7 @@ fn switching_views_keeps_the_caret_on_screen(cx: &mut TestAppContext) {
 /// A document with every kind of gap between blocks: heading space, list
 /// items, quotes, a code block with inner padding, a divider, an empty
 /// paragraph, a paragraph that wraps.
-fn mixed_blocks() -> Vec<Block> {
+pub(super) fn mixed_blocks() -> Vec<Block> {
     let long = "The quick brown fox jumps over the lazy dog and keeps running. ".repeat(3);
     vec![
         Block::with_text(BlockKind::heading(1), "A heading"),

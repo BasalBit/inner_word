@@ -57,7 +57,7 @@ fn with_view(document: Document, page_view: bool) -> Document {
 /// A document with every kind of block (an image among them, at another
 /// width and place in every chapter, and every third one as tall as a page
 /// lets it be) and enough text for a dozen sheets.
-fn manuscript(page_view: bool) -> Document {
+pub(super) fn manuscript(page_view: bool) -> Document {
     let sentence = "The quick brown fox jumps over the lazy dog, and keeps on running. ";
     let code = InlineAttrs {
         code: true,
@@ -127,7 +127,7 @@ fn manuscript(page_view: bool) -> Document {
 
 /// A short document for looking at positions: wrapped paragraphs, a
 /// heading, a list item.
-fn sample(page_view: bool) -> Document {
+pub(super) fn sample(page_view: bool) -> Document {
     let long = "A sentence that is long enough to wrap in the column of a page, twice over. ";
     let mut blocks = vec![
         Block::with_text(BlockKind::heading(1), "A heading"),

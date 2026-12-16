@@ -1103,13 +1103,6 @@ impl DocumentLayout {
         }
     }
 
-    /// The column widths the table `id` is laid out at while a border is
-    /// dragged (see [`Self::set_table_preview`]).
-    #[cfg(test)]
-    pub(crate) fn table_preview(&self) -> Option<(BlockId, Box<[u16]>)> {
-        self.table_preview.clone()
-    }
-
     /// The width the image block `id` is laid out at while it is being
     /// resized (see [`Self::set_image_preview`]).
     #[cfg(test)]

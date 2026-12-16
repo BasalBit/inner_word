@@ -14,7 +14,7 @@ use gpui::{
 };
 use innerword_core::{
     Alignment, Block, BlockKind, Document, DocumentSettings, Image, ImageId, ImageWidth,
-    InlineAttrs, Position, Selection, TextRange,
+    InlineAttrs, Position, Selection, Table, TextRange,
 };
 
 use super::slice::{open, setup};
@@ -190,7 +190,63 @@ fn close(a: Pixels, b: Pixels) -> bool {
 #[gpui::test]
 fn the_same_words_on_the_same_lines_and_pages_at_every_zoom(cx: &mut TestAppContext) {
     setup(cx);
-    let (editor, cx) = open(manuscript(true), EditorConfig::full(), cx);
+    same_lines_and_pages_at_every_zoom(manuscript(true), cx);
+    // With tables: the lines of their cells, the sheets their rows are on,
+    // a header row drawn again on later sheets, a row broken between two.
+    same_lines_and_pages_at_every_zoom(with_tables(manuscript(true)), cx);
+}
+
+/// `document` with three tables among its blocks: a header row that is
+/// drawn again, rows of several lines, a row taller than a sheet.
+fn with_tables(document: Document) -> Document {
+    let mut blocks = document.blocks().to_vec();
+    let lines = |label: &str, count: usize| {
+        (1..=count)
+            .map(|line| format!("{label} {line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let cells = |rows: Vec<Vec<String>>| -> Vec<Vec<Block>> {
+        rows.into_iter()
+            .map(|row| row.iter().map(|text| Block::paragraph(text)).collect())
+            .collect()
+    };
+    let mut listing = vec![vec![
+        "Name".to_string(),
+        "Notes".to_string(),
+        "Amount".to_string(),
+    ]];
+    listing.extend((1..=50).map(|row| {
+        vec![
+            format!("Item {row}"),
+            "A note that wraps in its column, now and then. ".repeat(1 + row % 3),
+            format!("{}", row * 7),
+        ]
+    }));
+    let tall = vec![vec![lines("Line", 40), lines("Beside", 12)]];
+    let small = vec![
+        vec!["a".to_string(), "b".to_string()],
+        vec!["c".to_string(), "d".to_string()],
+    ];
+    let aligned = Table::new(3, true)
+        .with_align(1, Alignment::Center)
+        .with_align(2, Alignment::Right);
+    blocks.insert(30, Block::table_with_cells(aligned, cells(listing)));
+    blocks.insert(
+        10,
+        Block::table_with_cells(Table::new(2, false), cells(tall)),
+    );
+    blocks.insert(
+        3,
+        Block::table_with_cells(Table::new(2, true), cells(small)),
+    );
+    Document::from_blocks(blocks).with_settings(document.settings().clone())
+}
+
+/// Every row starts at the same byte and is on the same sheet at every
+/// zoom and in windows of every shape, and nothing is shaped again.
+fn same_lines_and_pages_at_every_zoom(document: Document, cx: &mut TestAppContext) {
+    let (editor, cx) = open(document, EditorConfig::full(), cx);
     editor.update(cx, |editor, cx| editor.finish_layout(cx));
     let (rows, pages) = editor.read_with(cx, |editor, _| (row_starts(editor), editor.page_count()));
     assert!(pages.unwrap() >= 12, "{pages:?}");

@@ -1055,6 +1055,7 @@ impl Editor {
                 .map(|row| (row.origin, row.layout.font_size * row.zoom))
                 .collect();
             self.painted_sheets = plan.sheets.clone();
+            self.painted_back = plan.back.iter().map(|quad| quad.bounds).collect();
             self.painted_images = painted_images;
             self.painted_drop_line = painted_drop_line;
             self.painted_chip = plan

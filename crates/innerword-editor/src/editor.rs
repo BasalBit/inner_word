@@ -223,6 +223,10 @@ pub struct Editor {
     /// The sheets of the last frame, in window coordinates.
     #[cfg(test)]
     pub(crate) painted_sheets: Vec<gpui::Bounds<Pixels>>,
+    /// Everything the last frame painted behind the text (rules, panels,
+    /// tints, a table's grid), in window coordinates.
+    #[cfg(test)]
+    pub(crate) painted_back: Vec<gpui::Bounds<Pixels>>,
     /// What the last frame painted for each image block on screen.
     #[cfg(test)]
     pub(crate) painted_images: Vec<crate::element::PaintedImage>,
@@ -457,6 +461,8 @@ impl Editor {
             painted_rows: Vec::new(),
             #[cfg(test)]
             painted_sheets: Vec::new(),
+            #[cfg(test)]
+            painted_back: Vec::new(),
             #[cfg(test)]
             painted_images: Vec::new(),
             #[cfg(test)]

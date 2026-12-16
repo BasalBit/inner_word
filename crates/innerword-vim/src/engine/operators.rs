@@ -379,6 +379,37 @@ fn remove_cell_lines(cx: &mut Cx, block: usize, start: usize, end: usize) -> Pos
     doc.clamp_position(at)
 }
 
+/// Whether a characterwise put of `content` at `at` goes into a table as
+/// cells: a register of one table (pieces of several cells, or a rectangle)
+/// with the caret in a cell.
+fn puts_cells(cx: &Cx, content: &RegisterContent, at: Position) -> bool {
+    let blocks = content.fragment.blocks();
+    !content.linewise
+        && blocks.len() == 1
+        && blocks[0].is_table()
+        && buf::is_table(cx.ed.document(), at.block)
+}
+
+/// Where `p` is in its cell of a table: the cell and the offset in it, which
+/// still name the place once a put has grown the table (its byte offsets
+/// move with every separator added before them).
+fn place_in_cell(cx: &Cx, p: Position) -> Option<(Cell, usize)> {
+    let b = &cx.ed.document().blocks()[p.block];
+    b.cell_at(p.offset).map(|(c, r)| (c, p.offset - r.start))
+}
+
+/// The position of a place `place_in_cell` gave, in the table as it is now.
+fn at_place(cx: &Cx, block: usize, place: Option<(Cell, usize)>, or: Position) -> Position {
+    let doc = cx.ed.document();
+    place
+        .and_then(|(cell, offset)| {
+            doc.blocks()[block]
+                .cell_range(cell)
+                .map(|r| Position::new(block, (r.start + offset).min(r.end)))
+        })
+        .unwrap_or(or)
+}
+
 /// A register as it goes in outside a table: lines of a cell as a paragraph
 /// each (3.10), any other register as it is.
 pub(crate) fn outside_a_table(content: &RegisterContent) -> std::borrow::Cow<'_, RegisterContent> {
@@ -471,6 +502,29 @@ impl Vim {
     /// them ([`pieces_fragment`]). Everything is one undo step (one
     /// command). A Visual selection is not a motion: it is the rectangle it
     /// shows, and deletes through the editor (3.5).
+    ///
+    /// **A put of such a register adds text and never removes any** (`p`,
+    /// `P`, `gp`, a count, a put over a Visual selection, Insert mode's
+    /// `ctrl-r`: [`EditorState::paste_inserting`]). In a cell its first
+    /// piece goes in at the caret (`p` after the caret's character, `P`
+    /// before it), and every later piece at **the start** of the cell it
+    /// maps to, counted from the caret's cell by the register's own grid,
+    /// before what that cell holds; the table grows by rows and columns to
+    /// take them (past its limits, or left of its first column, the pieces
+    /// that come to one cell are joined with a space: nothing is dropped).
+    /// That is Vim's put of a characterwise register of several lines: the
+    /// first line joins the line at the caret, each later one begins a line,
+    /// and the rest of the caret's line follows the last. A cell is never
+    /// split or joined, so the rest of the caret's cell stays in it and each
+    /// later cell's own text follows what goes into it. So `dep` puts back
+    /// exactly what `de` took, every piece in the cell it came from (also
+    /// over rows: `d2e` then `P`). A register of a rectangle of whole cells
+    /// (a Visual yank) goes in the same way; a put over a Visual selection
+    /// first empties the selection, as Vim replaces it, and then goes in
+    /// from its first cell, the cells outside it keeping their text. A put
+    /// outside a table is a paste as before.
+    ///
+    /// [`EditorState::paste_inserting`]: innerword_core::EditorState::paste_inserting
     fn delete_by_pieces(&mut self, cx: &mut Cx, r: TextRange) -> Position {
         let doc = cx.ed.document();
         let (s, e) = (doc.clamp_position(r.start), doc.clamp_position(r.end));
@@ -1338,7 +1392,7 @@ impl Vim {
             if before {
                 // The lines, then the break that ends them: the old line
                 // stays where it was, after the new ones.
-                cx.ed.paste(&content.fragment);
+                cx.ed.paste_inserting(&content.fragment);
                 let here = cx.ed.selection().head.offset;
                 breaks(cx, here);
                 cx.ed.set_caret(Position::new(block, here + 1));
@@ -1346,7 +1400,7 @@ impl Vim {
                 let here = cx.ed.selection().head.offset;
                 breaks(cx, here);
                 cx.ed.set_caret(Position::new(block, here + 1));
-                cx.ed.paste(&content.fragment);
+                cx.ed.paste_inserting(&content.fragment);
             }
         }
         let doc = cx.ed.document();
@@ -1466,11 +1520,18 @@ impl Vim {
             buf::cell_end(doc, origin)
         };
         cx.ed.set_caret(at);
+        // Cells put into a table insert, every piece before the text of
+        // the cell it comes to (see `delete_by_pieces`): a put never
+        // removes text.
+        let into_cells = puts_cells(cx, content, at);
+        let place = place_in_cell(cx, at).filter(|_| into_cells);
         for _ in 0..count {
-            cx.ed.paste(&content.fragment);
+            cx.ed.paste_inserting(&content.fragment);
         }
+        let at = at_place(cx, at.block, place, at);
         let end = cx.ed.selection().head;
-        let multi = content.fragment.blocks().len() > 1;
+        // Pieces of several cells are several lines to Vim.
+        let multi = content.fragment.blocks().len() > 1 || into_cells;
         let doc = cx.ed.document();
         let caret = if caret_after {
             end
@@ -1536,14 +1597,19 @@ impl Vim {
                     // Nothing to put: the selection is just deleted.
                     self.set_normal_caret(cx, p);
                 } else if !content.linewise {
+                    // Cells go in without replacing the cells beside the
+                    // selection (see `delete_by_pieces`).
+                    let into_cells = puts_cells(cx, content, p);
+                    let place = place_in_cell(cx, p).filter(|_| into_cells);
                     for _ in 0..count {
-                        cx.ed.paste(&content.fragment);
+                        cx.ed.paste_inserting(&content.fragment);
                     }
+                    let p = at_place(cx, p.block, place, p);
                     let end = cx.ed.selection().head;
                     let doc = cx.ed.document();
                     let last = buf::prev_cell(doc, end).filter(|q| *q >= p).unwrap_or(p);
                     put_range = Some((p, last));
-                    let caret = if content.fragment.blocks().len() > 1 {
+                    let caret = if content.fragment.blocks().len() > 1 || into_cells {
                         // Vim leaves the caret at the start of a multi-line
                         // put.
                         p
@@ -1675,6 +1741,7 @@ impl Vim {
                     let index = at.block + usize::from(started_in_table);
                     put_range = Some(self.put_blocks_at(cx, content, index, count));
                 } else {
+                    let place = place_in_cell(cx, at);
                     if !content.is_empty() {
                         let lines;
                         let fragment = if content.cell_lines {
@@ -1684,9 +1751,10 @@ impl Vim {
                             &content.fragment
                         };
                         for _ in 0..count {
-                            cx.ed.paste(fragment);
+                            cx.ed.paste_inserting(fragment);
                         }
                     }
+                    let at = at_place(cx, at.block, place, at);
                     let doc = cx.ed.document();
                     let c = buf::clamp_normal(doc, doc.clamp_position(at));
                     self.set_normal_caret(cx, c);

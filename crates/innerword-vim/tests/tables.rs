@@ -882,7 +882,11 @@ fn an_operator_across_a_cell_edge_is_undone_in_one_step() {
         let depth = s.ed.undo_depth();
         s.keys(keys);
         assert_ne!(s.text(), before, "{buffer:?} {keys:?} changed nothing");
-        assert_eq!(s.ed.undo_depth(), depth + 1, "{buffer:?} {keys:?}: one undo step");
+        assert_eq!(
+            s.ed.undo_depth(),
+            depth + 1,
+            "{buffer:?} {keys:?}: one undo step"
+        );
         s.keys("u");
         assert_eq!(s.text(), before, "{buffer:?} {keys:?} then u");
         s.check_invariants().unwrap();
@@ -954,4 +958,95 @@ fn colon_pu_puts_a_register_as_p_does_by_its_kind() {
         c("|z\n▦ a¦b", "yyj:pu<CR>", "z\n▦ a¦b\n|z"),
         c("|z\n▦ a¦b", "yyj:pu!<CR>", "z\n|z\n▦ a¦b"),
     ]);
+}
+
+// ----- a put adds text and never removes any (review R1-F3) -------------------------
+
+#[test]
+fn a_put_of_pieces_of_cells_inserts_and_loses_nothing() {
+    run(&[
+        // The first piece at the caret, every later one at the start of the
+        // cell it maps to, before that cell's text.
+        c("▦ one tw|o¦three", "yeP", "▦ one tw|oo¦threethree"),
+        c("▦ one tw|o¦three", "yep", "▦ one two|o¦threethree"),
+        c("▦ one tw|o¦three", "deP", "▦ one t|ow¦three"),
+        c("▦ |ab cd¦ef gh", "y3wP", "▦ |ab cdab cd¦ef ef gh"),
+        // Put in another row: the cells there keep their text.
+        c(
+            "▦ |ab cd¦ef gh‖ij¦kl",
+            "y3wjP",
+            "▦ ab cd¦ef gh‖|ab cdij¦ef kl",
+        ),
+        // Over rows.
+        c("▦ a|b¦cd‖ef¦gh", "d/f<CR>P", "▦ |ba¦cd‖ef¦gh"),
+        // Into another table, which grows to take the last piece.
+        c("▦ ab¦c|d\n▦ 1¦2‖3¦4", "d2bGP", "▦ ¦d\n▦ 1¦2¦‖3¦|ab4¦c"),
+        // A count puts them one after the other, as Vim joins the copies.
+        c(
+            "▦ one tw|o¦three¦x",
+            "ye2p",
+            "▦ one two|o¦threeothree¦threex",
+        ),
+        // `gp` leaves the caret after what was put.
+        c("▦ one tw|o¦three¦x", "yegp", "▦ one twoo¦three|three¦x"),
+    ]);
+}
+
+#[test]
+fn a_put_of_what_a_motion_deleted_across_cells_puts_back_every_piece() {
+    // The delete, then the put at the place it left the caret: `p` where
+    // the cell's rest was taken (the caret is on the character before),
+    // `P` where nothing of the cell is left before the caret.
+    for (buffer, keys, after, register) in ACROSS_CELL_EDGES {
+        if register.contains('\n') {
+            // From a table into the text, or the other way: the register
+            // has a paragraph, which is no cells.
+            continue;
+        }
+        let put = match *keys {
+            "d3w" | "2db" | "d%" | "d2e" => "P",
+            "d/e<CR>" if buffer.contains('↵') => "P",
+            "d}" | "d)" | "de" | "d/e<CR>" | "/b<CR>dn" | "das" | "di(" => "p",
+            other => panic!("{other:?}: which put puts it back?"),
+        };
+        let mut s = Session::new(buffer);
+        s.keys(keys);
+        assert_eq!(s.buffer(), *after, "{buffer:?} {keys:?}");
+        s.keys(put);
+        let back = s.buffer().replace('|', "");
+        assert_eq!(
+            back,
+            buffer.replace('|', ""),
+            "{buffer:?} {keys:?} then {put}"
+        );
+        s.check_invariants().unwrap();
+    }
+}
+
+#[test]
+fn a_put_of_a_rectangle_of_cells_inserts() {
+    run(&[
+        // In Normal mode the cells go in before the text of the cells they
+        // come to.
+        c("▦ |ab¦cd‖ef¦gh", "vjywP", "▦ ab¦|abcd‖ef¦efgh"),
+        c("▦ |ab¦cd‖ef¦gh", "vjywp", "▦ ab¦c|abd‖ef¦efgh"),
+    ]);
+}
+
+#[test]
+fn a_put_over_a_visual_selection_loses_nothing_outside_it() {
+    // The register holds pieces of two cells; the selection is a rectangle
+    // of one column: it is emptied and the pieces go in from its first
+    // cell, the cell beside it keeping its text.
+    let mut s = Session::new("▦ x|1¦2‖ab¦cd‖ef¦gh");
+    s.keys("ye");
+    assert_eq!(s.reg('"'), "▦ 1¦2");
+    s.keys("j0vjp");
+    assert_eq!(s.buffer(), "▦ x1¦2‖|1¦2cd‖¦gh");
+    s.check_invariants().unwrap();
+    // `ctrl-r` in Insert mode inserts too.
+    let mut s = Session::new("▦ x|1¦2‖ab¦cd");
+    s.keys("yeji<C-r>\"<Esc>");
+    assert_eq!(s.buffer().replace('|', ""), "▦ x1¦2‖a1b¦2cd");
+    s.check_invariants().unwrap();
 }

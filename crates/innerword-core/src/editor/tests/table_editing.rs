@@ -1841,9 +1841,20 @@ fn text_typed_or_pasted_over_blocks_right_above_a_table_goes_above_it() {
             let what = format!("{how} backwards={backwards}");
             let n = e.document().block_count();
             let t = n - 1;
-            assert!(e.document().blocks()[t].is_table(), "{what}: {:?}", kinds(&e));
-            assert_eq!(cells(&e, t), owned(A_TABLE), "{what}: the table took text in");
-            assert!(e.table_at_caret().is_none(), "{what}: the caret is in the table");
+            assert!(
+                e.document().blocks()[t].is_table(),
+                "{what}: {:?}",
+                kinds(&e)
+            );
+            assert_eq!(
+                cells(&e, t),
+                owned(A_TABLE),
+                "{what}: the table took text in"
+            );
+            assert!(
+                e.table_at_caret().is_none(),
+                "{what}: the caret is in the table"
+            );
             assert_eq!(texts(&e)[0], "ab", "{what}");
             let between = texts(&e)[1..t].join("|");
             let expected = match how {
@@ -1971,4 +1982,104 @@ fn enter_cut_delete_and_backspace_over_blocks_right_above_a_table() {
         assert_eq!(caret(&e), p(1, 0));
         sound(&e);
     }
+}
+
+// ----- the inserting paste of cells (Vim's put, review R1-F3) -----------------------
+
+fn cells_fragment(rows: &[&[&str]]) -> Fragment {
+    Fragment::new(vec![table(rows)])
+}
+
+#[test]
+fn an_inserting_paste_of_cells_adds_text_and_never_replaces_any() {
+    // Pieces of two cells at the caret in the first: the first piece at
+    // the caret, the second at the start of the next cell, before its text.
+    let mut e = ed(vec![table(&[&["one two", "three"]])]);
+    let doc = e.document().clone();
+    e.set_caret(at(&e, 0, 0, 0, 6));
+    assert!(e.paste_inserting(&cells_fragment(&[&["o", "three"]])));
+    assert_eq!(cells(&e, 0), owned(&[&["one twoo", "threethree"]]));
+    assert_eq!(
+        caret(&e),
+        at(&e, 0, 0, 1, 5),
+        "the end of the last cell put"
+    );
+    sound(&e);
+    e.undo();
+    assert_eq!(e.document(), &doc, "one undo step");
+    // Its formatting goes with it.
+    let mut bold_one = table(&[&["1", "2"]]);
+    bold_one.apply_attrs(0..1, |a| a.bold = true);
+    let mut e = ed(vec![table(&[&["a", "b"]])]);
+    e.set_caret(at(&e, 0, 0, 0, 0));
+    e.paste_inserting(&Fragment::new(vec![bold_one]));
+    assert_eq!(cells(&e, 0), owned(&[&["1a", "2b"]]));
+    assert!(e.document().blocks()[0].attrs_at(0).unwrap().bold);
+    assert!(!e.document().blocks()[0].attrs_at(1).unwrap().bold);
+    // The table grows to the right and down to take every cell.
+    let mut e = ed(vec![table(&[&["a", "b"]])]);
+    e.set_caret(end_of(&e, 0, 0, 1));
+    e.paste_inserting(&cells_fragment(&[&["1", "2"], &["3", "4"]]));
+    assert_eq!(cells(&e, 0), owned(&[&["a", "b1", "2"], &["", "3", "4"]]));
+    sound(&e);
+    // Over rows, as a motion takes them (the first row from the first
+    // piece's column on, the last up to the last piece's): every piece
+    // goes back where it was.
+    let mut e = ed(vec![table(&[&["ab", ""], &["", "gh"]])]);
+    e.set_caret(at(&e, 0, 0, 1, 0));
+    e.paste_inserting(&cells_fragment(&[&["", "cd"], &["ef", ""]]));
+    assert_eq!(cells(&e, 0), owned(&[&["ab", "cd"], &["ef", "gh"]]));
+    // A cell that would lie left of the first column goes into the first.
+    let mut e = ed(vec![table(&[&["x", "y"], &["z", "w"]])]);
+    e.set_caret(at(&e, 0, 0, 0, 0));
+    e.paste_inserting(&cells_fragment(&[&["", "", "cd"], &["ef", "gh", "ij"]]));
+    assert_eq!(
+        cells(&e, 0),
+        owned(&[&["cdx", "y"], &["ef gh ijz", "w"]]),
+        "joined with a space, nothing dropped"
+    );
+    sound(&e);
+    // Past the limits what comes to one cell is joined, nothing dropped.
+    let mut e = ed(vec![Block::table(1, MAX_COLUMNS, false)]);
+    e.set_caret(end_of(&e, 0, 0, MAX_COLUMNS - 1));
+    e.paste_inserting(&cells_fragment(&[&["a", "b", "c"]]));
+    let b = &e.document().blocks()[0];
+    assert_eq!(b.column_count(), MAX_COLUMNS);
+    assert_eq!(cells(&e, 0)[0][MAX_COLUMNS - 1], "a b c");
+    sound(&e);
+    // Tab-separated text is cells too.
+    let mut e = ed(vec![table(&[&["a", "b"]])]);
+    e.set_caret(at(&e, 0, 0, 0, 0));
+    e.paste_inserting(&Fragment::from_plain_text("1\t2"));
+    assert_eq!(cells(&e, 0), owned(&[&["1a", "2b"]]));
+    // What is not cells goes in as `paste` puts it.
+    let mut e = ed(vec![table(&[&["a", "b"]])]);
+    e.set_caret(at(&e, 0, 0, 0, 1));
+    e.paste_inserting(&Fragment::new(vec![para("x")]));
+    assert_eq!(cells(&e, 0), owned(&[&["ax", "b"]]));
+    let mut e = ed(vec![para("ab")]);
+    e.set_caret(p(0, 1));
+    e.paste_inserting(&cells_fragment(&[&["1", "2"]]));
+    assert_eq!(
+        e.document().block_count(),
+        3,
+        "a table outside one is a block"
+    );
+    // Cells without text change nothing.
+    let mut e = ed(vec![table(&[&["a", "b"]])]);
+    e.set_caret(at(&e, 0, 0, 0, 0));
+    assert!(!e.paste_inserting(&cells_fragment(&[&["", ""]])));
+    assert_eq!(e.undo_depth(), 0);
+    // Over a rectangle: its cells are emptied, then the cells go in from
+    // its first, the cells beside it keeping their text.
+    let mut e = ed(vec![table(&[&["ab", "cd"], &["ef", "gh"]])]);
+    e.set_selection(Selection::new(at(&e, 0, 0, 0, 1), at(&e, 0, 1, 0, 1)));
+    e.paste_inserting(&cells_fragment(&[&["1", "2"]]));
+    assert_eq!(cells(&e, 0), owned(&[&["1", "2cd"], &["", "gh"]]));
+    sound(&e);
+    // `paste` itself still fills, replacing (3.6).
+    let mut e = ed(vec![table(&[&["ab", "cd"]])]);
+    e.set_caret(at(&e, 0, 0, 0, 0));
+    e.paste(&cells_fragment(&[&["1", "2"]]));
+    assert_eq!(cells(&e, 0), owned(&[&["1", "2"]]));
 }

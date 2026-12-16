@@ -1287,6 +1287,11 @@ enum Allowed {
     /// cells the selection covers are emptied, every other cell keeps its
     /// text, and no table changes its shape. Otherwise an edit or a paste.
     Replace { paste: bool },
+    /// Vim's put (`paste_inserting`): text is added and none removed. Each
+    /// cell the selection did not cover keeps its text, with what was put
+    /// before it, after it or (in the caret's cell) inside it, and no
+    /// table shrinks.
+    Insert,
     /// Rows, columns or the table at `id` removed: its cells outside the
     /// rectangle keep their texts.
     Remove { id: BlockId, rect: CellRect },
@@ -1353,8 +1358,8 @@ fn before(e: &EditorState) -> Before {
     let from_outside = !sel.is_collapsed() && {
         let s = range.start;
         let b = &d.blocks()[s.block];
-        let inside = b.is_table()
-            && (s.block == range.end.block || (s.offset > 0 && s.offset < b.len()));
+        let inside =
+            b.is_table() && (s.block == range.end.block || (s.offset > 0 && s.offset < b.len()));
         !inside
     };
     Before {
@@ -1387,7 +1392,7 @@ fn check_cells(e: &EditorState, was: &Before, allowed: &Allowed, what: &str) {
         let whole = |rect: &CellRect| rect.rows == (0..rows) && rect.columns == (0..columns);
         let Some(new) = now.get(id) else {
             match allowed {
-                Allowed::Edit | Allowed::Paste => assert!(
+                Allowed::Edit | Allowed::Paste | Allowed::Insert => assert!(
                     was.spans_out && was.covered.get(id).is_some_and(whole),
                     "{what}: a table that was not covered whole went"
                 ),
@@ -1454,6 +1459,28 @@ fn check_cells(e: &EditorState, was: &Before, allowed: &Allowed, what: &str) {
             }
             Allowed::Remove { .. } => assert_eq!(new, old, "{what}"),
             Allowed::Replace { .. } => unreachable!("read as an edit or a paste above"),
+            Allowed::Insert => {
+                assert!(
+                    new.len() >= rows && new[0].len() >= columns,
+                    "{what}: shrank"
+                );
+                let covered = was.covered.get(id);
+                let within = was.within.filter(|(t, _)| t == id).map(|(_, c)| c);
+                for (r, row) in old.iter().enumerate() {
+                    for (c, text) in row.iter().enumerate() {
+                        let cell = Cell::new(r, c);
+                        if covered.is_some_and(|rect| rect.contains(cell)) || within == Some(cell) {
+                            continue;
+                        }
+                        let now = &new[r][c];
+                        let kept = now.len() >= text.len()
+                            && (0..=text.len())
+                                .filter(|k| text.is_char_boundary(*k))
+                                .any(|k| now.starts_with(&text[..k]) && now.ends_with(&text[k..]));
+                        assert!(kept, "{what}: cell {cell:?} lost text: {text:?} -> {now:?}");
+                    }
+                }
+            }
             Allowed::Edit | Allowed::Paste if strict => {
                 assert_eq!((new.len(), new[0].len()), (rows, columns), "{what}: shape");
                 let covered = was.covered.get(id);
@@ -1618,8 +1645,14 @@ fn table_step(r: &mut Rng, e: &mut EditorState, clip: &mut Vec<Fragment>) -> (St
         }
         14 | 15 if !clip.is_empty() => {
             let f = r.pick(clip).clone();
-            e.paste(&f);
-            ("paste".into(), Allowed::Replace { paste: true })
+            if r.chance(35) {
+                // Vim's put.
+                e.paste_inserting(&f);
+                ("paste inserting".into(), Allowed::Insert)
+            } else {
+                e.paste(&f);
+                ("paste".into(), Allowed::Replace { paste: true })
+            }
         }
         16 => {
             let rows = 1 + r.below(3);
@@ -1631,7 +1664,11 @@ fn table_step(r: &mut Rng, e: &mut EditorState, clip: &mut Vec<Fragment>) -> (St
                         .join("\t")
                 })
                 .collect();
-            match r.below(4) {
+            match r.below(5) {
+                4 => {
+                    e.paste_inserting(&Fragment::from_plain_text(&text.join("\n")));
+                    ("paste tab-separated text inserting".into(), Allowed::Insert)
+                }
                 0 => {
                     e.paste_plain_text("pasted words");
                     ("paste plain text".into(), Allowed::Replace { paste: true })

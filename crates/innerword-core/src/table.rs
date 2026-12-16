@@ -489,6 +489,17 @@ impl Piece {
         self.runs.extend(runs.iter().cloned());
         runs::normalize(&mut self.runs);
     }
+
+    /// Inserts `other` at byte `offset` (clamped to a character boundary),
+    /// with its formatting.
+    fn insert(&mut self, offset: usize, other: &Piece) {
+        if other.is_empty() {
+            return;
+        }
+        let offset = text::floor_char_boundary(&self.text, offset);
+        self.text.insert_str(offset, &other.text);
+        runs::insert_runs(&mut self.runs, offset, &other.runs);
+    }
 }
 
 /// Lays `grid` out in `columns` columns: a row shorter than that is padded
@@ -1195,6 +1206,101 @@ impl Block {
             self.mark_dirty();
         }
         changed
+    }
+
+    /// Puts `grid` (rows of cells, each what a block holds) into the table
+    /// **without removing anything**, which is what a put of Vim's does
+    /// with cells (a register of pieces of several cells, or of a
+    /// rectangle): the first cell of `grid` with text, in reading order,
+    /// goes in at `offset` of the cell `at` (a byte offset inside that
+    /// cell's text), and every later cell with text goes in **at the start**
+    /// of the cell that lies from `at` as it lies from that first one in
+    /// `grid`, before what that cell holds. (As in Vim, where each later
+    /// line of a characterwise register begins a line and the rest of the
+    /// line the put started in follows the last one: a cell is never split
+    /// or joined, so the text after `offset` stays in its cell and each
+    /// other cell's text follows what goes into it. So a put of what a
+    /// motion deleted across cells, at the place it was deleted from, puts
+    /// every piece back where it was.) The table grows by rows and columns
+    /// to take every cell; past the limits, or left of the first column,
+    /// the cells that come to one cell are joined with a space between, as
+    /// in [`Block::fill_cells`], so nothing is dropped. Empty cells of
+    /// `grid` put nothing. Returns the cell and the offset in it where the
+    /// text put ends (the end of the last cell put, in reading order), or
+    /// `None` when `grid` holds no text (and nothing changed).
+    pub(crate) fn insert_cells(
+        &mut self,
+        at: Cell,
+        offset: usize,
+        grid: Vec<Vec<Block>>,
+    ) -> Option<(Cell, usize)> {
+        if !self.kind.is_table() {
+            return None;
+        }
+        let incoming: Vec<(usize, usize, Piece)> = grid
+            .iter()
+            .enumerate()
+            .flat_map(|(i, row)| {
+                row.iter()
+                    .enumerate()
+                    .map(move |(j, b)| (i, j, Piece::of(b)))
+            })
+            .filter(|(_, _, piece)| !piece.is_empty())
+            .collect();
+        let &(first_row, first_column, _) = incoming.first()?;
+        let at = Cell::new(
+            at.row.min(self.row_count() - 1),
+            at.column.min(self.column_count() - 1),
+        );
+        // Where each cell goes, before the limits: rows from the caret's
+        // row down (no cell with text lies above the first one), columns
+        // as in `grid`, never left of the first.
+        let place = |i: usize, j: usize| {
+            let row = at.row + (i - first_row);
+            let column = (at.column + j).saturating_sub(first_column);
+            (row, column)
+        };
+        let (want_rows, want_columns) = incoming
+            .iter()
+            .map(|(i, j, _)| place(*i, *j))
+            .fold((0, 0), |(r, c), (i, j)| (r.max(i + 1), c.max(j + 1)));
+        if want_columns > self.column_count() {
+            let more = want_columns - self.column_count();
+            self.insert_columns(self.column_count(), more);
+        }
+        if want_rows > self.row_count() {
+            let more = want_rows - self.row_count();
+            self.insert_rows(self.row_count(), more);
+        }
+        let (rows, columns) = (self.row_count(), self.column_count());
+        // The pieces that come to each cell, joined in reading order.
+        let mut put: Vec<(Cell, Piece)> = Vec::new();
+        for (i, j, piece) in incoming {
+            let (r, c) = place(i, j);
+            let cell = Cell::new(r.min(rows - 1), c.min(columns - 1));
+            match put.iter_mut().find(|(c, _)| *c == cell) {
+                Some((_, joined)) => joined.join(piece),
+                None => put.push((cell, piece)),
+            }
+        }
+        let mut cells = self.pieces();
+        let mut end = None;
+        for (cell, piece) in put {
+            let target = &mut cells[cell.row][cell.column];
+            let from = if cell == at {
+                offset.min(target.text.len())
+            } else {
+                0
+            };
+            target.insert(from, &piece);
+            let here = (cell, from + piece.text.len());
+            if end.is_none_or(|(c, _): (Cell, usize)| (cell.row, cell.column) >= (c.row, c.column))
+            {
+                end = Some(here);
+            }
+        }
+        self.compose(cells);
+        end
     }
 
     /// Puts `grid` (rows of cells, each what a block holds) into the table

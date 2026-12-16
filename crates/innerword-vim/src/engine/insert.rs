@@ -648,7 +648,8 @@ impl Vim {
             blocks.push(Block::new(BlockKind::Paragraph));
             cx.ed.paste(&Fragment::new(blocks));
         } else {
-            cx.ed.paste(&content.fragment);
+            // Cells go in without replacing any (`Vim::delete_by_pieces`).
+            cx.ed.paste_inserting(&content.fragment);
         }
     }
 

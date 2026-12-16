@@ -116,6 +116,50 @@ impl EditorState {
         self.edit(EditKind::Other, |ed| ed.paste_impl(fragment))
     }
 
+    /// Pastes `fragment` at the selection as [`EditorState::paste`] does,
+    /// except that cells put into a table **insert and never replace**:
+    /// what Vim's put does (`p`, `P`, a put over a Visual selection, Insert
+    /// mode's `ctrl-r`), which adds text and never removes any. Where the
+    /// caret is in a cell once the selection is deleted and the fragment is
+    /// cells (one table, or text with a tab in it), its first cell with
+    /// text goes in at the caret and every later one at the start of the
+    /// cell that lies from the caret's cell as it lies from that first one
+    /// in the fragment, the table growing to take them (`Block::insert_cells`
+    /// has the whole rule); the caret goes to the end of the last cell put.
+    /// Anything else is pasted as `paste` pastes it. One undo step.
+    pub fn paste_inserting(&mut self, fragment: &Fragment) -> bool {
+        self.edit(EditKind::Other, |ed| {
+            ed.delete_selection_to_replace();
+            let pos = ed.selection.head;
+            let b = &ed.doc.blocks[pos.block];
+            if b.kind.is_table() {
+                let blocks = clean_fragment_blocks(fragment);
+                if let Some(grid) = grid_of(&blocks)
+                    && let Some((cell, range)) = b.cell_at(pos.offset)
+                {
+                    ed.pending = None;
+                    if !grid
+                        .iter()
+                        .flatten()
+                        .any(|b| !b.is_void() && !b.text.is_empty())
+                    {
+                        return;
+                    }
+                    let offset = pos.offset - range.start;
+                    let mut end = None;
+                    ed.update_block(pos.block, |b| end = b.insert_cells(cell, offset, grid));
+                    if let Some((cell, offset)) = end {
+                        let b = &ed.doc.blocks[pos.block];
+                        let start = b.cell_range(cell).map_or(0, |r| r.start);
+                        ed.caret_to(Position::new(pos.block, start + offset));
+                    }
+                    return;
+                }
+            }
+            ed.paste_impl(fragment);
+        })
+    }
+
     pub(crate) fn paste_impl(&mut self, fragment: &Fragment) {
         self.delete_selection_to_replace();
         let blocks = clean_fragment_blocks(fragment);

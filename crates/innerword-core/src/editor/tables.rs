@@ -142,7 +142,7 @@ pub(crate) fn covered_pieces(
         return Vec::new();
     }
     if from < to {
-        vec![from..to]
+        std::iter::once(from..to).collect()
     } else {
         Vec::new()
     }
@@ -295,7 +295,7 @@ impl EditorState {
     /// with the head in a table, the rectangle between the anchor's cell
     /// and the head's when both are in it (one cell for a caret), the rows
     /// the selection covers there when the anchor is outside it.
-    pub(crate) fn table_target(&self) -> Option<(usize, CellRect)> {
+    pub fn table_target(&self) -> Option<(usize, CellRect)> {
         let (i, head) = self.table_at_caret()?;
         let a = self.selection.anchor;
         if a.block == i {

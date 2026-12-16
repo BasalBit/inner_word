@@ -637,7 +637,10 @@ impl EditorState {
 
     /// Removes blocks `from..=to` whole; a document left empty gets an
     /// empty paragraph. Returns where the caret goes: the start of the
-    /// block after them, else the end of the block before.
+    /// block after them, else the end of the block before; when that is a
+    /// table (which would take what is typed next into its last cell) an
+    /// empty paragraph after it, as a table that ends a document has one
+    /// when it is made.
     pub(crate) fn remove_whole(&mut self, from: usize, to: usize) -> Position {
         let n = to - from + 1;
         if n == self.doc.blocks.len() {
@@ -646,6 +649,9 @@ impl EditorState {
         }
         self.splice(from, n, Vec::new());
         if from < self.doc.blocks.len() {
+            Position::new(from, 0)
+        } else if self.doc.blocks[from - 1].kind.is_table() {
+            self.splice(from, 0, vec![Block::new(BlockKind::Paragraph)]);
             Position::new(from, 0)
         } else {
             let i = from - 1;

@@ -963,7 +963,17 @@ impl Block {
         let old = &self.text[s..e];
         if !old.is_empty() && old.chars().count() == rep.chars().count() {
             let mut piece = Block::new(BlockKind::Paragraph);
-            piece.text = rep.to_string();
+            // In a table a line break of a cell facing a space stays: the
+            // flat text, which a case change is made from, shows it as one.
+            let rep: String = if self.kind.is_table() {
+                old.chars()
+                    .zip(rep.chars())
+                    .map(|(o, n)| if o == '\n' && n == ' ' { o } else { n })
+                    .collect()
+            } else {
+                rep.to_string()
+            };
+            piece.text = rep.clone();
             for ((i, _), c) in old.char_indices().zip(rep.chars()) {
                 let attrs = runs::attrs_at(&self.runs, s + i)
                     .cloned()

@@ -647,7 +647,11 @@ impl Block {
         let s = range.start.min(self.text.len());
         let e = range.end.min(self.text.len()).max(s);
         if !self.kind.is_table() {
-            return if s < e { vec![s..e] } else { Vec::new() };
+            return if s < e {
+                std::iter::once(s..e).collect()
+            } else {
+                Vec::new()
+            };
         }
         self.cells()
             .map(|(_, r)| r.start.max(s)..r.end.min(e))
@@ -993,7 +997,8 @@ impl Block {
     /// character for character (a separator faces a character of `rep`
     /// that is dropped, every other character takes the place and the
     /// attributes of the one it replaces; a tab or a separator of `rep`
-    /// becomes a space). Returns false, changing nothing, when it does not
+    /// becomes a space; a line break in a cell facing a space stays, as
+    /// the flat text shows it as one). Returns false, changing nothing, when it does not
     /// line up: text never moves between cells.
     pub(crate) fn replace_across_cells(&mut self, s: usize, e: usize, rep: &str) -> bool {
         let old = &self.text[s..e];
@@ -1006,7 +1011,9 @@ impl Block {
             let attrs = runs::attrs_at(&self.runs, s + i)
                 .cloned()
                 .unwrap_or_default();
-            let c = if is_separator(o) {
+            let c = if is_separator(o) || (o == '\n' && n == ' ') {
+                // A separator stays, and so does a cell's line break
+                // facing the space the flat text shows for it.
                 o
             } else if n == '\t' || is_separator(n) {
                 ' '

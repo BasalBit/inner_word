@@ -7,7 +7,7 @@ use super::*;
 use crate::table::{CELL_END, Cell, CellRect, MAX_COLUMNS, ROW_END, Table};
 
 /// A table of these cells, row by row, no header.
-fn table(rows: &[&[&str]]) -> Block {
+pub(super) fn table(rows: &[&[&str]]) -> Block {
     let columns = rows.iter().map(|r| r.len()).max().unwrap_or(1);
     Block::table_with_cells(
         Table::new(columns, false),
@@ -18,11 +18,11 @@ fn table(rows: &[&[&str]]) -> Block {
 }
 
 /// The cells' text of the table at `index`, row by row.
-fn cells(e: &EditorState, index: usize) -> Vec<Vec<String>> {
+pub(super) fn cells(e: &EditorState, index: usize) -> Vec<Vec<String>> {
     grid(&e.document().blocks()[index])
 }
 
-fn grid(b: &Block) -> Vec<Vec<String>> {
+pub(super) fn grid(b: &Block) -> Vec<Vec<String>> {
     let mut out: Vec<Vec<String>> = Vec::new();
     for (cell, range) in b.cells() {
         if cell.column == 0 {
@@ -33,21 +33,27 @@ fn grid(b: &Block) -> Vec<Vec<String>> {
     out
 }
 
-fn owned(rows: &[&[&str]]) -> Vec<Vec<String>> {
+pub(super) fn owned(rows: &[&[&str]]) -> Vec<Vec<String>> {
     rows.iter()
         .map(|r| r.iter().map(|s| s.to_string()).collect())
         .collect()
 }
 
 /// Where cell (row, column) of the table at `block` starts, plus `offset`.
-fn at(e: &EditorState, block: usize, row: usize, column: usize, offset: usize) -> Position {
+pub(super) fn at(
+    e: &EditorState,
+    block: usize,
+    row: usize,
+    column: usize,
+    offset: usize,
+) -> Position {
     let r = e.document().blocks()[block]
         .cell_range(Cell::new(row, column))
         .unwrap();
     p(block, r.start + offset)
 }
 
-fn end_of(e: &EditorState, block: usize, row: usize, column: usize) -> Position {
+pub(super) fn end_of(e: &EditorState, block: usize, row: usize, column: usize) -> Position {
     let r = e.document().blocks()[block]
         .cell_range(Cell::new(row, column))
         .unwrap();
@@ -55,7 +61,7 @@ fn end_of(e: &EditorState, block: usize, row: usize, column: usize) -> Position 
 }
 
 /// No block but a table holds a separator, and every invariant holds.
-fn sound(e: &EditorState) {
+pub(super) fn sound(e: &EditorState) {
     e.check_invariants().unwrap();
     for b in e.document().blocks() {
         if !b.is_table() {
@@ -68,7 +74,7 @@ fn sound(e: &EditorState) {
     }
 }
 
-fn bold() -> InlineAttrs {
+pub(super) fn bold() -> InlineAttrs {
     InlineAttrs {
         bold: true,
         ..Default::default()
@@ -395,7 +401,7 @@ fn a_one_by_one_empty_table_is_not_an_empty_block() {
     assert_eq!((t.row_count(), t.column_count()), (1, 1));
     t.check().unwrap();
     assert!(!Fragment::new(vec![t.clone()]).is_empty());
-    assert!(table(&[&["", ""]]).has_text() == false);
+    assert!(!table(&[&["", ""]]).has_text());
     assert!(table(&[&["", "x"]]).has_text());
     // Backspace at the start of text below it does not remove it as an
     // empty block above text: the caret goes into it.

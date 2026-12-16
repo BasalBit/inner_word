@@ -28,7 +28,14 @@ impl EditorState {
     /// the replacement lines up with the old text character for character
     /// (a separator facing any character, which is dropped, as the tab or
     /// line break of the flat text is), and otherwise not at all: then
-    /// nothing changes and the answer is `false`.
+    /// nothing changes and the answer is `false`
+    /// ([`ACROSS_CELLS`](crate::table::ACROSS_CELLS) is the sentence for
+    /// it). A range over several blocks that covers cells of a table is
+    /// the same: a replacement that lines up with its flat text
+    /// ([`Document::text_in`](crate::Document::text_in)) character for
+    /// character is made block by block, each block and each cell keeping
+    /// its place (a case change over a table and the text around it); any
+    /// other is refused.
     pub fn replace_range(&mut self, range: TextRange, replacement: &str) -> bool {
         let s = self.doc.clamp_position(range.start);
         let e = self.doc.clamp_position(range.end);
@@ -42,6 +49,12 @@ impl EditorState {
             // Text never moves between cells of a table: a replacement
             // across a cell edge that does not line up changes nothing.
             return false;
+        }
+        if s.block != e.block
+            && (s.block..=e.block)
+                .any(|i| super::tables::covered_rect(&self.doc, s, e, i).is_some())
+        {
+            return self.replace_block_by_block(s, e, &rep);
         }
         let attrs = if s < e {
             sb.attrs_at(s.offset)
@@ -67,6 +80,51 @@ impl EditorState {
             };
             let o = text::ceil_grapheme_boundary(&ed.doc.blocks[end.block].text, end.offset);
             ed.caret_to(Position::new(end.block, o));
+            ed.pending = None;
+        })
+    }
+
+    /// A replacement of `s..e` (over several blocks, covering cells of a
+    /// table) made block by block, when it lines up with the flat text
+    /// character for character; `false` and nothing changed otherwise.
+    fn replace_block_by_block(&mut self, s: Position, e: Position, rep: &str) -> bool {
+        let old = self.doc.text_in(TextRange::new(s, e));
+        if old.chars().count() != rep.chars().count() {
+            return false;
+        }
+        // Each block's part of the replacement: as many characters as its
+        // part of the flat text has, the line break between two blocks
+        // facing the character it faces (dropped).
+        let mut parts: Vec<(usize, std::ops::Range<usize>, String)> = Vec::new();
+        let mut chars = rep.chars();
+        for i in s.block..=e.block {
+            if i > s.block {
+                chars.next();
+            }
+            let b = &self.doc.blocks[i];
+            let from = if i == s.block { s.offset } else { 0 };
+            let to = if i == e.block { e.offset } else { b.len() }.max(from);
+            let n = b.text[from..to].chars().count();
+            let part: String = chars.by_ref().take(n).collect();
+            if from < to && b.text[from..to] != part {
+                parts.push((i, from..to, part));
+            }
+        }
+        if parts.is_empty() {
+            return false;
+        }
+        self.edit(EditKind::Other, |ed| {
+            for (i, range, part) in parts {
+                let attrs = ed.doc.blocks[i]
+                    .attrs_at(range.start)
+                    .cloned()
+                    .unwrap_or_default();
+                ed.update_block(i, |b| {
+                    b.replace_text(range, &part, &attrs);
+                });
+            }
+            let end = ed.doc.clamp_position(e);
+            ed.caret_to(end);
             ed.pending = None;
         })
     }

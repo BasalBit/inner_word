@@ -693,10 +693,23 @@ impl Vim {
     /// Opens a line for `o` (`below`) or `O`: a new block next to the
     /// caret's block (a list item or quote continues, anything else gets a
     /// paragraph), or a new line inside a code block with the indent of the
-    /// current one.
+    /// current one, or inside the cell of a table (a line break in the
+    /// cell: a table gets no block from a line command).
     pub(crate) fn open_line(&mut self, cx: &mut Cx, below: bool) {
         let p = cx.ed.selection().head;
         let doc = cx.ed.document();
+        if buf::is_table(doc, p.block) {
+            let at = if below {
+                buf::line_end(doc, p)
+            } else {
+                buf::line_start(doc, p)
+            };
+            cx.ed
+                .replace_range(TextRange::in_block(p.block, at, at), "\n");
+            let caret = if below { at + 1 } else { at };
+            cx.ed.set_caret(Position::new(p.block, caret));
+            return;
+        }
         if doc.blocks()[p.block].kind().is_code() {
             let ls = buf::line_start(doc, p);
             let le = buf::line_end(doc, p);

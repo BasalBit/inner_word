@@ -16,6 +16,10 @@
 //!   ([`picture`]). A block is only written so while it is exactly that
 //!   picture: one that lost its width, its alignment or its description on
 //!   the way is written `[image 3 changed]`, which no expectation matches.
+//! - A block that starts with `▦ ` is a table: its cells are separated by
+//!   `¦` and its rows by `‖` (`▦ a¦b‖c¦d` is two rows of two cells), a
+//!   soft line break inside a cell is `↵` as everywhere. Its first row is
+//!   not a header row, its columns are left aligned, no widths are set.
 //! - `**bold**` and `__italic__` mark formatted text.
 //!
 //! Keys use Vim notation (`<Esc>`, `<C-r>`, `<CR>`, …). Keys the engine does
@@ -29,7 +33,7 @@ use std::ops::Range;
 
 use innerword_core::{
     Alignment, Block, BlockKind, Document, EditorOptions, EditorState, Fragment, Image, ImageId,
-    ImageWidth, InlineAttrs, Movement, Position, Selection, TextRange, text,
+    ImageWidth, InlineAttrs, Movement, Position, Selection, Table, TextRange, text,
 };
 use innerword_vim::{
     Effect, GoalColumn, HostRequest, Key, KeyCode, Mode, Outcome, RegisterContent, Scroll,
@@ -139,9 +143,7 @@ impl MockHost {
             let t = b.text();
             let mut line_start = 0;
             loop {
-                let line_end = t[line_start..]
-                    .find('\n')
-                    .map_or(t.len(), |i| line_start + i);
+                let line_end = text::line_end(t, line_start);
                 if line_start == line_end {
                     out.push(Row {
                         block: bi,
@@ -184,7 +186,8 @@ impl MockHost {
                 continue;
             }
             best = i;
-            let at_line_end = r.end >= t.len() || t.as_bytes()[r.end] == b'\n';
+            let at_line_end =
+                r.end >= t.len() || matches!(t.as_bytes()[r.end], b'\n' | 0x1E | 0x1F);
             if (r.start <= pos.offset && pos.offset < r.end) || (pos.offset == r.end && at_line_end)
             {
                 return i;
@@ -220,6 +223,56 @@ impl MockHost {
             o = n;
         }
         Position::new(row.block, o)
+    }
+}
+
+/// The index of the row one step down or up from row `i` of `all`. Outside
+/// a table that is the next or previous row; in a table, as in the editor
+/// (3.2): the next line of the cell, else the cell below (above) in the same
+/// column, else the block below (above).
+fn step_row(doc: &Document, all: &[Row], i: usize, down: bool) -> usize {
+    let r = &all[i];
+    let blk = &doc.blocks()[r.block];
+    let first_of = |block: usize| all.iter().position(|x| x.block == block);
+    if blk.is_table()
+        && let Some((cell, range)) = blk.cell_at(r.start)
+    {
+        let in_cell = |x: &Row| x.block == r.block && x.start >= range.start && x.end <= range.end;
+        if down {
+            if let Some(next) = all.get(i + 1).filter(|x| in_cell(x)) {
+                return all.iter().position(|x| x == next).unwrap_or(i);
+            }
+            if cell.row + 1 < blk.row_count() {
+                let below = innerword_core::Cell::new(cell.row + 1, cell.column);
+                if let Some(range) = blk.cell_range(below) {
+                    return all
+                        .iter()
+                        .position(|x| x.block == r.block && x.start == range.start)
+                        .unwrap_or(i);
+                }
+            }
+            return first_of(r.block + 1).unwrap_or(i);
+        }
+        if i > 0 && in_cell(&all[i - 1]) {
+            return i - 1;
+        }
+        if cell.row > 0 {
+            let above = innerword_core::Cell::new(cell.row - 1, cell.column);
+            if let Some(range) = blk.cell_range(above) {
+                return all
+                    .iter()
+                    .rposition(|x| {
+                        x.block == r.block && x.start >= range.start && x.end <= range.end
+                    })
+                    .unwrap_or(i);
+            }
+        }
+        return first_of(r.block).map_or(i, |f| f.saturating_sub(1));
+    }
+    if down {
+        (i + 1).min(all.len() - 1)
+    } else {
+        i.saturating_sub(1)
     }
 }
 
@@ -263,8 +316,10 @@ impl VimHost for MockHost {
     ) -> Position {
         let doc = state.document();
         let all = self.rows(doc);
-        let i = self.row_index(doc, from) as isize;
-        let j = (i + rows).clamp(0, all.len() as isize - 1) as usize;
+        let mut j = self.row_index(doc, from);
+        for _ in 0..rows.unsigned_abs() {
+            j = step_row(doc, &all, j, rows > 0);
+        }
         let col = match goal {
             GoalColumn::X(x) => x.max(0.0) as usize,
             GoalColumn::EndOfRow => usize::MAX,
@@ -345,6 +400,12 @@ impl VimHost for MockHost {
 const CARET: char = '|';
 const ANCHOR: char = '«';
 const SOFT_BREAK: char = '↵';
+/// A table's block starts with this and a space.
+const TABLE: &str = "▦ ";
+/// Between two cells of a row of a table, in the notation.
+const CELL_MARK: char = '¦';
+/// Between two rows of a table, in the notation.
+const ROW_MARK: char = '‖';
 
 struct ParsedBuffer {
     blocks: Vec<Block>,
@@ -412,6 +473,57 @@ fn parse_kind(line: &str) -> (BlockKind, &str) {
     (BlockKind::Paragraph, line)
 }
 
+/// Parses the text of one block (or one cell of a table) into `block`:
+/// the caret and the anchor are noted at their offsets counted from
+/// `base`. Returns the block and the offset after its text.
+fn parse_inline(
+    mut block: Block,
+    body: &str,
+    bi: usize,
+    base: usize,
+    caret: &mut Option<Position>,
+    anchor: &mut Option<Position>,
+) -> (Block, usize) {
+    let mut attrs = InlineAttrs::default();
+    let mut pending = String::new();
+    let mut len = base;
+    let mut chars = body.chars().peekable();
+    let flush = |block: Block, pending: &mut String, attrs: &InlineAttrs| -> Block {
+        if pending.is_empty() {
+            block
+        } else {
+            let b = block.with_span(pending, attrs.clone());
+            pending.clear();
+            b
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            CARET => *caret = Some(Position::new(bi, len)),
+            ANCHOR => *anchor = Some(Position::new(bi, len)),
+            '*' if chars.peek() == Some(&'*') => {
+                chars.next();
+                block = flush(block, &mut pending, &attrs);
+                attrs.bold = !attrs.bold;
+            }
+            '_' if chars.peek() == Some(&'_') => {
+                chars.next();
+                block = flush(block, &mut pending, &attrs);
+                attrs.italic = !attrs.italic;
+            }
+            SOFT_BREAK => {
+                pending.push('\n');
+                len += 1;
+            }
+            c => {
+                pending.push(c);
+                len += c.len_utf8();
+            }
+        }
+    }
+    (flush(block, &mut pending, &attrs), len)
+}
+
 fn parse_buffer(src: &str) -> ParsedBuffer {
     let mut blocks = Vec::new();
     let mut caret = None;
@@ -445,46 +557,37 @@ fn parse_buffer(src: &str) -> ParsedBuffer {
             blocks.push(void);
             continue;
         }
-        let (kind, body) = parse_kind(line);
-        let mut block = Block::new(kind).with_indent(indent);
-        let mut attrs = InlineAttrs::default();
-        let mut pending = String::new();
-        let mut len = 0usize;
-        let mut chars = body.chars().peekable();
-        let flush = |block: Block, pending: &mut String, attrs: &InlineAttrs| -> Block {
-            if pending.is_empty() {
-                block
-            } else {
-                let b = block.with_span(pending, attrs.clone());
-                pending.clear();
-                b
-            }
-        };
-        while let Some(c) = chars.next() {
-            match c {
-                CARET => caret = Some(Position::new(bi, len)),
-                ANCHOR => anchor = Some(Position::new(bi, len)),
-                '*' if chars.peek() == Some(&'*') => {
-                    chars.next();
-                    block = flush(block, &mut pending, &attrs);
-                    attrs.bold = !attrs.bold;
-                }
-                '_' if chars.peek() == Some(&'_') => {
-                    chars.next();
-                    block = flush(block, &mut pending, &attrs);
-                    attrs.italic = !attrs.italic;
-                }
-                SOFT_BREAK => {
-                    pending.push('\n');
-                    len += 1;
-                }
-                c => {
-                    pending.push(c);
-                    len += c.len_utf8();
-                }
-            }
+        if let Some(grid) = line.strip_prefix(TABLE) {
+            // The cells are parsed as paragraphs; `len` runs on through the
+            // separators, which are one byte each, so the marks land at
+            // their offsets in the table's text.
+            let mut len = 0usize;
+            let rows: Vec<Vec<Block>> = grid
+                .split(ROW_MARK)
+                .map(|row| {
+                    row.split(CELL_MARK)
+                        .map(|cell| {
+                            let (b, l) = parse_inline(
+                                Block::new(BlockKind::Paragraph),
+                                cell,
+                                bi,
+                                len,
+                                &mut caret,
+                                &mut anchor,
+                            );
+                            len = l + 1;
+                            b
+                        })
+                        .collect()
+                })
+                .collect();
+            let columns = rows.first().map_or(1, Vec::len);
+            blocks.push(Block::table_with_cells(Table::new(columns, false), rows));
+            continue;
         }
-        block = flush(block, &mut pending, &attrs);
+        let (kind, body) = parse_kind(line);
+        let block = Block::new(kind).with_indent(indent);
+        let (block, _) = parse_inline(block, body, bi, 0, &mut caret, &mut anchor);
         blocks.push(block);
     }
     ParsedBuffer {
@@ -517,9 +620,8 @@ fn render_block(b: &Block, caret: Option<usize>, anchor: Option<usize>) -> Strin
             }
             return out;
         }
-        // A table reads as the paragraph of its text until Vim mode learns
-        // tables.
-        BlockKind::Paragraph | BlockKind::Table(_) => {}
+        BlockKind::Paragraph => {}
+        BlockKind::Table(_) => out.push_str(TABLE),
         BlockKind::Heading { level } => {
             out.push_str(&"#".repeat(*level as usize));
             out.push(' ');
@@ -545,7 +647,12 @@ fn render_block(b: &Block, caret: Option<usize>, anchor: Option<usize>) -> Strin
             italic = a.italic;
         }
         mark(&mut out, i);
-        out.push(if c == '\n' { SOFT_BREAK } else { c });
+        out.push(match c {
+            '\n' => SOFT_BREAK,
+            innerword_core::table::CELL_END => CELL_MARK,
+            innerword_core::table::ROW_END => ROW_MARK,
+            c => c,
+        });
     }
     if bold {
         out.push_str("**");
@@ -595,7 +702,11 @@ pub fn register(src: &str) -> RegisterContent {
         None => (src, false),
     };
     let fragment = Fragment::new(parse_buffer(body).blocks);
-    RegisterContent { fragment, linewise }
+    RegisterContent {
+        fragment,
+        linewise,
+        cell_lines: false,
+    }
 }
 
 // ----- a running session -----------------------------------------------------------------------

@@ -1,0 +1,548 @@
+#![allow(non_snake_case)]
+
+//! Tables: one block whose text holds its cells, a separator between two
+//! cells of a row and another between two rows (docs/tables-design.md,
+//! 3.10). `▦ a¦b‖c¦d` is two rows of two cells. A separator is a newline
+//! cell to Vim: the lines of a table are the lines of its cells, and no
+//! command that works on text ever changes the shape of a table.
+
+use crate::harness::*;
+
+#[test]
+fn the_notation_reads_back_what_it_writes() {
+    for buffer in [
+        "▦ |a¦b‖c¦d",
+        "▦ a¦b‖|c¦d",
+        "x\n▦ a↵b¦|‖c¦d\ny",
+        "▦ **a**¦__|b__",
+        "▦ |",
+    ] {
+        let s = Session::new(buffer);
+        assert_eq!(s.buffer(), buffer);
+        s.check_invariants().unwrap();
+        assert!(s.ed.document().blocks().iter().any(|b| b.is_table()));
+    }
+    let s = Session::new("▦ a¦b‖c¦d");
+    let table = &s.ed.document().blocks()[0];
+    assert_eq!(table.row_count(), 2);
+    assert_eq!(table.column_count(), 2);
+}
+
+#[test]
+fn zero_and_dollar_stay_in_the_cell() {
+    run(&[
+        c("▦ ab|c¦def", "0", "▦ |abc¦def"),
+        c("▦ ab|c¦def", "$", "▦ ab|c¦def"),
+        c("▦ |abc¦def", "$", "▦ ab|c¦def"),
+        c("▦ abc¦d|ef", "0", "▦ abc¦|def"),
+        c("▦ abc¦|def", "$", "▦ abc¦de|f"),
+        c("▦ abc¦de|f", "$", "▦ abc¦de|f"),
+        c("▦ |¦b", "$", "▦ |¦b"),
+        c("▦ |¦b", "0", "▦ |¦b"),
+        c("▦ a↵b|c¦d", "0", "▦ a↵|bc¦d"),
+        c("▦ a|b↵cd¦e", "$", "▦ a|b↵cd¦e"),
+        c("▦   a|b¦c", "^", "▦   |ab¦c"),
+        c("▦ a¦b‖c¦d|", "0", "▦ a¦b‖c¦|d"),
+        // An operator with them stays in the cell too.
+        c("▦ a|bc¦def", "d$", "▦ |a¦def"),
+        c("▦ a|bc¦def", "d0", "▦ |bc¦def"),
+        c("▦ abc¦d|ef", "d0", "▦ abc¦|ef"),
+        c("▦ one |two¦three", "dw", "▦ one| ¦three"),
+        c("▦ one t|wo¦three", "de", "▦ one |t¦three"),
+        c("▦ |one two¦three", "cwX<Esc>", "▦ |X two¦three"),
+        c("▦ one |two¦three", "yw", "▦ one |two¦three").regs(&[('"', "two")]),
+    ]);
+}
+
+#[test]
+fn the_normal_mode_caret_never_stands_on_a_separator() {
+    let keys = [
+        "l", "h", "w", "b", "e", "$", "0", "j", "k", "x", "X", "dd", "u", "A<Esc>", "i<Esc>", "gg",
+        "G", "~", "r1", "D", "C<Esc>", "S<Esc>", "yyp", "J", "}", "{", "o<Esc>", "O<Esc>",
+    ];
+    for buffer in ["▦ a¦b‖c¦d", "▦ |¦‖¦", "▦ ab|c¦de↵f¦‖g¦", "x\n▦ ab¦|‖c¦d\ny"]
+    {
+        for first in keys {
+            for second in keys {
+                let mut s = Session::new(buffer);
+                s.keys(first);
+                s.check_invariants()
+                    .unwrap_or_else(|e| panic!("{buffer:?} {first}: {e}"));
+                s.keys(second);
+                s.check_invariants()
+                    .unwrap_or_else(|e| panic!("{buffer:?} {first}{second}: {e}"));
+                let caret = s.vim.caret(&s.ed);
+                let doc = s.ed.document();
+                let t = doc.blocks()[caret.block].text();
+                if doc.blocks()[caret.block].is_table() && caret.offset < t.len() {
+                    assert!(
+                        !matches!(t.as_bytes()[caret.offset], 0x1E | 0x1F)
+                            || caret.offset == text_line_start(t, caret.offset),
+                        "{buffer:?} {first}{second}: caret on a separator at {caret:?} in {t:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The start of the line holding `offset`.
+fn text_line_start(t: &str, offset: usize) -> usize {
+    innerword_core::text::line_start(t, offset)
+}
+
+#[test]
+fn j_and_k_move_between_cells() {
+    run(&[
+        // The cell below, and the line below in a cell first.
+        c("▦ a|b¦cd‖ef¦gh", "j", "▦ ab¦cd‖e|f¦gh"),
+        c("▦ ab¦|cd‖ef¦gh", "j", "▦ ab¦cd‖ef¦|gh"),
+        c("▦ ab¦cd‖e|f¦gh", "k", "▦ a|b¦cd‖ef¦gh"),
+        c("▦ a|b↵cd¦x‖ef¦gh", "j", "▦ ab↵c|d¦x‖ef¦gh"),
+        c("▦ ab↵c|d¦x‖ef¦gh", "j", "▦ ab↵cd¦x‖e|f¦gh"),
+        c("▦ ab↵c|d¦x‖ef¦gh", "k", "▦ a|b↵cd¦x‖ef¦gh"),
+        // Out of the table at its first and last rows.
+        c("x\n▦ a|b¦cd", "k", "|x\n▦ ab¦cd"),
+        c("▦ ab¦cd‖e|f¦gh\ny", "j", "▦ ab¦cd‖ef¦gh\n|y"),
+        c("▦ ab¦cd‖ef¦g|h\ny", "j", "▦ ab¦cd‖ef¦gh\n|y"),
+        // With an operator a line is the next line in reading order (the
+        // line units of a table, 3.10), not the cell below.
+        c("▦ a|b¦cd‖ef¦gh", "dj", "▦ |¦‖ef¦gh"),
+        // Ends in two cells make the rectangle between them (3.5): here all
+        // four cells.
+        c("▦ ab¦c|d‖ef¦gh", "dj", "▦ |¦‖¦"),
+        c("▦ ab¦cd‖e|f¦gh", "dk", "▦ |¦‖¦"),
+    ]);
+}
+
+#[test]
+fn o_opens_a_line_in_the_cell() {
+    run(&[
+        c("▦ a|b¦cd", "oX<Esc>", "▦ ab↵|X¦cd"),
+        c("▦ a|b¦cd", "OX<Esc>", "▦ |X↵ab¦cd"),
+        c("▦ a|b↵cd¦e", "oX<Esc>", "▦ ab↵|X↵cd¦e"),
+        c("▦ ab↵c|d¦e", "oX<Esc>", "▦ ab↵cd↵|X¦e"),
+        c("▦ a|b¦cd", "2oX<Esc>", "▦ ab↵X↵|X¦cd"),
+        c("▦ a|b¦cd", "o", "▦ ab↵|¦cd").insert(),
+        c("▦ a¦b‖c|¦d", "oX<Esc>", "▦ a¦b‖c↵|X¦d"),
+        c("▦ a|b¦cd", "oX<Esc>.", "▦ ab↵X↵|X¦cd"),
+    ]);
+}
+
+#[test]
+fn dd_in_a_table_never_removes_the_table() {
+    run(&[
+        // A cell's only line: emptied, the cell stays.
+        c("▦ a|b¦cd", "dd", "▦ |¦cd").regs(&[('"', "ab\n")]),
+        c("▦ ab¦c|d", "dd", "▦ ab¦|"),
+        // One line of several: the line goes with its break.
+        c("▦ a↵|b↵c¦x", "dd", "▦ a↵|c¦x"),
+        c("▦ |a↵b¦x", "dd", "▦ |b¦x"),
+        c("▦ a↵|b¦x", "dd", "▦ |a¦x"),
+        c("▦ a↵b↵|c¦x", "dd", "▦ a↵|b¦x"),
+        // The table's first and last lines.
+        c("▦ |a¦b‖c¦d", "dd", "▦ |¦b‖c¦d"),
+        c("▦ a¦b‖c¦|d", "dd", "▦ a¦b‖c¦|"),
+        // A 1x1 table.
+        c("▦ a|b", "dd", "▦ |"),
+        c("▦ |", "dd", "▦ |"),
+        // Not a block of text around it.
+        c("x\n▦ a|b¦c\ny", "dd", "x\n▦ |¦c\ny"),
+        // Undo brings the line back.
+        c("▦ a↵|b¦x", "ddu", "▦ a↵|b¦x"),
+        // A count inside one cell.
+        c("▦ |a↵b↵c¦x", "2dd", "▦ |c¦x"),
+        // Past the cell: the lines go in reading order, so the next unit is
+        // the cell beside it and the two cells are emptied.
+        c("▦ |a↵b¦x", "5dd", "▦ |¦"),
+    ]);
+}
+
+#[test]
+fn a_count_of_dd_from_a_table_to_text_below_empties_its_rows() {
+    // A line unit is a cell's line, in reading order: the count walks the
+    // cells and then the paragraphs. The rows it reaches are emptied (a
+    // table keeps its shape), the paragraphs below are removed.
+    run(&[
+        c("▦ a‖|b\nx\ny", "2dd", "▦ a‖|\ny"),
+        c("▦ a‖|b\nx\ny", "3dd", "▦ a‖|"),
+        c("▦ |a‖b\nx\ny", "3dd", "▦ |‖\ny"),
+        c("▦ a¦b‖c¦|d\nx\ny", "2dd", "▦ a¦b‖|¦\ny"),
+        c("▦ a¦b‖|c¦d\nx\ny", "3dd", "▦ a¦b‖|¦\ny"),
+        // The rows' text is in the register as a table, the paragraph
+        // after it.
+        c("▦ a‖|b\nx\ny", "2dd", "▦ a‖|\ny").regs(&[('"', "▦ b\nx\n")]),
+        c("▦ a‖|b\nx\ny", "2ddu", "▦ a‖|b\nx\ny"),
+    ]);
+}
+
+#[test]
+fn a_count_of_dd_from_above_to_below_a_table_removes_it() {
+    // Both ends outside the table: it goes whole, as a block.
+    run(&[
+        c("|x\n▦ a¦b\ny\nz", "4dd", "|z"),
+        c("|x\n▦ a¦b‖c¦d\ny\nz", "6dd", "|z"),
+        c("|x\n▦ a¦b\ny", "4dd", "|"),
+        c("|x\n▦ a¦b\ny\nz", "4ddu", "|x\n▦ a¦b\ny\nz"),
+        // One end inside: never the table.
+        c("|x\n▦ a¦b\ny", "dj", "▦ |¦\ny"),
+        c("x\n▦ a¦b\n|y", "dk", "x\n▦ |¦"),
+    ]);
+}
+
+#[test]
+fn colon_d_in_a_table_clears_the_line_and_colon_m_says_why() {
+    run(&[
+        c("▦ a|b¦cd", ":d<CR>", "▦ |¦cd"),
+        c("▦ a↵|b¦cd", ":d<CR>", "▦ |a¦cd"),
+        // A range that names the table without the cursor in it empties
+        // every cell.
+        c("x\n▦ ab¦cd\ny", ":2d<CR>", "x\n▦ |¦\ny"),
+        // A range from outside to outside takes the table whole.
+        c("|x\n▦ ab¦cd\ny", ":1,3d<CR>", "|"),
+        c("x\n▦ a|b¦cd\ny", ":m0<CR>", "x\n▦ a|b¦cd\ny").message("Not in a table"),
+        c("x\n▦ a|b¦cd\ny", ":t0<CR>", "x\n▦ a|b¦cd\ny").message("Not in a table"),
+        c("x\n▦ a|b¦cd\ny", ":2,3m0<CR>", "x\n▦ a|b¦cd\ny").message("Not in a table"),
+        c("x\n▦ a|b¦cd\ny", ":1,2t3<CR>", "x\n▦ a|b¦cd\ny").message("Not in a table"),
+        // A table inside a range with both ends outside moves as a block.
+        c("|x\n▦ ab¦cd\ny\nz", ":1,3m4<CR>", "z\nx\n▦ ab¦cd\n|y").message(""),
+    ]);
+}
+
+#[test]
+fn gUU_g_tilde_tilde_and_tilde_over_cells_keep_every_cell_in_place() {
+    // (`ß` becomes `ẞ`, as in Vim: one character, but three bytes where it
+    // had two, so what follows it moves; each cell is changed on its own.)
+    run(&[
+        // A line is a cell's line: the other cells stay.
+        c("▦ a|b¦cd", "gUU", "▦ |AB¦cd"),
+        c("▦ ab¦c|d", "g~~", "▦ ab¦|CD"),
+        c("▦ AB¦C|D", "guu", "▦ AB¦|cd"),
+        c("▦ |ßß¦x", "gUU", "▦ |ẞẞ¦x"),
+        c("▦ a¦|ß‖c¦d", "gUU", "▦ a¦|ẞ‖c¦d"),
+        c("▦ |ß↵ß¦ß", "gUj", "▦ |ẞ↵ẞ¦ß"),
+        // The units go in reading order: a count or a motion that reaches
+        // the next cell makes the rectangle between the two cells.
+        c("▦ |ß¦ß‖ß¦ß", "gUj", "▦ |ẞ¦ẞ‖ß¦ß"),
+        c("▦ ß¦|ß‖ß¦ß", "gUk", "▦ |ẞ¦ẞ‖ß¦ß"),
+        c("▦ |ß¦ß‖ß¦ß", "gU2j", "▦ |ẞ¦ß‖ẞ¦ß"),
+        c("▦ |ß¦ß‖ß¦ß", "gU3j", "▦ |ẞ¦ẞ‖ẞ¦ẞ"),
+        // ~ steps in the cell and stops at its end.
+        c("▦ |ab¦cd", "~", "▦ A|b¦cd"),
+        c("▦ a|b¦cd", "~", "▦ a|B¦cd"),
+        c("▦ |ab¦cd", "5~", "▦ A|B¦cd"),
+        c("▦ |ß¦cd", "~", "▦ |ẞ¦cd"),
+        c("▦ |ßa¦cd", "2~", "▦ ẞ|A¦cd"),
+        c("▦ a|b↵cd¦e", "5~", "▦ a|B↵cd¦e"),
+        // Over text and a table.
+        c("▦ |ab¦cd\nxy", "gUj", "▦ |AB¦CD\nxy"),
+        c("▦ ab¦c|d\nxy", "gUj", "▦ AB¦C|D\nXY"),
+        c("|xy\n▦ ab¦cd", "gUj", "|XY\n▦ AB¦CD"),
+        // gU of a word is inside its cell.
+        c("▦ |ab cd¦ef", "gUw", "▦ |AB cd¦ef"),
+        c("▦ ab |cd¦ef", "gUe", "▦ ab |CD¦ef"),
+    ]);
+}
+
+#[test]
+fn visual_gU_over_a_rectangle_changes_each_cell() {
+    run(&[
+        c("▦ |ß¦ß‖ß¦ß", "VjU", "▦ |ẞ¦ß‖ẞ¦ß"),
+        // `w` goes into the next cell, `j` down: all four corners.
+        c("▦ |ß¦ß‖ß¦ß", "vwjU", "▦ |ẞ¦ẞ‖ẞ¦ẞ"),
+        c("▦ |ab¦cd‖ef¦gh", "vwjU", "▦ |AB¦CD‖EF¦GH"),
+        c("▦ |ab¦cd‖ef¦gh", "vwjl~", "▦ |AB¦CD‖EF¦GH"),
+        c("▦ |ab¦cd‖ef¦gh", "vwjrx", "▦ |xx¦xx‖xx¦xx"),
+        c("▦ |AB¦CD‖EF¦GH", "vwju", "▦ |ab¦cd‖ef¦gh"),
+        // One column, one row, one cell.
+        c("▦ |ab¦cd‖ef¦gh", "vjU", "▦ |AB¦cd‖EF¦gh"),
+        c("▦ |ab¦cd‖ef¦gh", "vwU", "▦ |AB¦CD‖ef¦gh"),
+        c("▦ a|b¦cd‖ef¦gh", "vU", "▦ a|B¦cd‖ef¦gh"),
+        c("▦ |ab¦cd‖ef¦gh", "Vrx", "▦ |xx¦cd‖ef¦gh"),
+        // A line selection from outside into the table: the rows to it.
+        c("x\n▦ |ab¦cd‖ef¦gh", "kVjU", "|X\n▦ AB¦CD‖ef¦gh"),
+        c("x\n▦ |ab¦cd‖ef¦gh", "kVjjU", "|X\n▦ AB¦CD‖EF¦GH"),
+    ]);
+}
+
+#[test]
+fn visual_mode_across_cells_is_a_rectangle() {
+    run(&[
+        c("▦ |ab¦cd‖ef¦gh", "vwjd", "▦ |¦‖¦"),
+        c("▦ |ab¦cd‖ef¦gh", "vjd", "▦ |¦cd‖¦gh"),
+        c("▦ |ab¦cd‖ef¦gh", "vjy", "▦ |ab¦cd‖ef¦gh").regs(&[('"', "▦ ab‖ef")]),
+        c("▦ |ab¦cd‖ef¦gh", "vwjx", "▦ |¦‖¦"),
+        c("▦ ab¦|cd‖ef¦gh", "vjd", "▦ ab¦|‖ef¦"),
+        c("▦ ab¦cd‖|ef¦gh", "vkd", "▦ |¦cd‖¦gh"),
+        c("▦ ab¦cd‖ef¦g|h", "vkd", "▦ ab¦|‖ef¦"),
+        // A selection from one cell to another cell of the same row.
+        c("▦ a|b¦cd‖ef¦gh", "vwd", "▦ |¦‖ef¦gh"),
+        // Inside a cell it is a plain selection.
+        c("▦ |abc¦d", "vld", "▦ |c¦d"),
+        c("▦ |abc¦d", "v$d", "▦ |¦d"),
+        c("▦ a↵b|c¦d", "vkd", "▦ |¦d"),
+        c("▦ a↵b|c¦d", "vyP", "▦ a↵b|cc¦d"),
+    ]);
+}
+
+#[test]
+fn J_stops_at_the_last_line_of_a_cell() {
+    run(&[
+        // Lines of a cell join as lines of a code block do.
+        c("▦ |a↵b¦x", "J", "▦ a| b¦x"),
+        c("▦ |a↵b↵c¦x", "3J", "▦ a b| c¦x"),
+        c("▦ |a↵b↵c¦x", "5J", "▦ a b| c¦x"),
+        c("▦ |a↵  b¦x", "J", "▦ a| b¦x"),
+        c("▦ |a↵b↵c¦x", "gJ", "▦ a|b↵c¦x"),
+        // The last line of a cell: nothing to join, the next cell is not
+        // the next line of a paragraph.
+        c("▦ |a¦b", "J", "▦ |a¦b").bell(true),
+        c("▦ a↵|b¦c", "J", "▦ a↵|b¦c").bell(true),
+        c("▦ |ab¦cd‖ef¦gh", "3J", "▦ |ab¦cd‖ef¦gh"),
+        // A table's last line, with a paragraph below: not joined.
+        c("▦ a¦|b\nx", "J", "▦ a¦|b\nx").bell(true),
+        // The paragraph above is not joined to the table.
+        c("|x\n▦ a¦b", "J", "|x\n▦ a¦b").bell(true),
+        // Undo.
+        c("▦ |a↵b¦x", "Ju", "▦ |a↵b¦x"),
+        // Visual J inside a cell.
+        c("▦ |a↵b↵c¦x", "VjjJ", "▦ a b| c¦x"),
+    ]);
+}
+
+#[test]
+fn p_of_a_cell_line_in_a_cell() {
+    run(&[
+        // yy in a cell, p below the current line of the cell.
+        c("▦ |a↵b¦x", "yyp", "▦ a↵|a↵b¦x"),
+        c("▦ a↵|b¦x", "yyp", "▦ a↵b↵|b¦x"),
+        c("▦ |a↵b¦x", "yyP", "▦ |a↵a↵b¦x"),
+        c("▦ a↵|b¦x", "yyP", "▦ a↵|b↵b¦x"),
+        c("▦ |a↵b¦x", "yy2p", "▦ a↵|a↵a↵b¦x"),
+        // A cell's only line goes into another cell below its line.
+        c("▦ |ab¦x‖cd¦y", "yyjp", "▦ ab¦x‖cd↵|ab¦y"),
+        c("▦ |ab¦x‖cd¦y", "yyjP", "▦ ab¦x‖|ab↵cd¦y"),
+        // dd then p moves a line within a cell.
+        c("▦ |a↵b↵c¦x", "ddp", "▦ b↵|a↵c¦x"),
+        c("▦ |a↵b↵c¦x", "jddkP", "▦ |b↵a↵c¦x"),
+        // Several lines, with their formatting.
+        c("▦ |a↵b↵c¦x", "2yyjjp", "▦ a↵b↵c↵|a↵b¦x"),
+        c("▦ **a**↵|b¦x", "kyyjp", "▦ **a**↵b↵**|a**¦x"),
+        // gp puts the caret after the lines.
+        c("▦ |a↵b¦x", "yygp", "▦ a↵a↵|b¦x"),
+        // The register is lines of a cell.
+        c("▦ |a↵b¦x", "yy", "▦ |a↵b¦x").regs(&[('"', "a\n")]),
+        // The paste is one undo step.
+        c("▦ |a↵b¦x", "yypu", "▦ |a↵b¦x"),
+        // The last line of the cell, and the cell's end is never passed.
+        c("▦ a↵|b¦x", "yy3p", "▦ a↵b↵|b↵b↵b¦x"),
+    ]);
+}
+
+#[test]
+fn p_of_a_cell_line_outside_a_table_makes_paragraphs() {
+    run(&[
+        c("▦ |a↵b¦x\nz", "yyGp", "▦ a↵b¦x\nz\n|a"),
+        c("▦ |a↵b¦x\nz", "yyGP", "▦ a↵b¦x\n|a\nz"),
+        c("▦ |a↵b¦x\nz", "2yyGp", "▦ a↵b¦x\nz\n|a\nb"),
+        c("▦ **a**↵b¦x\nz", "yyGp", "▦ **a**↵b¦x\nz\n**|a**"),
+        // A cell's line put in a code block goes in as paragraphs below it.
+        c("▦ |a¦x\n~ c", "yyGp", "▦ a¦x\n~ c\n|a"),
+        // And a line put into another table goes into its cell.
+        c("▦ |a¦x\n▦ b¦y", "yyjp", "▦ a¦x\n▦ b↵|a¦y"),
+    ]);
+}
+
+#[test]
+fn p_of_whole_blocks_in_a_cell_goes_below_the_table() {
+    run(&[
+        // yy outside a table is whole blocks: below (above) the table.
+        c("|x\n▦ a¦b", "yyjp", "x\n▦ a¦b\n|x"),
+        c("|x\n▦ a¦b", "yyjP", "x\n|x\n▦ a¦b"),
+        c("|x\n▦ a¦b‖c¦d", "yyjjp", "x\n▦ a¦b‖c¦d\n|x"),
+        c("|x\ny\n▦ a¦b", "2yyjjp", "x\ny\n▦ a¦b\n|x\ny"),
+        c("|x\n▦ a¦b", "yyj2p", "x\n▦ a¦b\n|x\nx"),
+        // The caret of a one-cell table too.
+        c("|x\n▦ a", "yyjp", "x\n▦ a\n|x"),
+        // The clipboard's lines (a linewise plain text) are whole blocks.
+        c("▦ |a¦b", "\"+p", "▦ a¦b\n|new").clip("new\n"),
+        c("▦ |a¦b", "\"+P", "|new\n▦ a¦b").clip("new\n"),
+        // A yanked row (a table of its own) put in another table goes
+        // below that table, whole.
+        c(
+            "|x\n▦ a¦b\ny\n▦ c¦d",
+            "yjGp",
+            "x\n▦ a¦b\ny\n▦ c¦d\n|x\n▦ a¦b",
+        ),
+    ]);
+}
+
+#[test]
+fn appending_to_a_register_never_merges_a_table() {
+    // A yanked table (a rectangle of two rows), then a word appended: two
+    // blocks, the word never in a cell.
+    let mut s = Session::new("▦ |a¦b‖c¦d\nx");
+    s.keys("vwj\"ay");
+    assert_eq!(s.reg('a'), "▦ a¦b‖c¦d");
+    s.keys("G\"Ayiw");
+    assert_eq!(s.reg('a'), "▦ a¦b‖c¦d\nx");
+    s.check_invariants().unwrap();
+    // The other way round: a word, then a table.
+    let mut s = Session::new("|x\n▦ a¦b‖c¦d");
+    s.keys("\"ayiwjvwj\"Ay");
+    assert_eq!(s.reg('a'), "x\n▦ a¦b‖c¦d");
+    s.check_invariants().unwrap();
+    // Two tables.
+    let mut s = Session::new("▦ |a¦b\n▦ c¦d");
+    s.keys("vw\"ay");
+    s.keys("jvw\"Ay");
+    assert_eq!(s.reg('a'), "▦ a¦b\n▦ c¦d");
+    s.check_invariants().unwrap();
+    // Putting it never makes a cell hold a table's text.
+    s.keys("G\"ap");
+    s.check_invariants().unwrap();
+    assert!(
+        s.ed.document()
+            .blocks()
+            .iter()
+            .all(|b| !b.is_table() || b.column_count() == 2)
+    );
+    // Whole blocks, with a cell's line between: a paragraph each.
+    let mut s = Session::new("|x\n▦ a¦b\ny");
+    s.keys("\"ayyj\"Ayyj\"Ayy");
+    assert_eq!(s.reg('a'), "x\na\ny\n");
+    s.check_invariants().unwrap();
+    // A table row taken with `yj` (whole blocks), then appended to.
+    let mut s = Session::new("|x\n▦ a¦b\ny");
+    s.keys("\"ayyjvw\"Ay");
+    assert_eq!(s.reg('a'), "x\n▦ a¦b\n");
+    s.check_invariants().unwrap();
+}
+
+#[test]
+fn appending_cell_lines_keeps_them_cell_lines() {
+    let mut s = Session::new("▦ |a↵b¦x");
+    s.keys("\"ayyj\"Ayy");
+    assert_eq!(s.reg('a'), "a↵b\n");
+    s.check_invariants().unwrap();
+    // Put in a cell: both lines go in as lines of the cell.
+    s.keys("\"ap");
+    assert_eq!(s.buffer(), "▦ a↵b↵|a↵b¦x");
+    // A cell's line appended to whole blocks makes whole blocks: the
+    // cell-lines flag goes.
+    let mut s = Session::new("|x\n▦ a↵b¦x");
+    s.keys("\"ayyjj\"Ayy");
+    assert_eq!(s.reg('a'), "x\nb\n");
+    s.keys("Gp");
+    assert_eq!(s.buffer(), "x\n▦ a↵b¦x\n|x\nb");
+    // Whole blocks appended to lines of a cell: whole blocks too.
+    let mut s = Session::new("▦ |a↵b¦x\ny");
+    s.keys("\"ayyG\"Ayy");
+    assert_eq!(s.reg('a'), "a\ny\n");
+    s.keys("gg\"ap");
+    assert_eq!(s.buffer(), "▦ a↵b¦x\n|a\ny\ny");
+    // Lines of one cell appended to lines of another cell.
+    let mut s = Session::new("▦ |a¦b‖c¦d");
+    s.keys("\"ayyj\"Ayy");
+    assert_eq!(s.reg('a'), "a↵c\n");
+    s.keys("\"ap");
+    assert_eq!(s.buffer(), "▦ a¦b‖c↵|a↵c¦d");
+}
+
+#[test]
+fn a_linewise_range_from_a_cell_to_text_below() {
+    run(&[
+        // `2dd` on a table's last row: the row emptied, the paragraph below
+        // removed, the table's shape the same.
+        c("▦ a¦b‖c¦|d\nx\ny", "2dd", "▦ a¦b‖|¦\ny"),
+        c("▦ a‖|b\nx\ny", "2dd", "▦ a‖|\ny"),
+        // `yy` of the same range, then `p` elsewhere: a table of that row
+        // and the paragraph.
+        c("▦ a¦b‖c¦|d\nx\ny", "2yyGp", "▦ a¦b‖c¦d\nx\ny\n▦ |c¦d\nx"),
+        c("▦ a¦b‖c¦|d\nx\ny", "2yyGP", "▦ a¦b‖c¦d\nx\n▦ |c¦d\nx\ny"),
+        // The rows of the register are a table of the row.
+        c("▦ a¦b‖c¦|d\nx\ny", "2yy", "▦ a¦b‖c¦|d\nx\ny").regs(&[('"', "▦ c¦d\nx\n")]),
+        // The same from a paragraph above into the table's first row.
+        c("x\n▦ |a¦b‖c¦d\ny", "kyj", "|x\n▦ a¦b‖c¦d\ny").regs(&[('"', "x\n▦ a¦b\n")]),
+        c("x\n▦ |a¦b‖c¦d\ny", "kdj", "▦ |¦‖c¦d\ny"),
+        // And a delete that is undone is one step.
+        c("▦ a¦b‖c¦|d\nx\ny", "2ddu", "▦ a¦b‖c¦|d\nx\ny"),
+        // Visual Line from the table's last row to the paragraph below.
+        c("▦ a¦b‖c¦|d\nx\ny", "Vjd", "▦ a¦b‖|¦\ny"),
+        c("▦ a¦b‖c¦|d\nx\ny", "Vjy", "▦ a¦b‖|c¦d\nx\ny").regs(&[('"', "▦ c¦d\nx\n")]),
+    ]);
+}
+
+#[test]
+fn colon_s_with_backslash_r_in_a_cell_breaks_the_line_in_the_cell() {
+    run(&[
+        // The cell gains a line, the next block is the one after the table.
+        c("▦ |a-b¦c\nx-y", ":s/-/\\r/<CR>", "▦ |a↵b¦c\nx-y"),
+        c("▦ |a-b-c¦d\nx", ":s/-/\\r/g<CR>", "▦ |a↵b↵c¦d\nx"),
+        c("▦ a¦|c-d‖e¦f\nx-y", ":s/-/\\r/<CR>", "▦ |a¦c↵d‖e¦f\nx-y"),
+        // %s over a table and the paragraphs below changes each once.
+        c(
+            "▦ |a-b¦c-d\nx-y\nz-w",
+            ":%s/-/\\r/<CR>",
+            "▦ a↵b¦c-d\nx\ny\nz\n|w",
+        ),
+        c(
+            "|x-y\n▦ a-b¦c\nz-w",
+            ":%s/-/\\r/<CR>",
+            "x\ny\n▦ a↵b¦c\nz\n|w",
+        ),
+        // The same without \r is the same everywhere.
+        c("▦ |a-b¦c-d\nx-y", ":%s/-/+/g<CR>", "▦ a+b¦c+d\n|x+y"),
+        // Undo takes it all back.
+        c("▦ |a-b¦c-d\nx-y", ":%s/-/\\r/g<CR>u", "▦ |a-b¦c-d\nx-y"),
+    ]);
+}
+
+#[test]
+fn replace_mode_at_a_cells_end_types_on() {
+    run(&[
+        // At a cell's end Replace mode appends, as at a line's end; it
+        // never overwrites the separator.
+        c("▦ a|b¦cd", "RXYZ<Esc>", "▦ aXY|Z¦cd"),
+        c("▦ a|b¦cd", "RX<CR>Y<Esc>", "▦ aX↵|Y¦cd"),
+        c("▦ a|b¦cd", "RXYZ<BS><BS><BS><Esc>", "▦ |ab¦cd"),
+        c("▦ a|b↵cd¦e", "RXYZ<Esc>", "▦ aXY|Z↵cd¦e"),
+        c("▦ ab¦|cd‖ef¦gh", "RXYZW<Esc>", "▦ ab¦XYZ|W‖ef¦gh"),
+    ]);
+}
+
+#[test]
+fn the_other_line_commands_stay_in_the_cell() {
+    run(&[
+        // Change a line: the cell's line, not the table.
+        c("▦ a↵|bc↵d¦x", "ccX<Esc>", "▦ a↵|X↵d¦x"),
+        c("▦ a|b¦cd", "SX<Esc>", "▦ |X¦cd"),
+        c("▦ ab¦c|d", "ccX<Esc>", "▦ ab¦|X"),
+        c("▦ a|b¦cd", "ccX<Esc>u", "▦ |ab¦cd"),
+        // Indent in a cell.
+        c("▦ a|b¦cd", ">>", "▦     |ab¦cd"),
+        c("▦     a|b¦cd", "<<", "▦ |ab¦cd"),
+        c("▦ |ab¦cd‖ef¦gh", ">2j", "▦     |ab¦cd‖    ef¦gh"),
+        // r and x keep to the cell.
+        c("▦ a|b¦cd", "rX", "▦ a|X¦cd"),
+        c("▦ ab¦|cd", "3rX", "▦ ab¦|cd"),
+        c("▦ a|b¦cd", "x", "▦ |a¦cd"),
+        c("▦ a|b¦cd", "2x", "▦ |a¦cd"),
+        c("▦ |ab¦cd", "$x", "▦ |a¦cd"),
+        c("▦ a|b¦cd", "X", "▦ |b¦cd"),
+        c("▦ ab¦|cd", "X", "▦ ab¦|cd"),
+        // The cell as a paragraph.
+        c("▦ a|b↵cd¦x", "dip", "▦ |¦x"),
+        c("▦ a|b↵cd¦x", "yip", "▦ |ab↵cd¦x").regs(&[('"', "ab↵cd\n")]),
+        c("▦ a|b↵cd¦x", "vipd", "▦ |¦x"),
+        c("▦ a|b↵cd¦x", "cipX<Esc>", "▦ |X¦x"),
+        // A yank of a line of a cell.
+        c("▦ a↵|b¦x", "yy", "▦ a↵|b¦x").regs(&[('"', "b\n")]),
+        c("▦ a|b¦cd", ":y<CR>", "▦ a|b¦cd").regs(&[('"', "ab\n")]),
+        c("▦ a|b¦cd", ":s/b/X/<CR>", "▦ |aX¦cd"),
+        // Deleting the first word of a cell, a motion that stops at its
+        // end.
+        c("▦ |ab cd¦ef", "d2w", "▦ |¦ef"),
+        c("▦ ab |cd¦ef", "dw", "▦ ab| ¦ef"),
+    ]);
+}

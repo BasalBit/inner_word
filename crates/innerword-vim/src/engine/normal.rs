@@ -50,6 +50,15 @@ fn tok(key: Key) -> Tok {
 /// The exclusive end of a Visual selection whose last cell is `e`: a
 /// newline cell takes its line break along.
 fn visual_end(doc: &innerword_core::Document, e: Position) -> Position {
+    if buf::is_table(doc, e.block) {
+        // A cell's end has no line break to take along: the next position
+        // is the next cell's start, which would select that cell too.
+        return if buf::is_newline(doc, e) {
+            e
+        } else {
+            buf::cell_end(doc, e)
+        };
+    }
     if buf::is_newline(doc, e) {
         buf::next_cell(doc, e).unwrap_or(e)
     } else {
@@ -94,6 +103,12 @@ impl Vim {
                     let end = if empty_last { end + 1 } else { end };
                     (Position::new(block, start), Position::new(block, end))
                 }
+                // A cell's lines, a rectangle of cells, the rows of a table
+                // and the blocks beside them: from the first position to
+                // the end of the last line (an empty last line has no line
+                // break of its own to take: the next position is another
+                // cell's).
+                lines => (lines.start(doc), lines.end(doc)),
             }
         } else {
             (s, visual_end(doc, e))
@@ -594,7 +609,7 @@ impl Vim {
                 if buf::unit_at(doc, cursor).start_pos() < buf::unit_at(doc, anchor).start_pos() {
                     cursor
                 } else {
-                    l.start()
+                    l.start(doc)
                 }
             }
             Target::Chars(r) => r.start,
@@ -1026,7 +1041,7 @@ impl Vim {
                     let target = self.visual_target(cx);
                     let start = match &target {
                         Target::Chars(r) => r.start,
-                        Target::Lines(l) => l.start(),
+                        Target::Lines(l) => l.start(cx.ed.document()),
                     };
                     self.visual_operator_prepare(cx);
                     cx.ed.set_caret(start);
@@ -1181,6 +1196,8 @@ impl Vim {
             Text(textobj::Object),
             Range(TextRange),
             Blocks(std::ops::Range<usize>),
+            /// All the lines of a cell of a table: block and cell range.
+            Cell(usize, std::ops::Range<usize>),
         }
         let found = match c {
             'w' | 'W' => {
@@ -1277,6 +1294,12 @@ impl Vim {
                         }
                     })
             }
+            'p' if anchor.is_none() && buf::is_table(doc, cursor.block) => {
+                // In a table the paragraph is the cell: all its lines.
+                let blk = &doc.blocks()[cursor.block];
+                blk.cell_at(cursor.offset)
+                    .map(|(_, r)| Found::Cell(cursor.block, r))
+            }
             'p' => {
                 let mut anchor_block = anchor.map(|a| a.block).filter(|b| *b != cursor.block);
                 if visual
@@ -1342,10 +1365,15 @@ impl Vim {
                 Found::Text(o) => Target::Chars(o.range(doc, cursor)),
                 Found::Range(r) => Target::Chars(r),
                 Found::Blocks(r) => Target::Lines(Lines::Blocks(r)),
+                Found::Cell(block, r) => Target::Lines(Lines::Cell {
+                    block,
+                    start: r.start,
+                    end: r.end,
+                }),
             };
             let start = match &target {
                 Target::Chars(r) => r.start,
-                Target::Lines(l) => l.start(),
+                Target::Lines(l) => l.start(doc),
             };
             // (A delete over several lines with only blanks around it
             // takes the lines, as with a motion.)
@@ -1392,6 +1420,12 @@ impl Vim {
                 if matches!(self.base, Base::Visual { line: true }) {
                     self.base = Base::Visual { line: false };
                 }
+            }
+            Found::Cell(block, r) => {
+                // The cell's lines, selected as lines.
+                self.visual.anchor = Position::new(block, r.start);
+                self.visual.cursor = Position::new(block, r.end);
+                self.base = Base::Visual { line: true };
             }
             Found::Blocks(r) => {
                 // The selection becomes linewise, but as in Vim its start

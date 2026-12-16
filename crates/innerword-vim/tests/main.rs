@@ -20,6 +20,7 @@ mod rich;
 mod scroll;
 mod search;
 mod spell;
+mod tables;
 mod textobjects;
 mod undo;
 mod vimdiff;

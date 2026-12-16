@@ -409,3 +409,65 @@ fn large_documents_stay_responsive(cx: &mut TestAppContext) {
     assert!(words.as_secs_f32() < 20., "{words:?}");
     assert_eq!(rig.fallbacks(cx), 0);
 }
+
+/// A table of two rows and two columns, a paragraph above and below it.
+fn table_document() -> Document {
+    let cells = |texts: [&str; 2]| texts.map(Block::paragraph).to_vec();
+    Document::from_blocks(vec![
+        Block::paragraph("above"),
+        Block::table_with_cells(
+            innerword_core::Table::new(2, false),
+            vec![cells(["alpha", "beta"]), cells(["gamma", "delta"])],
+        ),
+        Block::paragraph("below"),
+    ])
+}
+
+#[gpui::test]
+fn j_and_k_move_between_cells_by_the_layout(cx: &mut TestAppContext) {
+    setup(cx);
+    let (rig, cx) = open(table_document(), cx);
+    // The first cell, two characters in.
+    let table = |cx: &mut VisualTestContext| {
+        rig.editor.read_with(cx, |editor, _| {
+            editor.document().blocks()[1].text().to_string()
+        })
+    };
+    let text = table(cx);
+    let start = text.find("alpha").unwrap();
+    rig.set_caret(at(1, start + 2), cx);
+    cx.simulate_keystrokes("j");
+    let below = rig.head(cx);
+    assert_eq!(below.block, 1, "the cell below is in the table");
+    let gamma = text.find("gamma").unwrap();
+    assert!(
+        (gamma..gamma + 5).contains(&below.offset),
+        "the cell below, not the next one: {below:?} in {text:?}"
+    );
+    cx.simulate_keystrokes("k");
+    assert_eq!(rig.head(cx), at(1, start + 2));
+    // `$` and `0` stay in the cell.
+    cx.simulate_keystrokes("$");
+    assert_eq!(rig.head(cx), at(1, start + 4));
+    cx.simulate_keystrokes("0");
+    assert_eq!(rig.head(cx), at(1, start));
+    // Out of the table at its last row: the paragraph below.
+    cx.simulate_keystrokes("j j");
+    assert_eq!(rig.head(cx).block, 2);
+    // `dd` on a cell never removes the table.
+    rig.set_caret(at(1, start), cx);
+    cx.simulate_keystrokes("d d");
+    let after = rig.editor.read_with(cx, |editor, _| {
+        let doc = editor.document();
+        (
+            doc.block_count(),
+            doc.blocks()[1].is_table(),
+            doc.blocks()[1].text().to_string(),
+        )
+    });
+    assert_eq!(after.0, 3);
+    assert!(after.1);
+    assert_eq!(after.2.matches("alpha").count(), 0);
+    assert_eq!(after.2.matches("beta").count(), 1);
+    assert_eq!(rig.mode(cx), Mode::Normal);
+}

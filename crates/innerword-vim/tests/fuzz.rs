@@ -19,6 +19,10 @@ const BUFFERS: &[&str] = &[
     "|[image]",
     "one\n[image 2]\n|two three\n[image 5]\n---\n[image 7]\nfour",
     "[image 1]\n[image 2]\n|[image 3]",
+    "▦ a|b¦cd‖ef¦gh\nx\n▦ ß↵ßß¦|‖¦\ny",
+    "x\n▦ |a‖b↵c\nz",
+    "▦ |",
+    "▦ **a**¦__b__↵ \tc|‖é\u{301}¦👩‍👩‍👧\n---\n▦ q¦r",
 ];
 
 const KEYS: &[&str] = &[

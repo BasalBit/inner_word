@@ -15,6 +15,13 @@ use super::motions::Motion;
 use super::operators::OpInfo;
 use super::{Base, Cx, Operator, Vim};
 
+/// What `:m` and `:t` say of a range that starts or ends in a table: the
+/// lines of a table are the lines of its cells, and no block command can
+/// move or copy one. (A range from outside to outside moves the table as a
+/// block.)
+const NOT_IN_A_TABLE: &str =
+    "Not in a table: the lines of a table cannot be moved or copied, only the whole table";
+
 /// What the command line is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CmdKind {
@@ -516,7 +523,8 @@ impl Vim {
                 let first =
                     buf::unit_first_non_blank(doc, buf::unit_at(doc, Position::new(r.start, 0)));
                 self.hint_undo(cx, first);
-                self.apply_operator(cx, op, Target::Lines(Lines::Blocks(r)), info(register));
+                let lines = Self::ex_lines(cx, r, origin);
+                self.apply_operator(cx, op, Target::Lines(lines), info(register));
             }
             ExCommand::ShiftRight(n) | ExCommand::ShiftLeft(n) => {
                 let Some(r) = self.resolve_range(cx, parsed.range, here) else {
@@ -526,7 +534,8 @@ impl Vim {
                 let r = counted(r, cx.ed.document().block_count());
                 self.leave_visual_quietly(cx);
                 self.hint_undo(cx, origin);
-                self.shift_lines(cx, &Lines::Blocks(r), right, n.max(1));
+                let lines = Self::ex_lines(cx, r, origin);
+                self.shift_lines(cx, &lines, right, n.max(1));
             }
             ExCommand::Join => {
                 let Some(r) = self.resolve_range(cx, parsed.range, here) else {
@@ -589,6 +598,16 @@ impl Vim {
                 if moving && dest > r.start && dest < r.end {
                     self.error("E134: Cannot move a range of lines into itself");
                     return;
+                }
+                {
+                    // A table moves or is copied as a block, with a range
+                    // that starts and ends outside it; the lines of a table
+                    // are cells' lines, which no block command can take.
+                    let doc = cx.ed.document();
+                    if buf::is_table(doc, r.start) || buf::is_table(doc, r.end - 1) {
+                        self.error(NOT_IN_A_TABLE);
+                        return;
+                    }
                 }
                 self.leave_visual_quietly(cx);
                 // Undoing a move returns to where the cursor was; undoing a
@@ -693,6 +712,33 @@ impl Vim {
         }
     }
 
+    /// The lines the blocks `r` of an ex range are: whole blocks, except at
+    /// a table at either end of the range, where the range is in the table
+    /// and takes lines of it: the line the caret is on when the caret is
+    /// in that table (`:d` on a cell's line), else its rows from the
+    /// first (or to the last) one. A table inside the range, with both ends
+    /// outside it, is taken whole as a block.
+    fn ex_lines(cx: &Cx, r: Range<usize>, origin: Position) -> Lines {
+        let doc = cx.ed.document();
+        let (first, last) = (r.start, r.end - 1);
+        if !buf::is_table(doc, first) && !buf::is_table(doc, last) {
+            return Lines::Blocks(r);
+        }
+        let from = if buf::is_table(doc, first) && origin.block == first {
+            origin
+        } else {
+            Position::new(first, 0)
+        };
+        let to = if !buf::is_table(doc, last) {
+            Position::new(last, 0)
+        } else if origin.block == last {
+            origin
+        } else {
+            Position::new(last, buf::len_of(doc, last))
+        };
+        buf::lines_between(doc, from, to)
+    }
+
     /// `:s`: replaces matches of a literal pattern in the blocks `range`.
     pub(crate) fn substitute(&mut self, cx: &mut Cx, range: Range<usize>, args: SubstArgs) {
         let raw = if args.pattern.is_empty() {
@@ -749,6 +795,7 @@ impl Vim {
                 continue;
             }
             let mut splits = 0usize;
+            let in_table = buf::is_table(cx.ed.document(), b);
             for m in matches.into_iter().rev() {
                 let matched = cx.ed.document().blocks()[b].text()[m.clone()].to_string();
                 let mut rep = String::new();
@@ -759,6 +806,19 @@ impl Vim {
                     }
                 }
                 let r = TextRange::in_block(b, m.start, m.end);
+                if in_table {
+                    // In a table `\r` is a line break in the cell, written
+                    // into the replacement: no block is made, so none is
+                    // counted. (A match is inside one cell: a pattern holds
+                    // no separator.)
+                    let whole = rep.replace('\r', "\n");
+                    if whole.is_empty() {
+                        cx.ed.delete_range(r);
+                    } else {
+                        cx.ed.replace_range(r, &whole);
+                    }
+                    continue;
+                }
                 let mut parts = rep.split('\r');
                 let first = parts.next().unwrap_or("");
                 if first.is_empty() {

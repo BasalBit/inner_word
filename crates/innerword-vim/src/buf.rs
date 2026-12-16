@@ -10,10 +10,20 @@
 //! segment between soft line breaks. A *line unit* is what linewise commands
 //! count: a whole block, except inside a code block, where every hard line
 //! is a unit.
+//!
+//! **A table** (`docs/tables-design.md`, 3.10) is one block whose text holds
+//! its cells with a separator between two cells of a row and another between
+//! two rows. The separator is a newline cell, as a soft line break is: the
+//! hard lines of a table are the lines of its cells, so `0`, `$`, `w`, `J`
+//! and the rest stay in a cell, and a line unit is a line of a cell, as in a
+//! code block. A separator is never a cell the Normal-mode caret stands on.
+//! What a linewise command makes of a range that touches a table is
+//! [`Lines`].
 
 use std::ops::Range;
 
-use innerword_core::{Document, Position, text};
+use innerword_core::table::is_separator;
+use innerword_core::{CellRect, Document, Position, TextRange, text};
 
 /// The text of block `b`.
 pub(crate) fn text_of(doc: &Document, b: usize) -> &str {
@@ -58,10 +68,21 @@ pub(crate) fn same_line(doc: &Document, a: Position, b: Position) -> bool {
     a.block == b.block && line_start(doc, a) == line_start(doc, b)
 }
 
-/// Whether the cell at `p` is a newline cell.
+/// Whether the cell at `p` is a newline cell: the end of the block, a soft
+/// line break or, in a table, a separator (the end of a cell's line).
 pub(crate) fn is_newline(doc: &Document, p: Position) -> bool {
     let t = text_of(doc, p.block);
-    p.offset >= t.len() || t.as_bytes()[p.offset] == b'\n'
+    p.offset >= t.len() || matches!(t.as_bytes()[p.offset], b'\n' | 0x1E | 0x1F)
+}
+
+/// Whether `t` holds a line edge: a line break, or a separator of a table.
+pub(crate) fn has_line_edge(t: &str) -> bool {
+    t.bytes().any(|b| matches!(b, b'\n' | 0x1E | 0x1F))
+}
+
+/// Whether block `b` is a table.
+pub(crate) fn is_table(doc: &Document, b: usize) -> bool {
+    doc.blocks()[b].kind().is_table()
 }
 
 /// Whether `p` is the single cell of an empty hard line.
@@ -255,7 +276,7 @@ pub(crate) fn class_at(doc: &Document, p: Position, o: ClassOpts) -> Class {
     let Some(c) = t[p.offset..].chars().next() else {
         return Class::Blank;
     };
-    if c == '\n' {
+    if c == '\n' || is_separator(c) {
         return Class::Blank;
     }
     let mut class = class_of_char(c);
@@ -294,10 +315,17 @@ fn is_code(doc: &Document, b: usize) -> bool {
     doc.blocks()[b].kind().is_code()
 }
 
+/// Whether the lines of block `b` are units of their own: a code block's
+/// and a table's (a cell's).
+fn has_line_units(doc: &Document, b: usize) -> bool {
+    let kind = doc.blocks()[b].kind();
+    kind.is_code() || kind.is_table()
+}
+
 /// The unit containing `p`.
 pub(crate) fn unit_at(doc: &Document, p: Position) -> Unit {
     let p = doc.clamp_position(p);
-    if is_code(doc, p.block) {
+    if has_line_units(doc, p.block) {
         Unit {
             block: p.block,
             start: line_start(doc, p),
@@ -376,7 +404,8 @@ pub(crate) fn first_non_blank_cell(doc: &Document, block: usize, ls: usize) -> u
 /// A linewise range.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Lines {
-    /// Whole blocks.
+    /// Whole blocks. A table among them (a range that starts above it and
+    /// ends below it) is taken whole, as any block is.
     Blocks(Range<usize>),
     /// Hard lines `start..end` (byte range from the start of the first line
     /// to the end of the last, without its line break) inside one code
@@ -386,14 +415,96 @@ pub(crate) enum Lines {
         start: usize,
         end: usize,
     },
+    /// Hard lines `start..end` inside one cell of a table; possibly all of
+    /// them. Never a separator in the range.
+    Cell {
+        block: usize,
+        start: usize,
+        end: usize,
+    },
+    /// Whole cells: the rectangle between the cells of the two ends, both
+    /// in one table and in different cells (3.5's rectangle).
+    Cells { block: usize, rect: CellRect },
+    /// A range with one end in a table and the other outside it (or ends
+    /// in two tables): the whole blocks it covers outside the tables, and
+    /// the rows of each table it covers, from the inside end to the table's
+    /// edge. It never takes a table whole: a delete empties the rows.
+    Mixed {
+        /// The whole blocks outside the partly covered tables.
+        blocks: Range<usize>,
+        /// The tables at the ends of the range with the rows each covers,
+        /// in the document's order.
+        tables: Vec<(usize, Range<usize>)>,
+    },
+}
+
+/// The cells of `rect` of the table `block`, in reading order, empty
+/// cells included.
+pub(crate) fn rect_cells(doc: &Document, block: usize, rect: &CellRect) -> Vec<Range<usize>> {
+    doc.blocks()[block]
+        .cells()
+        .filter(|(c, _)| rect.contains(*c))
+        .map(|(_, r)| r)
+        .collect()
+}
+
+/// The cells of the rows `rows` of the table `block`, in reading order.
+pub(crate) fn row_cells(doc: &Document, block: usize, rows: &Range<usize>) -> Vec<Range<usize>> {
+    doc.blocks()[block]
+        .cells()
+        .filter(|(c, _)| rows.contains(&c.row))
+        .map(|(_, r)| r)
+        .collect()
+}
+
+/// The number of hard lines in `text`.
+fn lines_in(text: &str) -> usize {
+    text.matches('\n').count() + 1
 }
 
 impl Lines {
     /// The first position of the range.
-    pub fn start(&self) -> Position {
+    pub fn start(&self, doc: &Document) -> Position {
         match self {
             Lines::Blocks(r) => Position::new(r.start, 0),
-            Lines::Code { block, start, .. } => Position::new(*block, *start),
+            Lines::Code { block, start, .. } | Lines::Cell { block, start, .. } => {
+                Position::new(*block, *start)
+            }
+            Lines::Cells { block, rect } => {
+                let first = rect_cells(doc, *block, rect).first().map_or(0, |r| r.start);
+                Position::new(*block, first)
+            }
+            Lines::Mixed { blocks, tables } => {
+                let table = tables.iter().filter_map(|(t, rows)| {
+                    let first = row_cells(doc, *t, rows).first().map(|r| r.start)?;
+                    Some(Position::new(*t, first))
+                });
+                let blocks = (!blocks.is_empty()).then(|| Position::new(blocks.start, 0));
+                table.chain(blocks).min().unwrap_or(Position::ZERO)
+            }
+        }
+    }
+
+    /// The last position of the range: the end of its last line.
+    pub fn end(&self, doc: &Document) -> Position {
+        match self {
+            Lines::Blocks(r) => Position::new(r.end - 1, len_of(doc, r.end - 1)),
+            Lines::Code { block, end, .. } | Lines::Cell { block, end, .. } => {
+                Position::new(*block, *end)
+            }
+            Lines::Cells { block, rect } => {
+                let last = rect_cells(doc, *block, rect).last().map_or(0, |r| r.end);
+                Position::new(*block, last)
+            }
+            Lines::Mixed { blocks, tables } => {
+                let table = tables.iter().filter_map(|(t, rows)| {
+                    let last = row_cells(doc, *t, rows).last().map(|r| r.end)?;
+                    Some(Position::new(*t, last))
+                });
+                let blocks = (!blocks.is_empty())
+                    .then(|| Position::new(blocks.end - 1, len_of(doc, blocks.end - 1)));
+                table.chain(blocks).max().unwrap_or(Position::ZERO)
+            }
         }
     }
 
@@ -401,8 +512,23 @@ impl Lines {
     pub fn count(&self, doc: &Document) -> usize {
         match self {
             Lines::Blocks(r) => r.len(),
-            Lines::Code { block, start, end } => {
-                text_of(doc, *block)[*start..*end].matches('\n').count() + 1
+            Lines::Code { block, start, end } | Lines::Cell { block, start, end } => {
+                lines_in(&text_of(doc, *block)[*start..*end])
+            }
+            Lines::Cells { block, rect } => rect_cells(doc, *block, rect)
+                .into_iter()
+                .map(|r| lines_in(&text_of(doc, *block)[r]))
+                .sum(),
+            Lines::Mixed { blocks, tables } => {
+                blocks.len()
+                    + tables
+                        .iter()
+                        .flat_map(|(t, rows)| {
+                            row_cells(doc, *t, rows)
+                                .into_iter()
+                                .map(|r| lines_in(&text_of(doc, *t)[r]))
+                        })
+                        .sum::<usize>()
             }
         }
     }
@@ -410,10 +536,55 @@ impl Lines {
 
 /// The linewise range covering the units of `a` and `b` and everything
 /// between them.
+///
+/// In a table the units are the lines of its cells: both ends on lines of
+/// one cell are [`Lines::Cell`], in two cells of one table [`Lines::Cells`],
+/// and one end in a table with the other outside it [`Lines::Mixed`]. Only a
+/// range with both ends outside a table takes it whole, as
+/// [`Lines::Blocks`].
 pub(crate) fn lines_between(doc: &Document, a: Position, b: Position) -> Lines {
     let (a, b) = if a <= b { (a, b) } else { (b, a) };
     let a = doc.clamp_position(a);
     let b = doc.clamp_position(b);
+    let (ta, tb) = (is_table(doc, a.block), is_table(doc, b.block));
+    if a.block == b.block && ta {
+        let blk = &doc.blocks()[a.block];
+        let cell_of = |p: Position| blk.cell_at(p.offset).map(|(c, _)| c);
+        return match (cell_of(a), cell_of(b)) {
+            (Some(ca), Some(cb)) if ca != cb => Lines::Cells {
+                block: a.block,
+                rect: CellRect::spanning(ca, cb),
+            },
+            _ => Lines::Cell {
+                block: a.block,
+                start: line_start(doc, a),
+                end: line_end(doc, b),
+            },
+        };
+    }
+    if ta || tb {
+        let row_of = |p: Position| {
+            doc.blocks()[p.block]
+                .cell_at(p.offset)
+                .map_or(0, |(c, _)| c.row)
+        };
+        let mut tables = Vec::new();
+        let mut first = a.block;
+        let mut last = b.block + 1;
+        if ta {
+            let rows = doc.blocks()[a.block].row_count();
+            tables.push((a.block, row_of(a)..rows));
+            first = a.block + 1;
+        }
+        if tb {
+            tables.push((b.block, 0..row_of(b) + 1));
+            last = b.block;
+        }
+        return Lines::Mixed {
+            blocks: first..last.max(first),
+            tables,
+        };
+    }
     if a.block == b.block && is_code(doc, a.block) {
         return Lines::Code {
             block: a.block,
@@ -422,6 +593,151 @@ pub(crate) fn lines_between(doc: &Document, a: Position, b: Position) -> Lines {
         };
     }
     Lines::Blocks(a.block..b.block + 1)
+}
+
+/// What the range `from..to` of block `block` covers of a table's cells
+/// when the range's two ends are `s` and `e` (the ends of a longer range):
+/// the same rule as the editor's selection (3.4, 3.5), whole cells in
+/// reading order. Used by commands that change text cell by cell.
+fn table_pieces(doc: &Document, s: Position, e: Position, block: usize) -> Vec<Range<usize>> {
+    #[derive(PartialEq)]
+    enum End {
+        Before,
+        Inside(usize),
+        After,
+    }
+    let blk = &doc.blocks()[block];
+    let len = blk.len();
+    let end_of = |offset: usize, is_start: bool| {
+        if offset == 0 && len == 0 {
+            return if is_start { End::After } else { End::Before };
+        }
+        if offset == 0 {
+            return End::Before;
+        }
+        if offset >= len {
+            return End::After;
+        }
+        End::Inside(blk.cell_at(offset).map_or(0, |(c, _)| c.row))
+    };
+    let rows = blk.row_count();
+    let non_empty = |cells: Vec<Range<usize>>| -> Vec<Range<usize>> {
+        cells.into_iter().filter(|r| !r.is_empty()).collect()
+    };
+    if s.block == e.block {
+        let (Some((a, _)), Some((z, _))) = (blk.cell_at(s.offset), blk.cell_at(e.offset)) else {
+            return Vec::new();
+        };
+        return if a == z {
+            blk.cell_pieces(s.offset..e.offset)
+        } else {
+            non_empty(rect_cells(doc, block, &CellRect::spanning(a, z)))
+        };
+    }
+    let rows_range = if block == s.block {
+        match end_of(s.offset, true) {
+            End::Before => 0..rows,
+            End::After => return Vec::new(),
+            End::Inside(row) => row..rows,
+        }
+    } else if block == e.block {
+        match end_of(e.offset, false) {
+            End::Before => return Vec::new(),
+            End::After => 0..rows,
+            End::Inside(row) => 0..row + 1,
+        }
+    } else {
+        0..rows
+    };
+    non_empty(row_cells(doc, block, &rows_range))
+}
+
+/// The parts of the text the range covers, block by block: a block's text
+/// between the ends, and in a table the cells the range covers, whole
+/// (never a separator, never an empty piece). The pieces a case change or
+/// `r` goes over one at a time.
+pub(crate) fn range_pieces(doc: &Document, r: TextRange) -> Vec<(usize, Range<usize>)> {
+    let mut out = Vec::new();
+    for b in r.start.block..=r.end.block {
+        if is_table(doc, b) {
+            out.extend(
+                table_pieces(doc, r.start, r.end, b)
+                    .into_iter()
+                    .map(|p| (b, p)),
+            );
+            continue;
+        }
+        let from = if b == r.start.block {
+            r.start.offset
+        } else {
+            0
+        };
+        let to = if b == r.end.block {
+            r.end.offset
+        } else {
+            len_of(doc, b)
+        };
+        if from < to {
+            out.push((b, from..to));
+        }
+    }
+    out
+}
+
+/// The text pieces of `lines`, block by block: the text of the lines of
+/// code and cells, whole blocks (a table among them by its cells), and
+/// the cells of the covered rows. Empty pieces are left out.
+pub(crate) fn lines_pieces(doc: &Document, lines: &Lines) -> Vec<(usize, Range<usize>)> {
+    let mut out = Vec::new();
+    let whole = |b: usize, out: &mut Vec<(usize, Range<usize>)>| {
+        if is_table(doc, b) {
+            let all = 0..doc.blocks()[b].row_count();
+            out.extend(
+                row_cells(doc, b, &all)
+                    .into_iter()
+                    .filter(|r| !r.is_empty())
+                    .map(|r| (b, r)),
+            );
+        } else if len_of(doc, b) > 0 {
+            out.push((b, 0..len_of(doc, b)));
+        }
+    };
+    match lines {
+        Lines::Blocks(r) => {
+            for b in r.clone() {
+                whole(b, &mut out);
+            }
+        }
+        Lines::Code { block, start, end } | Lines::Cell { block, start, end } => {
+            if start < end {
+                out.push((*block, *start..*end));
+            }
+        }
+        Lines::Cells { block, rect } => out.extend(
+            rect_cells(doc, *block, rect)
+                .into_iter()
+                .filter(|r| !r.is_empty())
+                .map(|r| (*block, r)),
+        ),
+        Lines::Mixed { blocks, tables } => {
+            let mut items: Vec<(usize, Option<&Range<usize>>)> =
+                blocks.clone().map(|b| (b, None)).collect();
+            items.extend(tables.iter().map(|(t, rows)| (*t, Some(rows))));
+            items.sort_by_key(|(b, _)| *b);
+            for (b, rows) in items {
+                match rows {
+                    None => whole(b, &mut out),
+                    Some(rows) => out.extend(
+                        row_cells(doc, b, rows)
+                            .into_iter()
+                            .filter(|r| !r.is_empty())
+                            .map(|r| (b, r)),
+                    ),
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The three kinds of block for paragraph motions and objects.

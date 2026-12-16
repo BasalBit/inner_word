@@ -18,8 +18,11 @@
 //! block's text, so every offset of the match is the offset in the block. A match inside
 //! one cell is an edit of that cell; any other match that touches a table block would
 //! move text between cells (or between a cell and the text outside), and an edit refuses
-//! it ([`touches_a_table`]) unless the old text is a whole table given as Markdown.
+//! it ([`touches_a_table`]) unless the old text is a whole table given as Markdown. A text
+//! read as Markdown is looked for first with the line breaks of cells as line breaks
+//! (`<br>` in the Markdown an agent reads), and then as the plain text has them, a space.
 
+use innerword_core::table::{CELL_END, ROW_END};
 use innerword_core::{Block, Document, ImageId, Position, TextRange, text};
 
 use crate::error::{Error, Occurrence, Result};
@@ -50,6 +53,36 @@ impl Flat {
             text: document.plain_text(),
             starts,
         }
+    }
+
+    /// The text of `document` with a line break inside a cell of a table as the line break
+    /// it is, where the plain text has a space for it: what a text read as Markdown is looked
+    /// for in first, since the Markdown an agent reads writes that line break as `<br>`.
+    /// Offset for offset the text of [`Flat::of`] (a line break is one byte, as a space is).
+    fn with_line_breaks_in_cells(document: &Document) -> Flat {
+        let mut starts = Vec::with_capacity(document.block_count());
+        let mut at = 0;
+        for block in document.blocks() {
+            starts.push(at);
+            at += block.len() + 1;
+        }
+        let mut text = String::with_capacity(at);
+        for (index, block) in document.blocks().iter().enumerate() {
+            if index > 0 {
+                text.push('\n');
+            }
+            if block.is_table() {
+                text.extend(block.text().chars().map(|c| match c {
+                    CELL_END => '\t',
+                    ROW_END => '\n',
+                    c => c,
+                }));
+            } else {
+                text.push_str(&block.flat_text());
+            }
+        }
+        debug_assert_eq!(text.len() + 1, at.max(1));
+        Flat { text, starts }
     }
 
     /// The position of offset `offset` of the text. An offset on the line break between
@@ -152,16 +185,33 @@ pub(crate) fn find(document: &Document, wanted: &str, literal: bool) -> Result<M
             .join("\n");
         let as_text = as_text.trim_matches('\n');
         let named = Named::of(blocks);
-        let ranges: Vec<TextRange> = if as_text.is_empty() {
-            // Nothing but image lines: the places where those images stand in a row.
-            rows(document, &named.before)
-        } else if as_text != needle {
+        let look = |flat: &Flat| -> Vec<TextRange> {
             flat.find(document, as_text)
                 .into_iter()
                 .filter_map(|range| named.at(document, range))
                 .collect()
+        };
+        let ranges: Vec<TextRange> = if as_text.is_empty() {
+            // Nothing but image lines: the places where those images stand in a row.
+            rows(document, &named.before)
         } else {
-            Vec::new()
+            // A line break of the text (`<br>`, as a line break inside a cell reads in
+            // Markdown) is first looked for where a cell has that line break; then, as
+            // the plain text has it, where a space stands for it.
+            let breaks_in_cells = as_text.contains('\n')
+                && document
+                    .blocks()
+                    .iter()
+                    .any(|block| block.is_table() && block.text().contains('\n'));
+            let mut ranges = if breaks_in_cells {
+                look(&Flat::with_line_breaks_in_cells(document))
+            } else {
+                Vec::new()
+            };
+            if ranges.is_empty() && as_text != needle {
+                ranges = look(&flat);
+            }
+            ranges
         };
         if !ranges.is_empty() {
             return Ok(Matches {
@@ -399,9 +449,12 @@ pub(crate) fn touches_a_table(
 pub(crate) fn is_a_whole_table(document: &Document, range: &TextRange, whole_table: bool) -> bool {
     whole_table
         && range.start.block == range.end.block
-        && document.blocks().get(range.start.block).is_some_and(|block| {
-            block.is_table() && range.start.offset == 0 && range.end.offset == block.len()
-        })
+        && document
+            .blocks()
+            .get(range.start.block)
+            .is_some_and(|block| {
+                block.is_table() && range.start.offset == 0 && range.end.offset == block.len()
+            })
 }
 
 /// The matches a request means: the only one, the one `occurrence` numbers (from 1), or

@@ -192,10 +192,7 @@ fn edit_inside_a_cell_keeps_its_formatting() {
     );
     assert_eq!(
         anchors(&fx, id),
-        [
-            (price, Some("Price".into())),
-            (quill, Some("Quill".into()))
-        ]
+        [(price, Some("Price".into())), (quill, Some("Quill".into()))]
     );
     // Every block outside the table is the very block it was.
     for block in [0, 1, 3] {
@@ -279,7 +276,10 @@ fn edit_from_a_paragraph_into_a_cell_is_refused() {
     let before = fx.dump();
     let message = refused(edit(&fx, id, "intro\nIte", "intro\nThi"));
     assert!(message.contains("runs into a table"), "{message}");
-    assert!(message.contains("give the whole table as Markdown"), "{message}");
+    assert!(
+        message.contains("give the whole table as Markdown"),
+        "{message}"
+    );
     assert_eq!(fx.dump(), before);
     assert_eq!(versions(&fx, id), 0);
     // The paragraph's own words are still editable.
@@ -313,7 +313,8 @@ fn a_whole_table_given_as_markdown_is_replaced() {
     let (id, _, _) = dressed(&fx);
     let before = fx.document(id);
     let old = "| Item | Price |\n| --- | ---: |\n| **Ink** pot [shop](https://example.com/shop) | 12 |\n| Quill | 7 |";
-    let new = "| Item | Price | Stock |\n| --- | ---: | :---: |\n| Ink | 12 | 4 |\n| Quill | 7 | 0 |";
+    let new =
+        "| Item | Price | Stock |\n| --- | ---: | :---: |\n| Ink | 12 | 4 |\n| Quill | 7 | 0 |";
     let found = find(&fx, id, old);
     assert_eq!(found.count, 1);
     assert!(!found.occurrences[0].across_cells, "{found:?}");
@@ -334,7 +335,10 @@ fn a_whole_table_given_as_markdown_is_replaced() {
         ]
     );
     let table = after.blocks()[TABLE].as_table().unwrap();
-    assert_eq!(table.aligns(), [Alignment::Left, Alignment::Right, Alignment::Center]);
+    assert_eq!(
+        table.aligns(),
+        [Alignment::Left, Alignment::Right, Alignment::Center]
+    );
     // The blocks around it are the very blocks they were.
     for block in [0, 1] {
         assert_eq!(after.blocks()[block], before.blocks()[block]);
@@ -379,10 +383,7 @@ fn set_with_the_same_table_touches_nothing() {
     assert_eq!(fx.dump(), dump, "no version, no write");
     assert_eq!(
         anchors(&fx, id),
-        [
-            (price, Some("Price".into())),
-            (quill, Some("Quill".into()))
-        ]
+        [(price, Some("Price".into())), (quill, Some("Quill".into()))]
     );
     // The white space at the edges of a cell is not in Markdown: the same table.
     let spaced = DRESSED.replace("| Quill | 7 |", "|   Quill   |  7 |");
@@ -436,9 +437,7 @@ fn a_changed_cell_keeps_the_comments_of_the_other_cells() {
     let twelve = comment(&fx, id, "14");
     replace(&fx, id, &DRESSED.replace("| 12 |", "| 15 |"));
     assert!(
-        anchors(&fx, id)
-            .iter()
-            .any(|(id, _)| *id == twelve),
+        anchors(&fx, id).iter().any(|(id, _)| *id == twelve),
         "the thread is kept"
     );
 }
@@ -535,26 +534,95 @@ fn the_plain_text_an_agent_reads_of_a_table_is_the_text_it_matches() {
     // The context of an occurrence holds no separator of the table.
     for found in [&row, &cell] {
         assert!(
-            !found.occurrences[0]
-                .context
-                .contains(['\u{1f}', '\u{1e}']),
+            !found.occurrences[0].context.contains(['\u{1f}', '\u{1e}']),
             "{:?}",
             found.occurrences[0].context
         );
     }
-    // An edit that quotes the cell as it was read changes the cell, the line break
-    // inside it included.
+    // An edit that quotes the cell as it was read changes the cell's words; the space it
+    // read for the line break stays where it was, and so the line break does.
     let changed = edit(&fx, doc.id, "first second", "one two").unwrap();
     assert_eq!(changed.replacements, 1);
     let after = fx.document(doc.id);
     assert_eq!(
         cells(&after, 1),
-        [["Item", "Note"], ["Ink", "one two"], ["", "shop"]]
+        [["Item", "Note"], ["Ink", "one\ntwo"], ["", "shop"]]
     );
+    assert!(
+        fx.read(doc.id, TextFormat::PlainText)
+            .contains("Ink\tone two")
+    );
+    assert!(fx.markdown(doc.id).contains("| **Ink** | one<br>two |"));
+}
+
+/// A line break inside a cell reads as a space in the plain text and as `<br>` in the
+/// Markdown. An edit that quotes the cell as plain text and keeps that space keeps the line
+/// break, even where the words around it change; one that quotes it as Markdown finds it
+/// where it stands and does what its new text says, and `find` finds it so too.
+#[test]
+fn a_line_break_in_a_cell_is_kept_or_changed_as_the_edit_says() {
+    let fx = fixture();
+    let doc = fx.create(
+        None,
+        "| Item | Note |\n| --- | --- |\n| Ink | first<br>second |\n| Quill | first second |\n",
+    );
+    let note = |fx: &Fixture| cells(&fx.document(doc.id), 0)[1][1].clone();
+
+    // As the plain text reads it: a space for the line break. The words around it stay.
+    let read = fx.read(doc.id, TextFormat::PlainText);
+    assert!(read.contains("Ink\tfirst second"), "{read:?}");
+    assert_eq!(find(&fx, doc.id, "first second").count, 2);
+    edit_with(&fx, doc.id, "Ink\tfirst second", "x", false, true).unwrap_err();
+    let changed = fx
+        .library
+        .edit(&EditRequest {
+            document: doc.id.into(),
+            old_text: "first second".into(),
+            new_text: "first third".into(),
+            occurrence: Some(1),
+            write: claude(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(changed.replacements, 1);
+    assert_eq!(note(&fx), "first\nthird");
+    assert!(fx.markdown(doc.id).contains("| Ink | first<br>third |"));
+    // The other row's space is a space and stays one.
+    assert_eq!(cells(&fx.document(doc.id), 0)[2][1], "first second");
+    // Another space in the new text, where none stood for the line break, is a space.
+    edit(&fx, doc.id, "first third", "first and third").unwrap();
+    assert_eq!(note(&fx), "first\nand third");
+
+    // As Markdown, with `<br>` as the agent reads the cell: found there and only there.
+    let found = find(&fx, doc.id, "first<br>and third");
+    assert_eq!(found.count, 1, "{found:?}");
+    assert!(!found.occurrences[0].across_cells);
+    let changed = edit(&fx, doc.id, "first<br>and third", "first<br>and fourth").unwrap();
     assert_eq!(
-        fx.read(doc.id, TextFormat::PlainText).contains("Ink\tone two"),
-        true
+        changed.matched_as,
+        Some(innerword_agent::MatchedAs::Markdown)
     );
+    assert_eq!(note(&fx), "first\nand fourth");
+    // A line break put in, and one taken out, by saying so in Markdown.
+    edit(&fx, doc.id, "first<br>and fourth", "first<br>and<br>fourth").unwrap();
+    assert_eq!(note(&fx), "first\nand\nfourth");
+    edit(&fx, doc.id, "first<br>and<br>fourth", "first and fourth").unwrap();
+    assert_eq!(note(&fx), "first and fourth");
+    assert_eq!(cells(&fx.document(doc.id), 0)[2][1], "first second");
+    // A line break that stands nowhere is not found.
+    assert!(matches!(
+        edit(&fx, doc.id, "first<br>second", "x"),
+        Err(Error::NoMatch { .. })
+    ));
+    // A rewrite says it in Markdown too: `<br>` is a line break, a space is a space.
+    let read = fx.markdown(doc.id);
+    let broken = read.replace("| first and fourth |", "| first<br>and fourth |");
+    replace(&fx, doc.id, &broken);
+    assert_eq!(note(&fx), "first\nand fourth");
+    assert!(!replace(&fx, doc.id, &broken).written.changed);
+    replace(&fx, doc.id, &read);
+    assert_eq!(note(&fx), "first and fourth");
+    assert_eq!(fx.markdown(doc.id), read);
 }
 
 #[test]
@@ -618,7 +686,11 @@ fn find_marks_an_occurrence_into_or_out_of_a_table() {
     let out = find(&fx, id, "7\nafter");
     assert_eq!(out.count, 1);
     assert!(out.occurrences[0].across_cells, "{out:?}");
-    let around = find(&fx, id, "intro\nItem\tPrice\nInk pot shop\t12\nQuill\t7\nafter");
+    let around = find(
+        &fx,
+        id,
+        "intro\nItem\tPrice\nInk pot shop\t12\nQuill\t7\nafter",
+    );
     assert!(around.occurrences[0].across_cells, "{around:?}");
     // The paragraphs on either side of the table, one at a time, are free.
     assert!(!find(&fx, id, "intro").occurrences[0].across_cells);
@@ -671,7 +743,9 @@ fn every_operation_on_a_document_with_a_table_agrees_both_ways() {
     fn json<T: serde::Serialize>(result: Result<T, Error>) -> serde_json::Value {
         match result {
             Ok(done) => serde_json::to_value(done).unwrap(),
-            Err(error) => serde_json::json!({"error": error.to_string(), "exit": error.exit_code()}),
+            Err(error) => {
+                serde_json::json!({"error": error.to_string(), "exit": error.exit_code()})
+            }
         }
     }
     let edit_request = |old: &str, new: &str| EditRequest {
@@ -744,70 +818,126 @@ fn every_operation_on_a_document_with_a_table_agrees_both_ways() {
                 }))
             })
         }),
-        ("insert", Box::new(|library, id| {
-            json(library.insert(&InsertRequest {
-                document: id.into(),
-                markdown: "| A | B |\n| :-: | --- |\n| a<br>b | `c` |".into(),
-                write: claude(),
-                ..Default::default()
-            }))
-        })),
-        ("add_comment", Box::new(|library, id| {
-            json(library.add_comment(&AddCommentRequest {
-                document: id.into(),
-                quote: "Stock".into(),
-                body: "Count again.".into(),
-                write: claude(),
-                ..Default::default()
-            }))
-        })),
-        ("replace_section", Box::new(|library, id| {
-            json(library.replace_section(&ReplaceSectionRequest {
-                document: id.into(),
-                heading: "Menu".into(),
-                markdown: "intro\n\n| Item | Price |\n| --- | ---: |\n| Ink | 12 |\n\nafter\n".into(),
-                write: claude(),
-                ..Default::default()
-            }))
-        })),
-        ("replace_document", Box::new(|library, id| {
-            json(library.replace_document(&ReplaceDocumentRequest {
+        (
+            "insert",
+            Box::new(|library, id| {
+                json(library.insert(&InsertRequest {
+                    document: id.into(),
+                    markdown: "| A | B |\n| :-: | --- |\n| a<br>b | `c` |".into(),
+                    write: claude(),
+                    ..Default::default()
+                }))
+            }),
+        ),
+        (
+            "add_comment",
+            Box::new(|library, id| {
+                json(library.add_comment(&AddCommentRequest {
+                    document: id.into(),
+                    quote: "Stock".into(),
+                    body: "Count again.".into(),
+                    write: claude(),
+                    ..Default::default()
+                }))
+            }),
+        ),
+        (
+            "replace_section",
+            Box::new(|library, id| {
+                json(library.replace_section(&ReplaceSectionRequest {
+                    document: id.into(),
+                    heading: "Menu".into(),
+                    markdown:
+                        "intro\n\n| Item | Price |\n| --- | ---: |\n| Ink | 12 |\n\nafter\n".into(),
+                    write: claude(),
+                    ..Default::default()
+                }))
+            }),
+        ),
+        (
+            "replace_document",
+            Box::new(|library, id| {
+                json(library.replace_document(&ReplaceDocumentRequest {
                 document: id.into(),
                 markdown: "# Menu\n\nintro\n\n| Item | Price |\n| --- | ---: |\n| Ink | 13 |\n\nafter\n".into(),
                 write: claude(),
                 ..Default::default()
             }))
-        })),
+            }),
+        ),
         // A row more: the table is edited in place.
-        ("replace_document", Box::new(|library, id| {
-            json(library.replace_document(&ReplaceDocumentRequest {
+        (
+            "replace_document",
+            Box::new(|library, id| {
+                json(library.replace_document(&ReplaceDocumentRequest {
                 document: id.into(),
                 markdown: "# Menu\n\nintro\n\n| Item | Price |\n| --- | ---: |\n| Ink | 13 |\n| Wax | 3 |\n\nafter\n".into(),
                 write: claude(),
                 ..Default::default()
             }))
-        })),
-        ("restore_version", Box::new(|library, id| {
-            let versions = library
-                .versions(&ListVersionsRequest {
-                    document: id.into(),
-                })
-                .unwrap()
-                .versions;
-            let oldest = versions.last().unwrap().id;
-            json(library.restore_version(&RestoreVersionRequest {
-                version: oldest.0,
-                document: Some(id.into()),
-                write: claude(),
-            }))
-        })),
-        ("duplicate_document", Box::new(|library, id| {
-            json(library.duplicate_document(&DuplicateDocumentRequest {
+            }),
+        ),
+        // A line break in a cell, kept by an edit that quotes it as the plain text reads it,
+        // and the whole table replaced by nothing but white space: it goes.
+        (
+            "replace_document",
+            Box::new(|library, id| {
+                json(library.replace_document(&ReplaceDocumentRequest {
                 document: id.into(),
+                markdown: "# Menu\n\nintro\n\n| Item | Price |\n| --- | ---: |\n| Ink<br>pot | 13 |\n| Wax | 3 |\n\nafter\n".into(),
                 write: claude(),
                 ..Default::default()
             }))
-        })),
+            }),
+        ),
+        ("edit", {
+            let request = edit_request("Ink pot", "Ink jar");
+            Box::new(move |library, id| {
+                json(library.edit(&EditRequest {
+                    document: id.into(),
+                    ..request.clone()
+                }))
+            })
+        }),
+        ("edit", {
+            let request = edit_request(
+                "| Item | Price |\n| --- | ---: |\n| Ink<br>jar | 13 |\n| Wax | 3 |",
+                "  ",
+            );
+            Box::new(move |library, id| {
+                json(library.edit(&EditRequest {
+                    document: id.into(),
+                    ..request.clone()
+                }))
+            })
+        }),
+        (
+            "restore_version",
+            Box::new(|library, id| {
+                let versions = library
+                    .versions(&ListVersionsRequest {
+                        document: id.into(),
+                    })
+                    .unwrap()
+                    .versions;
+                let oldest = versions.last().unwrap().id;
+                json(library.restore_version(&RestoreVersionRequest {
+                    version: oldest.0,
+                    document: Some(id.into()),
+                    write: claude(),
+                }))
+            }),
+        ),
+        (
+            "duplicate_document",
+            Box::new(|library, id| {
+                json(library.duplicate_document(&DuplicateDocumentRequest {
+                    document: id.into(),
+                    write: claude(),
+                    ..Default::default()
+                }))
+            }),
+        ),
     ];
     let mut refused_steps = Vec::new();
     for (number, (name, run)) in steps.iter().enumerate() {
@@ -818,7 +948,10 @@ fn every_operation_on_a_document_with_a_table_agrees_both_ways() {
         let mut carried_out = run(&through.library, ids[1]);
         same_but_for_the_app(&mut written);
         same_but_for_the_app(&mut carried_out);
-        assert_eq!(carried_out, written, "step {number} ({name}): the results differ");
+        assert_eq!(
+            carried_out, written,
+            "step {number} ({name}): the results differ"
+        );
         if written.get("error").is_some() {
             refused_steps.push(number);
         }
@@ -841,7 +974,11 @@ fn every_operation_on_a_document_with_a_table_agrees_both_ways() {
         "the three edits across cells, into a table and out of one were refused, nothing else"
     );
     // What is read is the same too, in every format.
-    for format in [TextFormat::Markdown, TextFormat::PlainText, TextFormat::Json] {
+    for format in [
+        TextFormat::Markdown,
+        TextFormat::PlainText,
+        TextFormat::Json,
+    ] {
         assert_eq!(
             through.read(ids[1], format),
             direct.read(ids[0], format),
@@ -957,7 +1094,11 @@ fn an_edit_inside_a_cell_never_reaches_the_cells_beside_it() {
         let changed = edit_with(&fx, doc.id, "Ink", new, literal, false).unwrap();
         assert_eq!(changed.replacements, 1, "{new:?}");
         assert_eq!(
-            (changed.blocks_added, changed.blocks_removed, changed.blocks_changed),
+            (
+                changed.blocks_added,
+                changed.blocks_removed,
+                changed.blocks_changed
+            ),
             (0, 0, 1),
             "{new:?}"
         );
@@ -1037,13 +1178,22 @@ fn a_row_added_or_removed_keeps_the_comments_of_the_other_rows() {
     let changed = replace(&fx, id, &added);
     assert!(changed.warnings.is_empty(), "{:?}", changed.warnings);
     assert_eq!(
-        (changed.blocks_added, changed.blocks_removed, changed.blocks_changed),
+        (
+            changed.blocks_added,
+            changed.blocks_removed,
+            changed.blocks_changed
+        ),
         (0, 0, 1)
     );
     let after = fx.document(id);
     assert_eq!(
         cells(&after, TABLE),
-        [["Item", "Price"], ["Ink pot shop", "12"], ["Quill", "7"], ["Wax", "3"]]
+        [
+            ["Item", "Price"],
+            ["Ink pot shop", "12"],
+            ["Quill", "7"],
+            ["Wax", "3"]
+        ]
     );
     assert_eq!(after.blocks()[TABLE].id(), before.blocks()[TABLE].id());
     assert_eq!(
@@ -1094,9 +1244,18 @@ fn a_row_added_or_removed_keeps_the_comments_of_the_other_rows() {
 
     // A row changed and one removed: the row that changed is edited in place, and the
     // comment on its word that stayed stays.
-    replace(&fx, id, &DRESSED.replace("| Quill | 7 |\n", "").replace("| 12 |", "| 13 |"));
+    replace(
+        &fx,
+        id,
+        &DRESSED
+            .replace("| Quill | 7 |\n", "")
+            .replace("| 12 |", "| 13 |"),
+    );
     let after = fx.document(id);
-    assert_eq!(cells(&after, TABLE), [["Item", "Price"], ["Ink pot shop", "13"]]);
+    assert_eq!(
+        cells(&after, TABLE),
+        [["Item", "Price"], ["Ink pot shop", "13"]]
+    );
     assert_eq!(pot_colour(&after), Some(colour));
     let kept: Vec<_> = anchors(&fx, id);
     assert!(kept.contains(&(price, Some("Price".into()))), "{kept:?}");
@@ -1135,35 +1294,136 @@ fn a_whole_table_of_one_column_with_an_empty_row_is_replaced() {
     }
 }
 
-/// An old table that went and a new one with other words that came in its place are two
-/// tables: the new one does not take the widths of the old one because it has as many
-/// columns. A table that keeps its words and changes an alignment keeps them.
+/// The widths the writer gave the columns are kept while the number of columns stays,
+/// whatever the words: a table of the same shape with other words is edited in place (the
+/// same block), and one with another alignment and other words is made anew with the old
+/// widths (a rewrite cannot tell a table that was reworded from one that took another's
+/// place, and the design and the skill promise the widths by the number of columns).
 #[test]
-fn a_table_with_other_words_in_place_of_another_has_equal_columns() {
+fn a_rewritten_table_keeps_the_widths_while_its_columns_stay_whatever_its_words() {
     let fx = fixture();
     let (id, _, _) = dressed(&fx);
-    replace(
-        &fx,
-        id,
-        "# Menu\n\nintro\n\n| Town | River |\n| :---: | --- |\n| Lyon | Rhone |\n| Basel | Rhine |\n\nafter\n",
-    );
-    let after = fx.document(id);
-    let table = after.blocks()[TABLE].as_table().unwrap();
-    assert_eq!(table.columns(), 2);
-    assert!(!table.widths_set(), "{:?}", table.widths());
-    // Its own words with another alignment keep what the writer gave it since.
-    change(&fx, id, |ed| {
-        ed.set_column_widths(TABLE, Some(&[600, 400]));
-    });
+    let before = fx.document(id);
+    // The same shape, other words: the same block, edited cell by cell.
     replace(
         &fx,
         id,
         "# Menu\n\nintro\n\n| Town | River |\n| --- | ---: |\n| Lyon | Rhone |\n| Basel | Rhine |\n\nafter\n",
     );
     let after = fx.document(id);
+    assert_eq!(after.blocks()[TABLE].id(), before.blocks()[TABLE].id());
+    assert_eq!(
+        after.blocks()[TABLE].as_table().unwrap().widths().to_vec(),
+        [700, 300]
+    );
+    // Another alignment and other words: made anew, with the widths.
+    replace(
+        &fx,
+        id,
+        "# Menu\n\nintro\n\n| Sea | Port |\n| :---: | --- |\n| North | Hull |\n| Baltic | Riga |\n\nafter\n",
+    );
+    let after = fx.document(id);
     let table = after.blocks()[TABLE].as_table().unwrap();
-    assert_eq!(table.aligns(), [Alignment::Left, Alignment::Right]);
-    assert_eq!(table.widths().to_vec(), [600, 400]);
+    assert_eq!(table.aligns(), [Alignment::Center, Alignment::Left]);
+    assert_eq!(table.widths().to_vec(), [700, 300]);
+    assert_eq!(cells(&after, TABLE)[2], ["Baltic", "Riga"]);
+}
+
+/// The rows of a table with a header and 999 rows (1000, as many as a table may have),
+/// rewritten into a table that removes the first row and puts one in before the last (1000
+/// again): every row that is in the new table is there, and none is written over. Before
+/// the fix the row came in before the other went, the engine refused it at the limit, and
+/// its cells were written over the last row ("r999" was lost, and the tool said it had
+/// changed one block).
+#[test]
+fn a_table_at_the_row_limit_rewritten_keeps_every_row() {
+    let fx = fixture();
+    let row = |n: usize| format!("| r{n} | v{n} |\n");
+    let rows = |skip: Option<usize>, extra: Option<usize>| {
+        let mut out = String::from("# Long\n\n| Key | Value |\n| --- | --- |\n");
+        for n in 1..=999 {
+            if Some(n) == extra {
+                out.push_str("| X | x |\n");
+            }
+            if Some(n) != skip {
+                out.push_str(&row(n));
+            }
+        }
+        out
+    };
+    let doc = fx.create(None, &rows(None, None));
+    let before = fx.document(doc.id);
+    let index = before.blocks().iter().position(Block::is_table).unwrap();
+    assert_eq!(before.blocks()[index].row_count(), 1000);
+    let comment_on_last = comment(&fx, doc.id, "v999");
+    let wanted = rows(Some(1), Some(999));
+    // A dry run says what the real run does.
+    let dry = fx
+        .library
+        .replace_document(&ReplaceDocumentRequest {
+            document: doc.id.into(),
+            markdown: wanted.clone(),
+            write: innerword_agent::WriteOptions {
+                dry_run: true,
+                ..claude()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(dry.words_before, dry.words_after, "{dry:?}");
+    let changed = replace(&fx, doc.id, &wanted);
+    assert_eq!(
+        (
+            changed.blocks_added,
+            changed.blocks_removed,
+            changed.blocks_changed
+        ),
+        (0, 0, 1)
+    );
+    assert_eq!(changed.words_before, changed.words_after);
+    let after = fx.document(doc.id);
+    let table = &after.blocks()[index];
+    assert_eq!(table.id(), before.blocks()[index].id());
+    let got = cells(&after, index);
+    assert_eq!(got.len(), 1000);
+    assert_eq!(got[1], ["r2", "v2"]);
+    assert_eq!(got[997], ["r998", "v998"]);
+    assert_eq!(got[998], ["X", "x"]);
+    assert_eq!(got[999], ["r999", "v999"]);
+    assert_eq!(fx.markdown(doc.id), wanted);
+    assert!(
+        anchors(&fx, doc.id).contains(&(comment_on_last, Some("v999".into()))),
+        "the comment on the last row stays"
+    );
+    // And the other way: a row in before the first goes, and the last goes.
+    let back = rows(Some(999), None).replace("| r1 |", "| Y | y |\n| r1 |");
+    let changed = replace(&fx, doc.id, &back);
+    assert_eq!(changed.blocks_changed, 1);
+    assert_eq!(fx.markdown(doc.id), back);
+    assert_eq!(cells(&fx.document(doc.id), index).len(), 1000);
+}
+
+/// A whole table replaced by nothing but white space goes, as whole blocks replaced by
+/// nothing go: before the fix the white space went to the table's first cell with the
+/// range of the whole table, and the tool panicked (the MCP server's process with it).
+#[test]
+fn a_whole_table_replaced_by_white_space_goes() {
+    let fx = fixture();
+    for new in ["   ", " \t ", "\n  \n"] {
+        let doc = fx.create(None, &format!("intro\n\n{GOODS}\nafter\n"));
+        let old = GOODS.trim_end();
+        let dry = edit_with(&fx, doc.id, old, new, false, true).unwrap();
+        assert_eq!(dry.blocks_removed, 1, "{new:?}");
+        let changed = edit(&fx, doc.id, old, new).unwrap();
+        assert_eq!(changed.replacements, 1, "{new:?}");
+        assert_eq!(changed.blocks_removed, 1, "{new:?}");
+        let after = fx.document(doc.id);
+        assert!(
+            after.blocks().iter().all(|block| !block.is_table()),
+            "{new:?}"
+        );
+        assert_eq!(after.plain_text(), "intro\nafter", "{new:?}");
+    }
 }
 
 /// xorshift64*, as in `innerword-core`'s `tests/random.rs`: small, deterministic, good
@@ -1233,7 +1493,13 @@ fn random_table(rng: &mut Rng) -> String {
     let mut out = Vec::new();
     out.push(line(
         (0..columns)
-            .map(|_| if header { random_words(rng, 1) } else { String::new() })
+            .map(|_| {
+                if header {
+                    random_words(rng, 1)
+                } else {
+                    String::new()
+                }
+            })
             .collect(),
     ));
     out.push(line(
@@ -1301,7 +1567,11 @@ fn writing_a_documents_own_markdown_back_changes_nothing() {
                     && let Some((_, range)) = block.cells().find(|(_, range)| !range.is_empty())
                 {
                     ed.select_range(TextRange::in_block(table, range.start, range.end));
-                    ed.set_text_color(Some(Rgb { r: 10, g: 120, b: 40 }));
+                    ed.set_text_color(Some(Rgb {
+                        r: 10,
+                        g: 120,
+                        b: 40,
+                    }));
                 }
             });
         }
@@ -1344,4 +1614,109 @@ fn writing_a_documents_own_markdown_back_changes_nothing() {
         with_tables >= 25 && with_widths >= 10 && with_comments >= 10,
         "tables {with_tables}, widths {with_widths}, comments {with_comments}"
     );
+}
+
+/// Rows coming and going in several places of one table at once, with `set`: many at the
+/// start, before the first row that stays, in the middle and at the end, some removed in
+/// between, and cells changed in rows that are paired. The table is brought there in place
+/// (the same block, its widths, the comment on a cell that stays), and it reads as the new
+/// text says, whatever the mix (random scripts of edits over tables of 1 to 40 rows).
+#[test]
+fn rows_come_and_go_in_several_places_at_once() {
+    let fx = fixture();
+    let mut rng = Rng(0x0F0F_7AB1_E500_0002);
+    let line = |cells: &[String]| format!("| {} |", cells.join(" | "));
+    for round in 0..30 {
+        let columns = 1 + rng.below(3);
+        let header = rng.chance(50);
+        let delimiter = line(&vec!["---".to_string(); columns]);
+        let head = if header {
+            line(&(0..columns).map(|c| format!("H{c}")).collect::<Vec<_>>())
+        } else {
+            line(&vec![String::new(); columns])
+        };
+        let old: Vec<Vec<String>> = (0..1 + rng.below(40))
+            .map(|r| (0..columns).map(|c| format!("o{r}x{c}")).collect())
+            .collect();
+        // The script: each old row is kept, changed or removed, and new rows come in
+        // before it (several now and then) and at the end.
+        let mut new: Vec<Vec<String>> = Vec::new();
+        let mut fresh = 0;
+        let mut added = |count: usize, new: &mut Vec<Vec<String>>| {
+            for _ in 0..count {
+                new.push((0..columns).map(|c| format!("n{fresh}x{c}")).collect());
+                fresh += 1;
+            }
+        };
+        for row in &old {
+            if rng.chance(25) {
+                let count = 1 + rng.below(9);
+                added(count, &mut new);
+            }
+            match rng.below(6) {
+                0 => {}
+                1 => {
+                    let mut changed = row.clone();
+                    changed[rng.below(columns)].push_str(" more");
+                    new.push(changed);
+                }
+                _ => new.push(row.clone()),
+            }
+        }
+        if new.is_empty() || rng.chance(40) {
+            let count = 1 + rng.below(12);
+            added(count, &mut new);
+        }
+        let table = |rows: &[Vec<String>]| {
+            let mut out = vec![head.clone(), delimiter.clone()];
+            out.extend(rows.iter().map(|row| line(row)));
+            format!("# Rows\n\n{}\n", out.join("\n"))
+        };
+        let doc = fx.create(None, &table(&old));
+        let before = fx.document(doc.id);
+        let index = before.blocks().iter().position(Block::is_table).unwrap();
+        // A comment on a cell of an old row that the script keeps as it is.
+        let quoted = old
+            .iter()
+            .find(|row| new.contains(row))
+            .map(|row| row[0].clone());
+        let thread = quoted.as_ref().map(|word| comment(&fx, doc.id, word));
+        if columns > 1 {
+            change(&fx, doc.id, |ed| {
+                let mut widths = vec![1000 / columns as u16; columns];
+                widths[0] += 1000 - widths.iter().sum::<u16>();
+                ed.set_column_widths(index, Some(&widths));
+            });
+        }
+        let widths = fx.document(doc.id).blocks()[index]
+            .as_table()
+            .unwrap()
+            .widths()
+            .into_owned();
+        let wanted = table(&new);
+        replace(&fx, doc.id, &wanted);
+        let after = fx.document(doc.id);
+        assert_eq!(fx.markdown(doc.id), wanted, "round {round}");
+        assert_eq!(after.block_count(), before.block_count(), "round {round}");
+        assert_eq!(
+            after.blocks()[index].id(),
+            before.blocks()[index].id(),
+            "round {round}: the same table"
+        );
+        assert_eq!(
+            after.blocks()[index]
+                .as_table()
+                .unwrap()
+                .widths()
+                .into_owned(),
+            widths,
+            "round {round}"
+        );
+        if let (Some(word), Some(thread)) = (quoted, thread) {
+            assert!(
+                anchors(&fx, doc.id).contains(&(thread, Some(word.clone()))),
+                "round {round}: the comment on {word} stays"
+            );
+        }
+    }
 }

@@ -27,9 +27,10 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use innerword_core::table::{CELL_END, MAX_ROWS, ROW_END};
 use innerword_core::{
-    Alignment, Block, BlockKind, Cell, DocumentSettings, EditorState, Fragment, ImageId,
-    InlineAttrs, InlineStyle, Position, Rgb, Table, TextRange,
+    Alignment, Block, BlockKind, DocumentSettings, EditorState, Fragment, ImageId, InlineAttrs,
+    InlineStyle, Position, Rgb, Table, TextRange,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -109,7 +110,7 @@ struct BlockKey {
 impl BlockKey {
     fn of(block: &Block) -> BlockKey {
         if let Some(table) = block.as_table() {
-            return BlockKey::of_table(block, table);
+            return BlockKey::of_table(block, table, &table_cells(block));
         }
         let code = block.kind().is_code();
         let (text, runs) = text_and_runs(block, 0..block.len(), code);
@@ -124,25 +125,32 @@ impl BlockKey {
         }
     }
 
-    /// The key of a table: its cells, each without the white space at its ends (GFM does
-    /// not say it), joined by the separators of its text.
-    fn of_table(block: &Block, table: &Table) -> BlockKey {
+    /// The key of a table whose cells are `rows` ([`table_cells`]): its cells, each without
+    /// the white space at its ends (GFM does not say it), joined by the separators of its
+    /// text.
+    fn of_table(block: &Block, table: &Table, rows: &[Vec<CellText>]) -> BlockKey {
         let mut text = String::new();
         let mut runs: Vec<(usize, Marks)> = Vec::new();
-        let mut previous = 0;
-        for (_, range) in block.cells() {
-            // The separator between this cell and the one before it.
-            let gap = block.text()[previous..range.start].len();
-            if gap > 0 {
-                text.push_str(&block.text()[previous..range.start]);
-                push_run(&mut runs, gap, Marks::default());
+        for (number, row) in rows.iter().enumerate() {
+            if number > 0 {
+                text.push(ROW_END);
+                push_run(&mut runs, ROW_END.len_utf8(), Marks::default());
             }
-            let (cell, cell_runs) = text_and_runs(block, range.clone(), false);
-            text.push_str(&cell);
-            for (length, marks) in cell_runs {
-                push_run(&mut runs, length, marks);
+            for (column, cell) in row.iter().enumerate() {
+                if column > 0 {
+                    text.push(CELL_END);
+                    push_run(&mut runs, CELL_END.len_utf8(), Marks::default());
+                }
+                let key = BlockKey::of(&cell.content);
+                if key.runs.is_empty() {
+                    push_run(&mut runs, key.text.len(), Marks::default());
+                } else {
+                    for (length, marks) in key.runs {
+                        push_run(&mut runs, length, marks);
+                    }
+                }
+                text.push_str(&key.text);
             }
-            previous = range.end;
         }
         if runs.iter().all(|(_, marks)| *marks == Marks::default()) {
             runs.clear();
@@ -154,6 +162,46 @@ impl BlockKey {
             runs,
         }
     }
+}
+
+/// A cell of a table as this module works with it: where it stands in the table's text,
+/// and its text and formatting as a paragraph.
+struct CellText {
+    range: Range<usize>,
+    content: Block,
+}
+
+/// The cells of a table, row by row (nothing for any other block), each with its range in
+/// the text and its content: one walk of the cells and one of the formatting, so that a
+/// table of thousands of cells costs as much as its text is long (the core's
+/// `cell_content` walks the cells from the start for each cell it is asked about).
+fn table_cells(block: &Block) -> Vec<Vec<CellText>> {
+    let spans: Vec<(Range<usize>, &InlineAttrs)> = block.spans().collect();
+    // The first span that can reach into the cell at hand.
+    let mut next = 0;
+    let mut rows: Vec<Vec<CellText>> = Vec::new();
+    for (cell, range) in block.cells() {
+        if cell.column == 0 {
+            rows.push(Vec::new());
+        }
+        while next < spans.len() && spans[next].0.end <= range.start {
+            next += 1;
+        }
+        let mut content = Block::new(BlockKind::Paragraph);
+        for (span, attrs) in spans[next..]
+            .iter()
+            .take_while(|(span, _)| span.start < range.end)
+        {
+            let (from, to) = (span.start.max(range.start), span.end.min(range.end));
+            if from < to {
+                content = content.with_span(&block.text()[from..to], (*attrs).clone());
+            }
+        }
+        if let Some(row) = rows.last_mut() {
+            row.push(CellText { range, content });
+        }
+    }
+    rows
 }
 
 /// Adds `length` bytes of `marks` to `runs`, joining it to the last run when the marks
@@ -335,54 +383,28 @@ pub(crate) fn rewrite_blocks(ed: &mut EditorState, range: Range<usize>, new: &[B
 
 /// Gives the tables among `new`, which now stand in the document from block `at` on, the
 /// column widths of the tables among `old` that they replaced: Markdown does not say the
-/// writer's widths, and a rewrite that only changed an alignment or the header row should
-/// not lose them. A new table takes the widths of the first old table after the one the
-/// table before it took from (in order, as blocks are paired) that has its number of
-/// columns, widths set, and the same words for the most part (by the rule of paragraphs,
-/// [`words_alike`]): an old table that went and a new one with other words that came in
-/// its place are two tables, and the new one has equal columns. A table whose columns
-/// changed has none set (a rewrite cannot tell which column was added or removed, so it
-/// does not guess).
+/// writer's widths, and a rewrite that changed an alignment or the header row should not
+/// lose them. A new table takes the widths of the first old table after the one the table
+/// before it took from (in order, as blocks are paired) that has its number of columns and
+/// widths set. A table whose number of columns changed has none set: a rewrite cannot tell
+/// which column was added or removed, so it does not guess. (A table whose shape stayed is
+/// edited in place and keeps its widths without this: [`edit_cells`].)
 fn keep_widths(ed: &mut EditorState, at: usize, old: &[Block], new: &[Block]) {
-    let was: Vec<&Block> = old.iter().filter(|block| block.is_table()).collect();
+    let was: Vec<&Table> = old.iter().filter_map(Block::as_table).collect();
     let mut next = 0;
     for (offset, now) in new.iter().enumerate() {
         let Some(table) = now.as_table() else {
             continue;
         };
-        let found = was[next.min(was.len())..].iter().position(|old| {
-            old.as_table().is_some_and(|old_table| {
-                old_table.widths_set() && old_table.columns() == table.columns()
-            }) && words_alike(&bag(old), &bag(now))
-        });
+        let found = was[next.min(was.len())..]
+            .iter()
+            .position(|old| old.widths_set() && old.columns() == table.columns());
         if let Some(found) = found {
-            let old_table = was[next + found].as_table().expect("a table");
+            let old_table = was[next + found];
             ed.set_column_widths(at + offset, Some(&old_table.widths()));
             next += found + 1;
         }
     }
-}
-
-/// Whether two texts, counted as words, are one text for the most part: the same words
-/// for the most part, or one of them nearly all inside the other (the rule by which an
-/// edited paragraph is told from a new one). An old text without words is like any.
-fn words_alike(old: &HashMap<String, usize>, new: &HashMap<String, usize>) -> bool {
-    let total = |words: &HashMap<String, usize>| words.values().sum::<usize>();
-    let (a, b) = (total(old), total(new));
-    if a == 0 {
-        return true;
-    }
-    let (longer, shorter) = (a.max(b), a.min(b));
-    if shorter == 0 {
-        return false;
-    }
-    let shared: usize = old
-        .iter()
-        .map(|(word, count)| (*count).min(new.get(word).copied().unwrap_or(0)))
-        .sum();
-    let share = shared as f64 / longer as f64;
-    let contained = shared as f64 / shorter as f64;
-    share >= SAME_PARAGRAPH || (contained >= CONTAINED && share >= CONTAINED_SHARE)
 }
 
 /// Removes the blocks `range` and puts `blocks` in their place. Removing every block of
@@ -417,7 +439,12 @@ fn edited_pairs(old: &[Block], new: &[Block]) -> Vec<(usize, usize)> {
                 (BlockKind::TodoItem { .. }, BlockKind::TodoItem { .. })
                     | (BlockKind::CodeBlock { .. }, BlockKind::CodeBlock { .. })
             );
-        if !same_kind || a.is_table() || a.is_void() || a.indent() != b.indent() || !extras_agree(a, b) {
+        if !same_kind
+            || a.is_table()
+            || a.is_void()
+            || a.indent() != b.indent()
+            || !extras_agree(a, b)
+        {
             return 0.0;
         }
         let total = |words: &HashMap<String, usize>| words.values().sum::<usize>();
@@ -597,20 +624,6 @@ fn edit_block(ed: &mut EditorState, index: usize, new: &Block) {
     }
 }
 
-/// The cells of a table as paragraphs, row by row.
-fn rows_of(block: &Block) -> Vec<Vec<Block>> {
-    let mut rows: Vec<Vec<Block>> = Vec::new();
-    for (cell, _) in block.cells() {
-        if cell.column == 0 {
-            rows.push(Vec::new());
-        }
-        if let (Some(row), Some(content)) = (rows.last_mut(), block.cell_content(cell)) {
-            row.push(content);
-        }
-    }
-    rows
-}
-
 /// Brings the table at `index` (`old`) to `new`, a table of the same shape (columns,
 /// alignments, header), in place: the rows that read the same in both stay as they are
 /// and are not touched; between them the rows of the old table are edited into the rows
@@ -618,12 +631,33 @@ fn rows_of(block: &Block) -> Vec<Vec<Block>> {
 /// are removed from the old table or added to it. A cell that reads the same is not
 /// touched, so it keeps its comments, colours and fonts; one that changed is edited word
 /// by word. The block stays, with its id and the widths of its columns.
+///
+/// Every row that goes is removed before any comes in, so the table never holds more rows
+/// than the old or the new one does, and never more than a table may
+/// ([`MAX_ROWS`]): a row that came in while another was still to go would be refused at the
+/// limit, and the cells meant for it would be written over a row that stays. A table that
+/// cannot be brought to `new` row by row (more rows than a table may have, or a command
+/// the engine refuses) is replaced by it whole, with the old table's widths.
 fn edit_cells(ed: &mut EditorState, index: usize, old: &Block, new: &Block) {
-    let old_rows = rows_of(old);
-    let new_rows = rows_of(new);
-    let keys = |rows: &[Vec<Block>]| -> Vec<Vec<BlockKey>> {
+    let old_rows = table_cells(old);
+    let new_rows = table_cells(new);
+    let widths = old
+        .as_table()
+        .filter(|table| table.widths_set())
+        .map(|table| table.widths().into_owned());
+    let whole = |ed: &mut EditorState| {
+        replace_block_range(ed, index..index + 1, std::slice::from_ref(new));
+        if let Some(widths) = &widths {
+            ed.set_column_widths(index, Some(widths));
+        }
+    };
+    if new_rows.len() > MAX_ROWS || new_rows.is_empty() {
+        whole(ed);
+        return;
+    }
+    let keys = |rows: &[Vec<CellText>]| -> Vec<Vec<BlockKey>> {
         rows.iter()
-            .map(|row| row.iter().map(BlockKey::of).collect())
+            .map(|row| row.iter().map(|cell| BlockKey::of(&cell.content)).collect())
             .collect()
     };
     let mut same = diff::common(&keys(&old_rows), &keys(&new_rows));
@@ -637,81 +671,156 @@ fn edit_cells(ed: &mut EditorState, index: usize, old: &Block, new: &Block) {
         }
         at = (o + 1, n + 1);
     }
-    // From the end, so that the rows before a stretch are where they were.
-    for (o, n) in gaps.into_iter().rev() {
-        let paired = o.len().min(n.len());
-        // The old rows past the paired ones go (from the last; never every row of the
-        // table: the new table has at least one row, and it is either paired or kept).
-        for row in (o.start + paired..o.end).rev() {
-            delete_row(ed, index, row);
+
+    // First the old rows past the paired ones of each stretch go, from the last stretch
+    // (so that the rows before one are where they were and the ranges read from `old`
+    // still hold for them). Never every row: the new table has at least one row, and it
+    // is either paired or kept.
+    let row_start = |rows: &[Vec<CellText>], row: usize| rows[row][0].range.start;
+    for (o, n) in gaps.iter().rev() {
+        let gone = o.start + o.len().min(n.len())..o.end;
+        if gone.is_empty() {
+            continue;
         }
-        // The new rows past the paired ones come in after them, empty, and are filled.
-        let first = o.start + paired;
+        let rows_now = ed.document().blocks()[index].row_count();
+        let first = Position::new(index, row_start(&old_rows, gone.start));
+        let last = Position::new(index, row_start(&old_rows, gone.end - 1));
+        ed.select_range(TextRange::new(first, last));
+        if gone.len() >= rows_now || !ed.delete_rows() {
+            whole(ed);
+            return;
+        }
+    }
+
+    // Where each row stands now: the cells of the table once the rows are gone (one walk
+    // of its text). Below, the stretches are worked from the last again, so these ranges
+    // hold for every row before the stretch at hand and for its paired rows.
+    let now: Vec<Vec<Range<usize>>> =
+        ed.document().blocks()[index]
+            .cells()
+            .fold(Vec::new(), |mut rows, (cell, range)| {
+                if cell.column == 0 {
+                    rows.push(Vec::new());
+                }
+                if let Some(row) = rows.last_mut() {
+                    row.push(range);
+                }
+                rows
+            });
+    let columns = new.column_count().max(1);
+    let mut removed = 0;
+    // The first row of each stretch as the table has it now, in the order of the table.
+    let mut firsts: Vec<usize> = Vec::with_capacity(gaps.len());
+    for (o, n) in &gaps {
+        firsts.push(o.start - removed);
+        removed += o.len() - o.len().min(n.len());
+    }
+    for ((o, n), first) in gaps.into_iter().zip(firsts).rev() {
+        let paired = o.len().min(n.len());
         let added = n.len() - paired;
+        // The new rows past the paired ones come in after them, empty, and are filled.
         if added > 0 {
-            insert_rows(ed, index, first, added);
-            for (offset, row) in new_rows[n.start + paired..n.end].iter().enumerate() {
-                fill_row(ed, index, first + offset, row);
+            let at = first + paired;
+            // An empty row of the table is a separator per column: row `at + k` of the
+            // empty rows begins `k * columns` bytes after the first.
+            let start = if at == 0 {
+                0
+            } else {
+                now[at - 1]
+                    .last()
+                    .map_or(0, |cell| cell.end + ROW_END.len_utf8())
+            };
+            if !insert_empty_rows(ed, index, at, added, start, columns, &now) {
+                whole(ed);
+                return;
+            }
+            for k in (0..added).rev() {
+                let row_at = start + k * columns;
+                let ranges: Vec<Range<usize>> =
+                    (0..columns).map(|j| row_at + j..row_at + j).collect();
+                fill_row(ed, index, &ranges, None, &new_rows[n.start + paired + k]);
             }
         }
         // The paired rows, edited cell by cell.
         for k in (0..paired).rev() {
-            fill_row(ed, index, o.start + k, &new_rows[n.start + k]);
+            fill_row(
+                ed,
+                index,
+                &now[first + k],
+                Some(&old_rows[o.start + k]),
+                &new_rows[n.start + k],
+            );
         }
-    }
-}
-
-/// Brings row `row` of the table at `index` to the cells `cells`, one cell at a time
-/// (from the last, so that the cells before one are where they were). A cell that reads
-/// the same is not touched.
-fn fill_row(ed: &mut EditorState, index: usize, row: usize, cells: &[Block]) {
-    for (column, now) in cells.iter().enumerate().rev() {
-        let block = &ed.document().blocks()[index];
-        let cell = Cell::new(row, column);
-        let (Some(range), Some(was)) = (block.cell_range(cell), block.cell_content(cell)) else {
-            continue;
-        };
-        if BlockKey::of(&was) == BlockKey::of(now) {
-            continue;
-        }
-        edit_text(ed, index, range.start, &was, now);
-    }
-}
-
-/// Removes row `row` of the table at `index`, as the command Delete Row does with the
-/// caret in it. A table's last row is never removed here (that would remove the table).
-fn delete_row(ed: &mut EditorState, index: usize, row: usize) {
-    let block = &ed.document().blocks()[index];
-    if block.row_count() <= 1 {
-        return;
-    }
-    if let Some(range) = block.cell_range(Cell::new(row, 0)) {
-        ed.set_caret(Position::new(index, range.start));
-        ed.delete_rows();
     }
 }
 
 /// Inserts `count` empty rows into the table at `index` so that the first of them is row
-/// `at`, as the commands Insert Row Above and Below do with the caret in a row.
-fn insert_rows(ed: &mut EditorState, index: usize, at: usize, count: usize) {
-    for _ in 0..count {
-        let block = &ed.document().blocks()[index];
-        let rows = block.row_count();
-        // Above row `at` while there is one, else below the last row.
-        let (row, above) = if at < rows {
-            (at, true)
-        } else {
-            (rows - 1, false)
-        };
-        let Some(range) = block.cell_range(Cell::new(row, 0)) else {
-            return;
-        };
-        ed.set_caret(Position::new(index, range.start));
-        if above {
-            ed.insert_rows_above();
-        } else {
-            ed.insert_rows_below();
+/// `at`, beginning at byte `start` of its text, as the commands Insert Row Above and Below
+/// do: the first below the row before (above the first row when `at` is 0), and then as
+/// many at a time as there are empty rows already in (each command inserts as many rows
+/// as the selection covers), so a thousand rows are ten commands. `now` has the rows as
+/// they stand before the first comes in. Whether every row came in.
+fn insert_empty_rows(
+    ed: &mut EditorState,
+    index: usize,
+    at: usize,
+    count: usize,
+    start: usize,
+    columns: usize,
+    now: &[Vec<Range<usize>>],
+) -> bool {
+    // The first: below the row before, or above the first row of the table.
+    let (caret, above) = match at.checked_sub(1) {
+        Some(before) => (now[before][0].start, false),
+        None => (0, true),
+    };
+    ed.set_caret(Position::new(index, caret));
+    let first = if above {
+        ed.insert_rows_above()
+    } else {
+        ed.insert_rows_below()
+    };
+    if !first {
+        return false;
+    }
+    let mut inserted = 1;
+    while inserted < count {
+        // The empty rows in so far are selected, and as many again come in below them.
+        let take = inserted.min(count - inserted);
+        let first = Position::new(index, start);
+        let last = Position::new(index, start + (take - 1) * columns);
+        ed.select_range(TextRange::new(first, last));
+        if !ed.insert_rows_below() {
+            return false;
         }
+        inserted += take;
+    }
+    true
+}
+
+/// Brings a row of the table at `index` whose cells stand at `ranges` (as they are,
+/// `was`; empty cells when `None`) to the cells `cells`, one cell at a time, from the last
+/// (so that the cells before one are where they were). A cell that reads the same is not
+/// touched.
+fn fill_row(
+    ed: &mut EditorState,
+    index: usize,
+    ranges: &[Range<usize>],
+    was: Option<&[CellText]>,
+    cells: &[CellText],
+) {
+    let empty = Block::new(BlockKind::Paragraph);
+    for (column, now) in cells.iter().enumerate().rev() {
+        let Some(range) = ranges.get(column) else {
+            continue;
+        };
+        let was = was
+            .and_then(|row| row.get(column))
+            .map_or(&empty, |cell| &cell.content);
+        if BlockKey::of(was) == BlockKey::of(&now.content) {
+            continue;
+        }
+        edit_text(ed, index, range.start, was, &now.content);
     }
 }
 
@@ -771,7 +880,7 @@ fn edit_text(ed: &mut EditorState, index: usize, base: usize, old: &Block, new: 
                 .iter()
                 .all(|piece| Some(&piece.marks) == marks.as_ref());
         if uniform {
-            ed.replace_range(target, &new.text()[to]);
+            replace_range(ed, target, &new.text()[to]);
         } else if from.is_empty() {
             // New words between old ones: they come with the formatting they have.
             ed.set_caret(target.start);
@@ -781,10 +890,39 @@ fn edit_text(ed: &mut EditorState, index: usize, base: usize, old: &Block, new: 
             // takes what the replaced text carried, a comment among it), then exactly
             // the formatting the new text has.
             let piece = slice(new, to.clone());
-            ed.replace_range(target, &new.text()[to]);
+            replace_range(ed, target, &new.text()[to]);
             apply_marks(ed, index, base + from.start, &piece, true);
         }
     }
+}
+
+/// Replaces `target`, which lies in one block, with `text`, as
+/// [`EditorState::replace_range`] does, and also where a line break of a cell faces a space
+/// of `text`. The engine keeps such a line break in a replacement of as many characters (a
+/// case change is made from the flat text, in which a line break of a cell is a space), but
+/// a rewrite whose new text has a space there means a space: the text is put in with one
+/// character more, so that the engine replaces it whole (with the formatting of what it
+/// replaces, as any replacement of another length), and that character is taken out again.
+fn replace_range(ed: &mut EditorState, target: TextRange, text: &str) {
+    let block = &ed.document().blocks()[target.start.block];
+    let old = block
+        .text()
+        .get(target.start.offset..target.end.offset)
+        .unwrap_or_default();
+    let breaks_into_spaces = block.is_table()
+        && target.start.block == target.end.block
+        && old.chars().count() == text.chars().count()
+        && old
+            .chars()
+            .zip(text.chars())
+            .any(|(was, now)| was == '\n' && now == ' ');
+    if !breaks_into_spaces {
+        ed.replace_range(target, text);
+        return;
+    }
+    ed.replace_range(target, &format!("{text}x"));
+    let end = target.start.offset + text.len();
+    ed.delete_range(TextRange::in_block(target.start.block, end, end + 1));
 }
 
 /// Replaces the text in `range` with `new_text`, the way [`EditRequest`](crate::EditRequest)
@@ -885,25 +1023,28 @@ pub(crate) fn replace_text(
         ed.paste(&Fragment::new(all));
         Ok(())
     };
-    let inline = |ed: &mut EditorState,
-                  piece: &Block,
-                  lead: &str,
-                  trail: &str,
-                  exact: bool|
-     -> Result<()> {
-        if in_cell {
-            let piece = running_text_for_a_cell(std::slice::from_ref(piece), break_before, break_after)?;
-            let (lead, trail) = (lead.replace('\t', " "), trail.replace('\t', " "));
-            splice_block(ed, range, &piece, &lead, &trail, exact);
-        } else if break_before || break_after {
-            paste(ed, std::slice::from_ref(piece), exact)?;
-        } else if single {
-            splice_block(ed, range, piece, lead, trail, exact);
-        } else {
-            replace_across(ed, range, piece, lead, trail, exact);
-        }
-        Ok(())
-    };
+    let inline =
+        |ed: &mut EditorState, piece: &Block, lead: &str, trail: &str, exact: bool| -> Result<()> {
+            if whole_table {
+                // A table named as a whole is never edited as text: it becomes the paragraph.
+                rewrite_blocks(ed, blocks.clone(), std::slice::from_ref(piece));
+            } else if in_cell {
+                let piece = running_text_for_a_cell(
+                    std::slice::from_ref(piece),
+                    break_before,
+                    break_after,
+                )?;
+                let (lead, trail) = (lead.replace('\t', " "), trail.replace('\t', " "));
+                splice_block(ed, range, &piece, &lead, &trail, exact);
+            } else if break_before || break_after {
+                paste(ed, std::slice::from_ref(piece), exact)?;
+            } else if single {
+                splice_block(ed, range, piece, lead, trail, exact);
+            } else {
+                replace_across(ed, range, piece, lead, trail, exact);
+            }
+            Ok(())
+        };
 
     if literal {
         let lines = normalized.trim_matches('\n');
@@ -930,7 +1071,13 @@ pub(crate) fn replace_text(
     if read.is_empty() {
         // White space only, or markup that leaves nothing (an HTML comment).
         let spaces: String = normalized.chars().filter(|&c| space(c)).collect();
-        if trimmed.is_empty() && !spaces.is_empty() {
+        if whole_table {
+            // A table named as a whole and replaced by nothing a reader of Markdown sees:
+            // it goes, as whole blocks replaced by nothing do (spaces are no text a table
+            // could become, and none of them goes into its first cell).
+            ed.select_blocks(blocks);
+            ed.delete_blocks();
+        } else if trimmed.is_empty() && !spaces.is_empty() {
             inline(ed, &Block::paragraph(&spaces), "", "", false)?;
         } else if whole_blocks {
             ed.select_blocks(blocks);
@@ -1088,14 +1235,22 @@ fn splice_block(
 ) {
     let index = range.start.block;
     let block = ed.document().blocks()[index].clone();
-    // In a table the paragraph that is edited is the cell the range is in.
+    let in_a_table = block.is_table();
+    // In a table the paragraph that is edited is the cell the range is in (the callers
+    // never hand in a range of a table that is not inside one cell).
     let (old, base) = match block.cell_at(range.start.offset) {
-        Some((cell, cell_range)) if block.is_table() => (
-            block
-                .cell_content(cell)
-                .expect("a cell the table has holds a paragraph"),
-            cell_range.start,
-        ),
+        Some((cell, cell_range)) if in_a_table => {
+            debug_assert!(
+                range.end.block == index && range.end.offset <= cell_range.end,
+                "a range in a table that is not inside one cell"
+            );
+            (
+                block
+                    .cell_content(cell)
+                    .expect("a cell the table has holds a paragraph"),
+                cell_range.start,
+            )
+        }
         _ => (block, 0),
     };
     let (from, to) = (range.start.offset - base, range.end.offset - base);
@@ -1109,23 +1264,35 @@ fn splice_block(
     }
     // The new text, cut where its own formatting changes.
     let plain = InlineAttrs::default();
-    let mut incoming: Vec<(&str, &InlineAttrs)> = Vec::new();
+    let mut incoming: Vec<(String, &InlineAttrs)> = Vec::new();
     if !lead.is_empty() {
-        incoming.push((lead, &plain));
+        incoming.push((lead.to_string(), &plain));
     }
     for (_, text, attrs) in piece.text_spans() {
-        incoming.push((text, attrs));
+        incoming.push((text.to_string(), attrs));
     }
     if !trail.is_empty() {
-        incoming.push((trail, &plain));
+        incoming.push((trail.to_string(), &plain));
+    }
+    if in_a_table && !exact {
+        // The old text was quoted as the plain text reads, in which a line break of a cell
+        // is a space: where the new text keeps that space, the line break stays.
+        let text: String = incoming.iter().map(|(text, _)| text.as_str()).collect();
+        let kept = line_breaks_kept(&old.text()[from..to], &text);
+        let mut at = 0;
+        for (part, _) in &mut incoming {
+            let end = at + part.len();
+            *part = kept[at..end].to_string();
+            at = end;
+        }
     }
     if exact {
         for (text, attrs) in incoming {
-            new = new.with_span(text, merged(attrs, &first, true));
+            new = new.with_span(&text, merged(attrs, &first, true));
         }
     } else {
         // Each part of the new text takes the formatting of the old text it stands for.
-        let text: String = incoming.iter().map(|(text, _)| *text).collect();
+        let text: String = incoming.iter().map(|(text, _)| text.as_str()).collect();
         let bases = formatting_to_take(&old, from..to, &text);
         let mut at = 0;
         for (text, attrs) in incoming {
@@ -1147,6 +1314,34 @@ fn splice_block(
     }
     // The new paragraph has the old one's kind, so only its words change.
     edit_text(ed, index, base, &old, &new);
+}
+
+/// `new_text`, which replaces `was` (the text of a cell, or of a part of one, as it is),
+/// with each space that stands for a line break of `was` given back as that line break.
+/// The plain text an agent reads and quotes has a space for a line break inside a cell
+/// (the flat text of a table), so the words and spaces the two share are compared as the
+/// agent read them, and a space it kept in place is the line break it read as a space. A
+/// space it wrote anywhere else stays a space. As long as `new_text`, byte for byte.
+fn line_breaks_kept(was: &str, new_text: &str) -> String {
+    if !was.contains('\n') {
+        return new_text.to_string();
+    }
+    let read = was.replace('\n', " ");
+    let old_words: Vec<(usize, &str)> = read.split_word_bound_indices().collect();
+    let new_words: Vec<(usize, &str)> = new_text.split_word_bound_indices().collect();
+    let old_keys: Vec<&str> = old_words.iter().map(|(_, word)| *word).collect();
+    let new_keys: Vec<&str> = new_words.iter().map(|(_, word)| *word).collect();
+    let mut kept = new_text.as_bytes().to_vec();
+    for (o, n) in diff::common(&old_keys, &new_keys) {
+        let (at, word) = old_words[o];
+        let to = new_words[n].0;
+        for offset in 0..word.len() {
+            if was.as_bytes()[at + offset] == b'\n' {
+                kept[to + offset] = b'\n';
+            }
+        }
+    }
+    String::from_utf8(kept).unwrap_or_else(|_| new_text.to_string())
 }
 
 /// The formatting that the text `new_text` takes where it replaces `range` of the block

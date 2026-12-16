@@ -73,6 +73,11 @@ pub struct TableAtCaret {
     pub header: bool,
     /// The alignment of the caret's column.
     pub align: Alignment,
+    /// The alignments of the columns the table commands act on (the
+    /// covered columns, or the caret's column), each once, in the order
+    /// the columns have them. One entry when they all agree: what a menu
+    /// checks.
+    pub column_aligns: Vec<Alignment>,
     /// The widths the writer set (thousandths of the table's width), or
     /// `None`: equal shares.
     pub widths: Option<Vec<u16>>,
@@ -173,6 +178,15 @@ impl Editor {
             .covered_cells()
             .filter(|(index, _)| *index == block)
             .map(|(_, rect)| rect);
+        let mut column_aligns = Vec::new();
+        if let Some((_, rect)) = self.state.table_target() {
+            for column in rect.columns {
+                let align = table.align(column);
+                if !column_aligns.contains(&align) {
+                    column_aligns.push(align);
+                }
+            }
+        }
         Some(TableAtCaret {
             block,
             cell,
@@ -180,6 +194,7 @@ impl Editor {
             columns: table.columns(),
             header: table.header(),
             align: table.align(cell.column),
+            column_aligns,
             widths: table.widths_set().then(|| table.widths().into_owned()),
             covered,
         })

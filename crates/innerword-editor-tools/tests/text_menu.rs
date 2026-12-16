@@ -1295,3 +1295,50 @@ fn insert_table_from_the_menu_in_a_cell_goes_after_the_table(cx: &mut TestAppCon
         assert!(tables[1] > 1, "the new one goes after it: {tables:?}");
     });
 }
+
+#[gpui::test]
+fn the_table_rows_check_an_alignment_only_when_every_covered_column_has_it(
+    cx: &mut TestAppContext,
+) {
+    setup(cx);
+    let (tools, editor, cx) = open_with_menus(a_table_of_mixed_columns(), cx);
+    let a = cell_bytes(&editor, 1, 0, 0, cx).start;
+    let c = cell_bytes(&editor, 1, 1, 2, cx).start;
+    // The rectangle over all three columns: left, centre and right mixed.
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| state.set_selection(Selection::new(Position::new(1, a), Position::new(1, c))),
+            cx,
+        );
+    });
+    cx.simulate_keystrokes("ctrl-enter");
+    for label in ["Table > Left", "Table > Centre", "Table > Right"] {
+        assert_eq!(item(&tools, label, cx).is_checked(), Some(false), "{label}");
+    }
+    // Equal column widths: checked while no widths are set.
+    assert_eq!(
+        item(&tools, "Table > Equal Column Widths", cx).is_checked(),
+        Some(true)
+    );
+    cx.simulate_keystrokes("escape");
+
+    // Over one column the alignment of that column.
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| state.set_selection(Selection::new(Position::new(1, a), Position::new(1, a))),
+            cx,
+        );
+    });
+    cx.simulate_keystrokes("ctrl-enter");
+    assert_eq!(item(&tools, "Table > Left", cx).is_checked(), Some(true));
+    cx.simulate_keystrokes("escape");
+
+    // Widths set: Equal Column Widths is not checked.
+    cx.simulate_keystrokes("ctrl-enter");
+    choose("Wider Column", cx);
+    cx.simulate_keystrokes("ctrl-enter");
+    assert_eq!(
+        item(&tools, "Table > Equal Column Widths", cx).is_checked(),
+        Some(false)
+    );
+}

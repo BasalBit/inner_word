@@ -30,12 +30,12 @@ use innerword_app::{
     settings::keys,
     version_history::{TABLE_CELL_SEPARATOR, VersionHistory, table_preview},
     workspace::{
-        A_TABLE_IS_NOT_TURNED_INTO, AUTOSAVE_DELAY, MenuKind, PUT_THE_CARET_IN_A_TABLE,
-        PdfExporting, is_table_command,
+        A_TABLE_IS_NOT_TURNED_INTO, AUTOSAVE_DELAY, MenuKind,
+        PUT_THE_CARET_IN_A_TABLE, PdfExporting, is_table_command,
     },
 };
 use innerword_core::{
-    Cell, DocumentSettings, PageSetup, Position, Selection, Typography, table::Table,
+    Alignment, Cell, DocumentSettings, PageSetup, Position, Selection, Typography, table::Table,
 };
 use innerword_editor::actions as editor;
 use innerword_editor_tools::ToolKind;
@@ -1432,6 +1432,81 @@ fn the_table_steps_of_a_script_and_the_state_line(cx: &mut TestAppContext) {
         .update(cx, |w, cx| w.table_step(&TableStep::Widths(None), cx))
         .unwrap();
     assert!(equal.contains("widths=equal"), "{equal}");
+}
+
+// ----- review R2: Align Column from elsewhere, its marks, Justify -------------------------------
+
+/// The check mark of the row `label` of the status bar's table menu.
+fn table_menu_check(
+    workspace: &Entity<Workspace>,
+    label: &str,
+    cx: &mut VisualTestContext,
+) -> Option<bool> {
+    workspace
+        .update(cx, |w, cx| w.menu_items(MenuKind::Table, cx))
+        .iter()
+        .find(|item| item.title().as_ref() == label)
+        .unwrap_or_else(|| panic!("no row {label:?}"))
+        .is_checked()
+}
+
+/// The status bar's menu checks an alignment only when every column the
+/// selection covers has it, as the text's menu does; Equal Column Widths
+/// is checked while no widths are set.
+#[gpui::test]
+fn the_status_bar_menu_checks_an_alignment_only_when_the_covered_columns_agree(
+    cx: &mut TestAppContext,
+) {
+    init(cx);
+    let library = library(cx);
+    let table = Block::table_with_cells(
+        Table::new(3, true)
+            .with_align(1, Alignment::Center)
+            .with_align(2, Alignment::Right),
+        vec![
+            vec![
+                Block::paragraph("A"),
+                Block::paragraph("B"),
+                Block::paragraph("C"),
+            ],
+            vec![
+                Block::paragraph("a"),
+                Block::paragraph("b"),
+                Block::paragraph("c"),
+            ],
+        ],
+    );
+    let document = Document::from_blocks(vec![Block::paragraph("Before."), table]);
+    let (_, workspace, cx) = open_with(&document, &library, cx);
+
+    // A caret: the caret column's alignment.
+    let at = cell_end(&workspace, 1, 0, 1, cx);
+    caret_at(&workspace, at, cx);
+    assert_eq!(table_menu_check(&workspace, "Left", cx), Some(false));
+    assert_eq!(table_menu_check(&workspace, "Centre", cx), Some(true));
+    assert_eq!(table_menu_check(&workspace, "Right", cx), Some(false));
+
+    // A rectangle over columns that differ: nothing is checked.
+    let anchor = cell_end(&workspace, 1, 0, 0, cx);
+    let head = cell_end(&workspace, 1, 1, 2, cx);
+    select(&workspace, Selection::new(anchor, head), cx);
+    for label in ["Left", "Centre", "Right"] {
+        assert_eq!(
+            table_menu_check(&workspace, label, cx),
+            Some(false),
+            "{label}"
+        );
+    }
+    // A rectangle over columns that agree: that alignment.
+    let head = cell_end(&workspace, 1, 1, 1, cx);
+    let anchor = cell_end(&workspace, 1, 0, 1, cx);
+    select(&workspace, Selection::new(anchor, head), cx);
+    assert_eq!(table_menu_check(&workspace, "Centre", cx), Some(true));
+    assert_eq!(table_menu_check(&workspace, "Left", cx), Some(false));
+    assert_eq!(
+        table_menu_check(&workspace, "Equal Column Widths", cx),
+        Some(true)
+    );
 }
 
 /// The Turn Into commands and the commands of a table are told apart.

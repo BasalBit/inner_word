@@ -646,6 +646,16 @@ pub(crate) fn column_alignments(state: &EditorState) -> Vec<Alignment> {
     aligns
 }
 
+/// Whether every column of the caret's table is an equal share (the writer
+/// set no widths). `false` outside a table.
+pub(crate) fn column_widths_equal(state: &EditorState) -> bool {
+    state
+        .table_at_caret()
+        .and_then(|(index, _)| state.document().block(index))
+        .and_then(|block| block.as_table())
+        .is_some_and(|table| !table.widths_set())
+}
+
 /// Whether the caret's table has its header row on.
 pub(crate) fn header_row_on(state: &EditorState) -> bool {
     state

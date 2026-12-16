@@ -12,8 +12,8 @@
 //!   caret is not in one, and the writer is told what they need
 //!   ([`PUT_THE_CARET_IN_A_TABLE`]). Turn Into with nothing but tables
 //!   under the selection comes up the same way and is told
-//!   [`A_TABLE_IS_NOT_TURNED_INTO`]. A command the editor stopped at a
-//!   table's limits says why ([`innerword_editor::TableNotice`], in
+//!   [`A_TABLE_IS_NOT_TURNED_INTO`]. A command the
+//!   editor stopped at a table's limits says why ([`innerword_editor::TableNotice`], in
 //!   `Workspace::on_editor_event`).
 //! - **The status bar item "Table"** while the caret is in a table: the
 //!   caret's place, and the table's menu on a click or a right-click
@@ -170,7 +170,10 @@ impl Workspace {
         let item = |label: &'static str, action: &dyn Action| {
             ContextMenuItem::action_boxed(label, action.boxed_clone()).disabled(off)
         };
-        let aligned = |wanted: Alignment| table.align == wanted;
+        // Checked only while every column the commands act on has it, as
+        // the text's menu has it.
+        let aligned =
+            |wanted: Alignment| matches!(table.column_aligns.as_slice(), [only] if *only == wanted);
         vec![
             item("Insert Row Above", &editor::InsertRowAbove),
             item("Insert Row Below", &editor::InsertRowBelow),

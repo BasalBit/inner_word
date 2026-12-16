@@ -71,8 +71,8 @@ use innerword_ui::{ContextMenu, ContextMenuItem, KeyHint, MenuAnchor};
 use crate::{
     actions::{EditImageDescription, Find, InsertDate, OpenLink, RemoveLink},
     format_menu::{
-        Effect, FormatItem, Section, column_alignments, format_items, header_row_on,
-        table_command_groups,
+        Effect, FormatItem, Section, column_alignments, column_widths_equal, format_items,
+        header_row_on, table_command_groups,
     },
     insert_menu::{takes_pictures, takes_tables},
     menu::Mark,
@@ -695,6 +695,7 @@ fn table_rows(state: &EditorState, editable: bool, cx: &App) -> Vec<Row> {
     let header = header_row_on(state);
     let aligns = column_alignments(state);
     let aligned = |wanted: Alignment| matches!(aligns.as_slice(), [only] if *only == wanted);
+    let equal = column_widths_equal(state);
     let mut rows = Vec::new();
     for (index, group) in table_command_groups().into_iter().enumerate() {
         if index > 0 {
@@ -702,11 +703,15 @@ fn table_rows(state: &EditorState, editable: bool, cx: &App) -> Vec<Row> {
         }
         for command in group {
             let key = KeyHint::for_action(command.action.as_ref(), cx);
+            let is_equal_widths = command.action.name() == editor::EqualColumnWidths.name();
             let mut row = Row::new(command.short, What::Action(command.action))
                 .key(key)
                 .enabled(editable);
             if command.header {
                 row = row.checked(header);
+            }
+            if is_equal_widths {
+                row = row.checked(equal);
             }
             rows.push(row);
             if command.header {

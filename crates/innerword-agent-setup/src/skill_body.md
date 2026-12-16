@@ -79,6 +79,14 @@ innerword export doc:12 --to ~/Desktop/chapter.md
 
 or write `![what it shows](/absolute/path.png)` in the Markdown you send. PNG, JPEG, GIF, HEIC, TIFF, WebP and BMP work; an address on the web stays a link. `image add` takes `--width <percent>` (a share of the text column), `--align left|center|right` and `--at` with a place; `image list` prints the images of a document with their sizes. `edit` refuses an `--old` that runs across an image (`find` says so of such a place): replace the text before and after it separately, or give `--old` as Markdown with the image's line in it. You cannot see a picture through this tool: to see an image, export the document as Markdown to a file. The pictures are written into a folder beside it.
 
+Tables. A table is a GitHub table in the Markdown you read and write: a header line `| Item | Price |`, a delimiter line that gives each column's alignment (`---`, `:---:`, `---:`), then a line for each row. A table without a header row has an empty first line (`|  |  |`). A cell holds one line of formatted text; write a line break inside a cell as `<br>`. In the plain text (`--format text`) a row is a line, its cells are separated by tabs and a line break inside a cell reads as a space: that is the text `edit` matches. `edit` changes text inside one cell, so `--old` has to stay within one cell. An `--old` that runs across cells, from text outside a table into it, out of it, or around a whole table is refused (exit code 2, `find` marks such a place), so that no cell is emptied. To change a table's shape (a row, a column, an alignment, the header) give the whole table as Markdown as `--old` and the new table as `--new`. `set`, `replace-section` and `append` keep the cells you leave as they are, with their colours and comments. The widths the writer gave the columns are kept while the number of columns stays; you cannot set them.
+
+```
+innerword append doc:12 --file prices.md
+innerword edit doc:12 --old "Ink" --new "Dye"
+innerword edit doc:12 --old-file prices-old.md --new-file prices-new.md
+```
+
 Pages. A page is a web page kept in the library as it was made, with its styles, scripts, fonts, pictures and sounds, so that it shows the same offline and for good. Add one from a file or a folder on this Mac: `innerword page add ~/Downloads/explainer --source-url https://claude.ai/artifact/… --folder "Claude Pages" --create-folders`. A folder is taken whole and opens with its `index.html` (`--entry` names another file). Everything the page loads from the web (fonts, libraries) is downloaded now and stored; a page that needs something that cannot be stored (data from a service, an embedded site) is not added, exit code 14 says why, and nothing is saved. With `--source-url`, adding the same address again changes nothing when the page is the same and updates it (keeping the old one as a version) when it changed. `innerword pages` lists the pages with their addresses. `innerword get page:12` gives the text the page shows. `innerword export page:12 ~/Desktop/page.pdf` makes a PDF of it. A page cannot be edited (exit code 15). A page in the trash is not added again (the line says "trashed"; `--include-trashed` adds it anyway). Warnings under a page's line (a piece it names that was not kept, data it kept on claude.ai) are for the user: pass them on.
 
 ```
@@ -164,7 +172,7 @@ innerword export "The Salt Road" --to ~/Desktop/salt-road.docx
 
 - 0: done.
 - 1: failed. The message says why.
-- 2: the command line is wrong, or what it asks for cannot be done as asked (a file that is no image, a text to replace that runs across an image). The message says which; the command's `--help` has the rest.
+- 2: the command line is wrong, or what it asks for cannot be done as asked (a file that is no image, a text to replace that runs across an image or across cells of a table). The message says which; the command's `--help` has the rest.
 - 3: not found (a document, a folder, a heading, a comment thread, a version, an element of a whiteboard). The message says what there is; check the id or the path with `list` or `search`, an element's id with `get`.
 - 4: a name fits several items. The message lists them with their ids: use the id. For a heading that occurs several times, pass `--occurrence <n>`.
 - 5: Inner Word is open and did not make the change. The message says why, whether anything was changed, and what to do; see "While Inner Word is open".

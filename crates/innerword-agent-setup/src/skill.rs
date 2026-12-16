@@ -491,6 +491,30 @@ mod tests {
         }
     }
 
+    /// What an agent has to know about tables, whatever the wording: how one reads and
+    /// is written, what the plain text is, what `edit` takes and refuses, how to change a
+    /// table's shape, and that the widths are the writer's (`docs/tables-design.md`, 6.6).
+    #[test]
+    fn the_text_says_how_tables_read_and_are_edited() {
+        let text = spec().render();
+        for needed in [
+            "Tables. A table is a GitHub table in the Markdown you read and write",
+            "A table without a header row has an empty first line (`|  |  |`)",
+            "write a line break inside a cell as `<br>`",
+            "a row is a line, its cells are separated by tabs and a line break inside a cell \
+             reads as a space",
+            "`edit` changes text inside one cell, so `--old` has to stay within one cell",
+            "across cells, from text outside a table into it, out of it, or around a whole table \
+             is refused (exit code 2, `find` marks such a place)",
+            "give the whole table as Markdown as `--old` and the new table as `--new`",
+            "The widths the writer gave the columns are kept while the number of columns stays; \
+             you cannot set them.",
+            "across cells of a table)",
+        ] {
+            assert!(text.contains(needed), "the skill does not say: {needed}");
+        }
+    }
+
     /// What the text says about whiteboards, as the design has it (section 7.8).
     #[test]
     fn the_text_says_what_a_whiteboard_is_and_how_one_is_drawn_on() {

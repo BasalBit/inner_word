@@ -1724,3 +1724,49 @@ fn turn_into_meets_only_tables_where_its_targets_are_none_but_tables() {
     assert!(e.turn_into_targets().is_empty());
     assert!(!e.turn_into_meets_only_tables());
 }
+
+// ----- a double click in a table ------------------------------------------------------
+
+#[test]
+fn select_word_at_stays_in_the_cell() {
+    // In an empty cell it selects nothing (the cell's one position), so
+    // typing then goes into that cell and empties no other.
+    let mut e = ed(vec![table(&[&["ab", ""], &["ef", "gh"]])]);
+    let empty = at(&e, 0, 0, 1, 0);
+    e.select_word_at(empty);
+    assert_eq!(caret(&e), empty);
+    e.insert_text("W");
+    assert_eq!(cells(&e, 0), owned(&[&["ab", "W"], &["ef", "gh"]]));
+    sound(&e);
+    // At every position of a table the word is looked for in the
+    // position's cell alone: never a separator, never a second cell.
+    let mut e = ed(vec![
+        para("above"),
+        table(&[&["one two", "", "x"], &["", "  ", "w, z"]]),
+    ]);
+    let len = e.document().blocks()[1].len();
+    for o in 0..=len {
+        let (cell, range) = e.document().blocks()[1].cell_at(o).unwrap();
+        e.select_word_at(p(1, o));
+        let r = e.selection().range();
+        assert!(
+            range.contains(&r.start.offset) || range.end == r.start.offset,
+            "{o}: {r:?} starts outside {cell:?} {range:?}"
+        );
+        assert!(
+            r.end.block == 1 && r.end.offset <= range.end && r.start.offset >= range.start,
+            "{o}: {r:?} leaves {cell:?} {range:?}"
+        );
+        assert_eq!(e.covered_cells(), None, "{o}: cells covered");
+        assert_eq!(r.is_empty(), range.is_empty(), "{o}: {r:?} in {range:?}");
+    }
+    // In a cell with text it is that cell's word, as in a paragraph.
+    e.select_word_at(at(&e, 1, 0, 0, 5));
+    assert_eq!(e.selected_text(), "two");
+    e.select_word_at(end_of(&e, 1, 0, 0));
+    assert_eq!(e.selected_text(), "two");
+    e.select_word_at(at(&e, 1, 1, 2, 0));
+    assert_eq!(e.selected_text(), "w");
+    e.select_word_at(end_of(&e, 1, 1, 2));
+    assert_eq!(e.selected_text(), "z");
+}

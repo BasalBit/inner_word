@@ -319,13 +319,21 @@ impl EditorState {
     }
 
     /// Selects the word (or run of spaces, or punctuation mark) at `pos`, as
-    /// a double click does.
+    /// a double click does. In a table it is looked for in the position's
+    /// cell alone, so it never takes a separator and never reaches a second
+    /// cell; in an empty cell it is the cell's one position (a caret), as
+    /// the editor's own double click (`word_at`) has it.
     pub fn select_word_at(&mut self, pos: Position) {
         let p = self.doc.clamp_position(pos);
-        let r = text::segment_at(&self.doc.blocks[p.block].text, p.offset);
+        let b = &self.doc.blocks[p.block];
+        let (start, text) = match b.cell_at(p.offset) {
+            Some((_, cell)) => (cell.start, &b.text[cell]),
+            None => (0, b.text.as_str()),
+        };
+        let r = text::segment_at(text, p.offset - start);
         self.set_selection(Selection::new(
-            Position::new(p.block, r.start),
-            Position::new(p.block, r.end),
+            Position::new(p.block, start + r.start),
+            Position::new(p.block, start + r.end),
         ));
     }
 

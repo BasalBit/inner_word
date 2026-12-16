@@ -160,6 +160,9 @@ fn the_next_misspelling_in_view_in_a_second_column_does_not_scroll(cx: &mut Test
     let service = Rc::new(english());
     // The twelfth line of the second cell: in view beside the tenth line
     // of the first, though the first cell's lines in view end sooner.
+    // `Editor::visible_range` holds every position on screen, so a check
+    // against it answers this case as `is_on_screen` does; the test holds
+    // that a word in view is never scrolled to, whatever the range is.
     let (_checker, editor, cx) = a_tall_row(&[(1, 12, "teh")], &service, cx);
     let before = editor.read_with(cx, |editor, _| editor.scroll_offset());
     assert!(before > gpui::px(0.), "the view cuts through the row");
@@ -178,9 +181,9 @@ fn the_next_misspelling_in_view_in_a_second_column_does_not_scroll(cx: &mut Test
 fn a_misspelling_inside_the_visible_range_but_off_screen_is_scrolled_to(cx: &mut TestAppContext) {
     setup(cx);
     let service = Rc::new(english());
-    // Line 140 of the first cell lies between the first and the last
+    // Line 100 of the first cell lies between the first and the last
     // position of the visible range, and far below the view.
-    let (_checker, editor, cx) = a_tall_row(&[(0, 140, "wrod")], &service, cx);
+    let (_checker, editor, cx) = a_tall_row(&[(0, 100, "wrod")], &service, cx);
     let before = editor.read_with(cx, |editor, _| editor.scroll_offset());
     let in_range = editor.read_with(cx, |editor, _| {
         let start = editor
@@ -200,13 +203,26 @@ fn a_misspelling_inside_the_visible_range_but_off_screen_is_scrolled_to(cx: &mut
     assert_eq!(in_range, (true, false), "inside the range, not on screen");
     cx.simulate_keystrokes("cmd-;");
     assert_eq!(selected_text(&editor, cx), "wrod");
-    let (after, on_screen) = editor.read_with(cx, |editor, _| {
+    // A word that is not on screen is centred (`Autoscroll::Center`); a
+    // check against the range of positions would take it for one that is
+    // in view and `Fit` it, which puts it at the edge of the view.
+    let (after, word_y, middle, line) = editor.read_with(cx, |editor, _| {
         let at = editor.selection().start();
         let word = TextRange::new(at, Position::new(at.block, at.offset + 4));
-        (editor.scroll_offset(), editor.is_on_screen(word))
+        let viewport = editor.viewport_bounds().unwrap();
+        let bounds = editor.range_bounds(word).expect("laid out");
+        (
+            editor.scroll_offset(),
+            bounds[0].origin.y + bounds[0].size.height / 2.,
+            viewport.origin.y + viewport.size.height / 2.,
+            bounds[0].size.height,
+        )
     });
     assert_ne!(before, after, "the view moved to the word");
-    assert!(on_screen);
+    assert!(
+        (word_y - middle).abs() <= line,
+        "the word's row is in the middle of the view: {word_y:?} against {middle:?}"
+    );
 }
 
 #[gpui::test]

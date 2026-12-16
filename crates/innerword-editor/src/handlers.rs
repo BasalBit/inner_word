@@ -590,14 +590,13 @@ impl Editor {
         if !self.rich_text(cx) {
             return;
         }
-        // A table is never turned into another kind of block: with only
-        // tables under the selection the command travels on, so that
-        // whoever holds the editor can say why nothing changed.
-        let range = self.state.selection().range();
-        let document = self.state.document();
-        let only_tables = (range.start.block..=range.end.block)
-            .all(|index| document.block(index).is_some_and(|block| block.is_table()));
-        if only_tables {
+        // A table is never turned into another kind of block: when the
+        // blocks Turn Into would change are none but tables (the core's
+        // own targets: a void block beside the table, or a paragraph the
+        // selection only reaches the start of, changes nothing either), the
+        // command travels on, so that whoever holds the editor can say why
+        // nothing changed.
+        if self.state.turn_into_meets_only_tables() {
             cx.propagate();
             return;
         }

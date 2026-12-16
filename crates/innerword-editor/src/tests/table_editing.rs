@@ -28,8 +28,8 @@ use crate::{
     actions::{
         DeleteColumn, DeleteRow, DeleteTable, EqualColumnWidths, InsertColumnLeft,
         InsertColumnRight, InsertRowAbove, InsertRowBelow, InsertTable, NarrowColumn,
-        ParagraphAboveTable, ParagraphBelowTable, SelectTable, SetHeading1, ToggleBulletList,
-        ToggleHeaderRow, WidenColumn,
+        ParagraphAboveTable, ParagraphBelowTable, SelectTable, SetHeading1, SetHeading2,
+        ToggleBulletList, ToggleHeaderRow, WidenColumn,
     },
     input::MarkedText,
     layout::table::SHAPED_CELLS,
@@ -1374,6 +1374,7 @@ impl Render for Host {
             .on_action::<ParagraphBelowTable>(Self::seen("below", cx))
             .on_action::<InsertTable>(Self::seen("insert", cx))
             .on_action::<SetHeading1>(Self::seen("heading 1", cx))
+            .on_action::<SetHeading2>(Self::seen("heading 2", cx))
             .on_action::<ToggleBulletList>(Self::seen("bullets", cx))
             .child(self.editor.clone())
     }
@@ -1482,6 +1483,79 @@ fn a_table_command_outside_a_table_travels_on(cx: &mut TestAppContext) {
         assert!(blocks[1].is_table());
     });
     assert_eq!(*reached.borrow(), Vec::<&str>::new());
+    // A selection from a cell to the start of the paragraph below does not
+    // touch the paragraph: the core finds nothing to change, so the
+    // command goes on as with the caret in a cell.
+    let select = |editor: &Entity<Editor>, cx: &mut VisualTestContext, a: Position, z: Position| {
+        editor.update(cx, |editor, cx| {
+            editor.edit(|state| state.set_selection(Selection::new(a, z)), cx);
+        });
+    };
+    let cell = cell_of(&editor, cx, 1, 2, 0);
+    select(
+        &editor,
+        cx,
+        Position::new(1, cell.start + 1),
+        Position::new(2, 0),
+    );
+    let before = revision(cx);
+    cx.dispatch_action(SetHeading1);
+    cx.dispatch_action(ToggleBulletList);
+    assert_eq!(revision(cx), before);
+    assert_eq!(*reached.borrow(), ["heading 1", "bullets"]);
+    reached.borrow_mut().clear();
+    // A table and the divider right below it: a void block is never
+    // turned into anything either, so the command goes on.
+    let cell = cell_of(&editor, cx, 1, 2, 0);
+    put_caret(&editor, cx, Position::new(1, cell.start + 1));
+    editor.update(cx, |editor, cx| {
+        editor.edit(|state| state.insert_divider(), cx);
+    });
+    cx.run_until_parked();
+    editor.read_with(cx, |editor, _| {
+        let blocks = editor.document().blocks();
+        assert!(blocks[1].is_table());
+        assert_eq!(blocks[2].kind(), &BlockKind::Divider);
+    });
+    let cell = cell_of(&editor, cx, 1, 2, 0);
+    select(
+        &editor,
+        cx,
+        Position::new(1, cell.start + 1),
+        Position::new(2, 0),
+    );
+    let before = revision(cx);
+    cx.dispatch_action(SetHeading2);
+    assert_eq!(revision(cx), before);
+    assert_eq!(*reached.borrow(), ["heading 2"]);
+    reached.borrow_mut().clear();
+    // From the divider into the paragraph below it: the paragraph is
+    // touched, and it is the text's.
+    let after = editor.read_with(cx, |editor, _| editor.document().blocks().len() - 1);
+    select(
+        &editor,
+        cx,
+        Position::new(1, cell.start + 1),
+        Position::new(after, 2),
+    );
+    cx.dispatch_action(SetHeading2);
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.document().blocks()[after]
+            .kind()
+            .clone()),
+        BlockKind::heading(2)
+    );
+    assert_eq!(*reached.borrow(), Vec::<&str>::new());
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| {
+                state.undo();
+                state.undo();
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
 
     // In a table they are the table's, and go no further.
     reached.borrow_mut().clear();

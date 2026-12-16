@@ -1692,3 +1692,35 @@ fn a_replacement_ending_on_a_void_block_above_a_table_never_moves_text_into_it()
     assert_eq!(cells(&e, 1), owned(&[&["a1"]]));
     sound(&e);
 }
+
+#[test]
+fn turn_into_meets_only_tables_where_its_targets_are_none_but_tables() {
+    let mut e = ed(vec![
+        para("above"),
+        table(&[&["a", "b"]]),
+        Block::new(BlockKind::Divider),
+        para("below"),
+    ]);
+    // The caret in a cell.
+    e.set_caret(at(&e, 1, 0, 1, 0));
+    assert!(e.turn_into_meets_only_tables());
+    assert!(e.turn_into_targets().is_empty());
+    // A cell and the divider below: a void block is no target either.
+    e.set_selection(Selection::new(at(&e, 1, 0, 0, 1), p(2, 0)));
+    assert!(e.turn_into_meets_only_tables());
+    assert!(!e.set_block_kind(BlockKind::heading(1)));
+    // To the start of the paragraph below the divider: not touched.
+    e.set_selection(Selection::new(at(&e, 1, 0, 0, 1), p(3, 0)));
+    assert!(e.turn_into_meets_only_tables());
+    // Into it: it is a target, and the command is the text's.
+    e.set_selection(Selection::new(at(&e, 1, 0, 0, 1), p(3, 2)));
+    assert!(!e.turn_into_meets_only_tables());
+    assert_eq!(e.turn_into_targets(), [3]);
+    // From the paragraph above into the table.
+    e.set_selection(Selection::new(p(0, 1), at(&e, 1, 0, 0, 1)));
+    assert!(!e.turn_into_meets_only_tables());
+    // The caret on the divider alone: nothing to change, and no table.
+    e.set_caret(p(2, 0));
+    assert!(e.turn_into_targets().is_empty());
+    assert!(!e.turn_into_meets_only_tables());
+}

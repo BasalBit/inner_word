@@ -773,6 +773,13 @@ fn a_table_command_outside_a_table_says_what_it_needs(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(toasts(&workspace, cx), [A_TABLE_IS_NOT_TURNED_INTO]);
     clear_toasts(&workspace, cx);
+    // From a cell to the start of the paragraph below (shift-down from the
+    // last row), which the command does not touch: the same sentence.
+    select(&workspace, Selection::new(at, Position::new(3, 0)), cx);
+    choose_in_menu_bar("Format", "Heading 1", cx);
+    assert_eq!(toasts(&workspace, cx), [A_TABLE_IS_NOT_TURNED_INTO]);
+    clear_toasts(&workspace, cx);
+    caret_at(&workspace, at, cx);
     assert_eq!(
         kinds(&workspace, cx),
         ["heading", "paragraph", "table", "paragraph"]

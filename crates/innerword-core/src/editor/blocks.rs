@@ -95,6 +95,29 @@ impl EditorState {
             .collect()
     }
 
+    /// The blocks Turn Into ([`EditorState::set_block_kind`]) changes: every
+    /// block the selection touches ([`EditorState::touched_blocks`]) but a
+    /// void block and a table. Empty when it would change nothing.
+    pub fn turn_into_targets(&self) -> Vec<usize> {
+        self.touched_text_blocks()
+            .into_iter()
+            .filter(|&i| !self.doc.blocks[i].kind.is_table())
+            .collect()
+    }
+
+    /// Whether Turn Into meets a table and nothing else it could change:
+    /// no target ([`EditorState::turn_into_targets`]) and a table among the
+    /// touched blocks. Also with a void block touched beside the table, or
+    /// a selection that runs from a cell to the start of the paragraph
+    /// below (which it does not touch). Whoever holds the editor then says
+    /// why nothing changed.
+    pub fn turn_into_meets_only_tables(&self) -> bool {
+        self.turn_into_targets().is_empty()
+            && self
+                .touched_blocks()
+                .any(|i| self.doc.blocks[i].kind.is_table())
+    }
+
     /// Sets the kind of every touched (non-void) block. If they all already
     /// have that kind (same heading level), they become paragraphs instead,
     /// so shortcuts toggle. Converting several blocks to a code block merges
@@ -111,11 +134,7 @@ impl EditorState {
         }
         // A table is never turned into another kind: it has no say in
         // whether the others toggle.
-        let targets: Vec<usize> = self
-            .touched_text_blocks()
-            .into_iter()
-            .filter(|&i| !self.doc.blocks[i].kind.is_table())
-            .collect();
+        let targets = self.turn_into_targets();
         if targets.is_empty() {
             return false;
         }

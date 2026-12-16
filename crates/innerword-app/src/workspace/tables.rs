@@ -356,10 +356,8 @@ fn generated_table(rows: usize, columns: usize) -> Block {
 
 /// Whether every block under the editor's selection is a table.
 fn only_tables_selected(editor: &innerword_editor::Editor) -> bool {
-    let range = editor.selection().range();
-    let document = editor.document();
-    (range.start.block..=range.end.block)
-        .all(|index| document.block(index).is_some_and(|block| block.is_table()))
+    // The editor's own reason for letting Turn Into travel on.
+    editor.state().turn_into_meets_only_tables()
 }
 
 fn describe(table: &TableAtCaret) -> String {

@@ -30,6 +30,7 @@ pub fn paper() -> ThemeColors {
         desk: c(0xECE8E1),
         page: c(0xFFFFFF),
         hover: c(0xEEEAE3),
+        table_header: c(0xF2EEE7),
 
         ink: c(0x1F1C18),
         muted: c(0x6B645B),
@@ -87,6 +88,7 @@ pub fn night() -> ThemeColors {
         desk: c(0x131110),
         page: c(0x211F1B),
         hover: c(0x2B2824),
+        table_header: c(0x2A2723),
 
         ink: c(0xEBE5DB),
         muted: c(0xA49B8E),

@@ -20,21 +20,21 @@ names ("Working rules", "Saved names keep their old spelling").
 
 | Crate | Kind | Responsibility |
 |---|---|---|
-| `crates/innerword-core` | pure Rust | Document model (an image is a block of it: the id of stored bytes, a pixel size, a width, a description; never the bytes), headless editing engine (selection, commands, undo/redo), comments, input rules, search. No GPUI, no IO. |
-| `crates/innerword-store` | pure Rust | SQLite library: folders, documents, settings, full-text search. Where the library is (`paths.rs`, `data_dir`): `INNER_WORD_DATA_DIR`, else `~/Library/Application Support/Inner Word` (`DATA_DIR_NAME`), which the first use brings over from the old name `The Writer` (`OLD_DATA_DIR_NAME`): under the old folder's lock (`instance_lock::acquire_in_place`, which never creates the folder) a relative link is made under a name of its own (`MOVING_NAME`), swapped with the folder in one step (`renamex_np`, `RENAME_SWAP`), and the folder then renamed, so the old name is never missing (on a link that leads nowhere no older app or tool can make an empty folder); a move that stopped between the two is finished by the next look; a move that fails keeps the old folder and says why on stderr; a link `The Writer` -> `Inner Word` is the move's, any other link `The Writer` (one the user made) is the answer whether it leads anywhere now or not, so an unmounted drive fails to open as before and nothing is made. Does **not** depend on `innerword-core`; document content is an opaque JSON string, in which the store reads one token and nothing else: the id an image block names its bytes with (`"image":"<32 hex digits>"`, `Store::referenced_images`). The bytes of the images are in a **second file**, `images.db` beside `library.db` (made by the first image a library gets; `ImageFile` is that file by itself, for a thread of its own), stored once each under the hash of their bytes (`ImageId`) and deleted by nothing but the collector (`collect_unused_images`, `mark_unused_images`). **What a backup holds:** a daily backup (`backups/library-<ms>.db`, seven kept) is a copy of `library.db`, so it holds the documents only. The pictures have one copy, `backups/images.db`: brought up to date in the background, never before the window opens (`back_up_images`, a slice at a time; only pictures the copy does not have yet are copied; every run of the collector ends with it), read from when `images.db` does not have a picture (which is then written back), and a picture leaves it only when the collector deleted it and no kept backup names it. So a backup that is brought back finds its pictures in `images.db` or in the copy. **A damaged file is set aside, not believed**: an `images.db` or a copy that SQLite reads as damaged (`SQLITE_NOTADB`, `SQLITE_CORRUPT`) is moved aside as `images.db.damaged-<unix ms>` with its journal and made again from the other file (a read meanwhile answers "not there, ask the copy"; `images_moved_aside` lists what was set aside, and the app tells the writer of each once), and bytes whose hash is not their id are not trusted and are written again from the other file. A file of a newer version (`SchemaTooNew`) or an SQLite file that is not an images database (`NotALibrary`) is an error, and the file is left alone. **Pages**: a row of `documents` may be a page (`kind = 'page'`, `DocumentKind`, with the address it came from in `source_url`); its content is a manifest (`innerword_page::Manifest` as JSON), in which the store reads one more token, `"file":"<32 hex digits>"` (`Store::referenced_files`), and its files are in a second table `files` of `images.db` (`FileId`, `put_file`, `file_bytes`, `ImageFile::put_file`), covered by the copy among the backups, the damaged-file handling and the collector as pictures are. `create_page` / `save_page` refuse a manifest that names a file `images.db` does not have (`FilesMissing`), writing nothing. **Whiteboards**: a row may be a whiteboard (`kind = 'board'`; `DocumentKind::reference_prefix` and `noun` say `doc`/`page`/`board` and document/page/whiteboard, so no crate writes its own); its content is the stored scene (`innerword_board::Scene::to_stored`), in which the store reads the page's token `"file"` too, its pictures in `files`. `create_board` / `save_board` (`BoardContent`: the scene, the file ids it names, its text and counts; no title, so an autosave never puts back a title a rename changed) save **compare-and-swap** (`expect: Option<ContentStamp>`, the first 16 bytes of the SHA-256 of the row's content; `StoreError::Stale` writes nothing), refuse a file id that neither the row nor any of its versions named and `images.db` does not have (`FilesMissing`; one they named is kept even when its bytes are gone), and answer the new stamp (`BoardSaved`); `boards()` lists them. Every save is "anything but my kind" (`WrongKind { id, kind, saving }`: `save_document`, `save_page`, `save_board`). `library.db` is at schema 4 since a library may hold pages (3: documents may hold images), and at **schema 5 once it holds a whiteboard**: the step is taken lazily, in the transaction of the first `create_board` (`OPEN_SCHEMA_VERSION` 4, `SCHEMA_VERSION` 5), so a library nobody made a whiteboard in stays readable by 0.10; `images.db` at its schema 2 (the `files` table): a version that does not know them refuses the library. |
+| `crates/innerword-core` | pure Rust | Document model (an image is a block of it: the id of stored bytes, a pixel size, a width, a description; never the bytes; a table is one block too, its cells in its text between two separators, `src/table.rs`: "Tables"), headless editing engine (selection, commands, undo/redo), comments, input rules, search. No GPUI, no IO. |
+| `crates/innerword-store` | pure Rust | SQLite library: folders, documents, settings, full-text search. Where the library is (`paths.rs`, `data_dir`): `INNER_WORD_DATA_DIR`, else `~/Library/Application Support/Inner Word` (`DATA_DIR_NAME`), which the first use brings over from the old name `The Writer` (`OLD_DATA_DIR_NAME`): under the old folder's lock (`instance_lock::acquire_in_place`, which never creates the folder) a relative link is made under a name of its own (`MOVING_NAME`), swapped with the folder in one step (`renamex_np`, `RENAME_SWAP`), and the folder then renamed, so the old name is never missing (on a link that leads nowhere no older app or tool can make an empty folder); a move that stopped between the two is finished by the next look; a move that fails keeps the old folder and says why on stderr; a link `The Writer` -> `Inner Word` is the move's, any other link `The Writer` (one the user made) is the answer whether it leads anywhere now or not, so an unmounted drive fails to open as before and nothing is made. Does **not** depend on `innerword-core`; document content is an opaque JSON string, in which the store reads one token and nothing else: the id an image block names its bytes with (`"image":"<32 hex digits>"`, `Store::referenced_images`). The bytes of the images are in a **second file**, `images.db` beside `library.db` (made by the first image a library gets; `ImageFile` is that file by itself, for a thread of its own), stored once each under the hash of their bytes (`ImageId`) and deleted by nothing but the collector (`collect_unused_images`, `mark_unused_images`). **What a backup holds:** a daily backup (`backups/library-<ms>.db`, seven kept) is a copy of `library.db`, so it holds the documents only. The pictures have one copy, `backups/images.db`: brought up to date in the background, never before the window opens (`back_up_images`, a slice at a time; only pictures the copy does not have yet are copied; every run of the collector ends with it), read from when `images.db` does not have a picture (which is then written back), and a picture leaves it only when the collector deleted it and no kept backup names it. So a backup that is brought back finds its pictures in `images.db` or in the copy. **A damaged file is set aside, not believed**: an `images.db` or a copy that SQLite reads as damaged (`SQLITE_NOTADB`, `SQLITE_CORRUPT`) is moved aside as `images.db.damaged-<unix ms>` with its journal and made again from the other file (a read meanwhile answers "not there, ask the copy"; `images_moved_aside` lists what was set aside, and the app tells the writer of each once), and bytes whose hash is not their id are not trusted and are written again from the other file. A file of a newer version (`SchemaTooNew`) or an SQLite file that is not an images database (`NotALibrary`) is an error, and the file is left alone. **Pages**: a row of `documents` may be a page (`kind = 'page'`, `DocumentKind`, with the address it came from in `source_url`); its content is a manifest (`innerword_page::Manifest` as JSON), in which the store reads one more token, `"file":"<32 hex digits>"` (`Store::referenced_files`), and its files are in a second table `files` of `images.db` (`FileId`, `put_file`, `file_bytes`, `ImageFile::put_file`), covered by the copy among the backups, the damaged-file handling and the collector as pictures are. `create_page` / `save_page` refuse a manifest that names a file `images.db` does not have (`FilesMissing`), writing nothing. **Whiteboards**: a row may be a whiteboard (`kind = 'board'`; `DocumentKind::reference_prefix` and `noun` say `doc`/`page`/`board` and document/page/whiteboard, so no crate writes its own); its content is the stored scene (`innerword_board::Scene::to_stored`), in which the store reads the page's token `"file"` too, its pictures in `files`. `create_board` / `save_board` (`BoardContent`: the scene, the file ids it names, its text and counts; no title, so an autosave never puts back a title a rename changed) save **compare-and-swap** (`expect: Option<ContentStamp>`, the first 16 bytes of the SHA-256 of the row's content; `StoreError::Stale` writes nothing), refuse a file id that neither the row nor any of its versions named and `images.db` does not have (`FilesMissing`; one they named is kept even when its bytes are gone), and answer the new stamp (`BoardSaved`); `boards()` lists them. Every save is "anything but my kind" (`WrongKind { id, kind, saving }`: `save_document`, `save_page`, `save_board`). `library.db` is at schema 4 since a library may hold pages (3: documents may hold images), and at **schema 5 once it holds a whiteboard**: the step is taken lazily, in the transaction of the first `create_board` (`OPEN_SCHEMA_VERSION` 4, `SCHEMA_VERSION` 5), so a library nobody made a whiteboard in stays readable by 0.10; and at **schema 6 once a document of it holds a table**, taken the same way in the transaction of the first `create_document` or `save_document` whose content has the token `"type":"table"` (`schema::content_holds_a_table`, `TABLE_SCHEMA_VERSION`, `take_steps_up_to`; `SCHEMA_VERSION` 6), so 0.12 refuses only a library with a table; `images.db` at its schema 2 (the `files` table): a version that does not know them refuses the library. |
 | `crates/innerword-image` | pure Rust | Image files: bytes as they come (a file, the clipboard, a drop, a path an agent names) to bytes as the library stores them (`prepare`, on ImageIO): a PNG, a JPEG or a GIF, upright, at most 4096 pixels on the long edge and 16 MB, without a GPS position. A file that already is that is stored as it came, byte for byte; HEIC, TIFF, BMP, WebP and AVIF are converted; an SVG, a PDF and what is no image are refused with a sentence (`PrepareError::sentence`). `fixtures` makes small picture files for the tests of every crate, so no binary file is in the repository. |
 | `crates/innerword-page` | pure Rust | The bundler of pages: an input (one `.html` file with the local files it names, its folder never walked; or a folder, taken whole) to the files a page is served from (`read_input`, `bundle`): every reference found by a small tokenizer of HTML, SVG, CSS and JS, every piece on the web fetched once through a `Fetcher` (`CurlFetcher`: `/usr/bin/curl`, public addresses only, every redirect followed and checked by the fetcher; `CachingFetcher`, `KnownPieces` for pieces the caller has, `MapFetcher` for tests) and stored under `_external/<host>/…`, the references rewritten to relative paths. The check as data (`CheckRequest`, `CheckReport`; `static_check`, the fake check of tests), the verdict (`prepare`: whole, or `PageError::Incomplete` naming every problem), the manifest, the folder export (`write_folder`), the normal form of a source address, the limits (`limits`: 32 MB a file, 64 MB a page, 2,000 files, 500 pieces from the web, 101 HTML files). No Objective-C, no GPUI, no network in its tests (a server on 127.0.0.1). |
 | `crates/innerword-board` | pure Rust | A whiteboard's scene in Rust, the one place that reads and writes it: the stored form and the form the view posts (`Scene::from_stored`, `from_view`, `to_stored`; every element and field kept, unknown ones too; deleted elements and `iframe`, `embeddable`, `magicframe` left out), its text in reading order (what the library indexes), its listing for agents, the assistant and the version history (`Scene::listing`), its summary, bounds and PDF size (`pdf_size`, of `pdf_bounds`: the frames with their names and the elements in no frame, a frame clipping its children); agents' skeletons made into Excalidraw 0.18.1's elements (`add`; text measured with the bundled fonts' advance widths, `metrics`, close and not exact: Excalidraw measures again at every load), changes by id (`update`), removals (`remove`), every id, seed and nonce derived from the input (`HashedMaking`, never random); the delta between two stored scenes (`Scene::delta_from`, what the view's `adopt` takes) and the merge by the base rule (`merge`); the shape library as the library keeps it (`ShapeLibrary`); `sniff_svg`, `well_formed_json`, `export_dir` (what the tool hands its PDF child); the limits (`limits`: 16 MB of scene, 20,000 elements, 20,000 characters a text, 2,000 elements a request for agents; 256 MB for the writer's own scene); an answer's drawing (`Drawing`: `add`, `update`, `remove` in the agents' formats, read with `Drawing::from_json`; `draw`, whole or not at all, ids that are gone, ids renamed, a drawing that stands on its own placed free and in view, `place`) and the rule agents and the assistant's drawings share, that a change which sets what an element already has changes nothing (`changes_that_change`). Depends on nothing of ours. |
 | `crates/innerword-board-web` | pure Rust, and the JavaScript of the bundle | Everything of Excalidraw: its sources and build (`web/`: `package.json` with exact versions, the lockfile, `build.mjs`, the glue in `src/glue/`, `UPGRADING.md`), the built folder **committed** (`dist/`: `index.html`, `export.html`, `assets/`, `fonts/`, `font-metrics.json`, `MANIFEST.json`, `BUILD-INFO.json`, `NOTICES.txt`; `-diff -text` in `.gitattributes`), and a small Rust library: where the bundle is (`Assets::find`: `Contents/Resources/Whiteboard` from an app bundle, else this crate's `dist/`; a build with `INNER_WORD_BUNDLED` set compiles no other path in), the files it serves by its manifest, the bridge's messages (`bridge`), the calls into the page (`calls`), the keys Excalidraw acts on (`keys::WHITEBOARD_KEYS`). Depends on nothing of ours; no cargo build and no test needs node or the network. |
 | `crates/innerword-web` | Rust without GPUI (WebKit, AppKit) | Everything that talks to WebKit: the view of an open page (`WebPage`, a `WKWebView` subclass above GPUI's view, served by a scheme handler `innerword-page://` from a `PageSource` with ranges and a CSP on every answer, a content rule list that blocks the network, WebRTC and media devices off, a link opened only by the reader; its callbacks go to the owner's `PageEvents`, which only post), the offscreen check (`check`, `check_blocking`: every HTML file loaded with the network blocked, every blocked request named, the text read with what is not shown), the PDF of a page (`print_offscreen`, `print_blocking`, `WebPage::print_to_pdf`), `available()` (macOS 12.3 and every class and selector it sends, the private switches of WebRTC among them). A whiteboard's view is a page's view with `ViewExtras` (`WebPage::new_with`): one script message handler (`Bridge`, `innerwordBoard`: the main frame of the view's own origin only, a string under a size cap, `PageEvents::message`, counted in `ViewStats`), no navigation after the first load (`one_document`; no `alert` toast), its own policy (`BOARD_CONTENT_SECURITY_POLICY`: no inline script, no eval; the export page's adds WebAssembly, `board_export_policy()` choosing `'wasm-unsafe-eval'` or, on a WebKit before 614, `'unsafe-eval'`), and no subframe at all (every subframe navigation of a view with the bridge is cancelled: the policy alone lets a `srcdoc` frame run a script of the view's own origin); calls into the page (`call_async`, `callAsyncJavaScript` in the page world), a view out of sight and still drawn (`park`), one script offscreen and its PDF (`run_script`, `run_script_blocking`: a whiteboard's export page). A page's view has no bridge. Builds and tests in `target-pure`; `tests/webkit.rs` is a program of its own (`harness = false`), with the real bundle's cases and the converter's cross-check (`innerword_board::add` against Excalidraw's own). |
 | `crates/innerword-print` | Rust without GPUI (CoreGraphics, CoreText, PDFKit, AppKit) | Printing, after the layout: what a printed page is as data (`Page`: rectangles, strokes, rows of text with the place of every glyph, single-line labels, pictures; points from the top left corner), the PDF writer (`PdfWriter`: CoreText's glyphs at the places the editor's layout names, in the fonts the layout asked for, found the way GPUI finds them and never by a PostScript name; `Report::rows_off` counts the rows whose glyphs CoreText spaces otherwise than the layout, pair of clusters by pair inside the row, which is how a wrong face shows), a PDF reader for tests and for looking (`PdfFile`: page count, page sizes, the text of a page, where a word stands, a page as pixels or as a PNG), and the macOS print operation (`run_sheet`: the print panel as a sheet on a window; `run_save_job`: the same operation into a file, no panel and no printer; `check_selectors`: every class and selector the two send, asked of the runtime; `PrintRequest::paper` and `Scaling::{Actual, DownToFit}`: a whiteboard's page put on the user's paper, turned and scaled down to fit). `PdfWriter::add_pdf_page` draws a page of another PDF in as a page of its own (`CGContextDrawPDFPage`: paths, text and its fonts, pictures kept), which is how a folder's PDF holds its whiteboards. Builds and tests in `target/` although it has no GPUI ("Working rules"). |
-| `crates/innerword-export` | pure Rust | Markdown, DOCX and plain-text exporters over `innerword-core`, and the Markdown importer (Markdown text to a document or a fragment). Pictures come from whoever exports (`ImageSource`, `ExportSource::with_images`): a DOCX embeds them, Markdown names them `![description](image:<id>)` or, for a file, links picture files that are returned beside the text (`export_package`, `MarkdownImages::Files`), plain text has the description. The importer asks an `ImageResolver` which stored image each image of the Markdown is; `KnownImages` answers for the images a document already holds, with their width and alignment. |
+| `crates/innerword-export` | pure Rust | Markdown, DOCX and plain-text exporters over `innerword-core`, and the Markdown importer (Markdown text to a document or a fragment). Pictures come from whoever exports (`ImageSource`, `ExportSource::with_images`): a DOCX embeds them, Markdown names them `![description](image:<id>)` or, for a file, links picture files that are returned beside the text (`export_package`, `MarkdownImages::Files`), plain text has the description. A table is a GitHub table in Markdown (both ways; widths are dropped when written and equal when read), a Word table in a DOCX with its widths and its header row repeated on every page (`w:tblHeader`), and tab-separated rows in plain text. The importer asks an `ImageResolver` which stored image each image of the Markdown is; `KnownImages` answers for the images a document already holds, with their width and alignment. |
 | `crates/innerword-vim` | pure Rust | Vim emulation engine over `innerword-core`'s editing engine plus a small visual-layout trait. |
 | `crates/innerword-ui` | GPUI | Theme tokens (light/dark) and shared widgets (text field, picker, modal, context menu, tooltip, toasts, key hints, icons). |
-| `crates/innerword-editor` | GPUI | The rich text editor: `Editor` entity, custom element, layout (flow + page view), the zoom of the view, input, the print pass (`Editor::print_pass`, `src/print.rs`: the document as page view lays it out, whatever the window shows, handed out in slices as `innerword_print::Page`s; `PrintPass::new` is the same pass over a document no editor shows, `PrintPass::number_pages_from` numbers on from the documents before it in one PDF), images (`src/images.rs`: the picture of an image block decoded in the background at the size it is drawn, the outline and handles of the selected one, resize and move with the pointer, insert, paste, copy and drop; the bytes come through the `ImageProvider` an editor is given, `FakeImages` in tests), and the seams the crates below plug into. No crate draws a GPUI path (`paint_path` makes the window hold a texture its own size and a 4x MSAA copy until the next resize, about 400 MB on a large Retina window): the tick of a to-do is a sprite (`src/tick.rs`). A caret, the editor's or a text field's, blinks only in the active window (`docs/gpui-notes.md`). |
-| `crates/innerword-editor-tools` | GPUI | Contextual editor overlays: format menu, insert menu, link popover, font picker, find and replace, the context menu of the text and of an image, the popover for an image's description, the floating format bar over a mouse selection. |
+| `crates/innerword-editor` | GPUI | The rich text editor: `Editor` entity, custom element, layout (flow + page view), the zoom of the view, input, the print pass (`Editor::print_pass`, `src/print.rs`: the document as page view lays it out, whatever the window shows, handed out in slices as `innerword_print::Page`s; `PrintPass::new` is the same pass over a document no editor shows, `PrintPass::number_pages_from` numbers on from the documents before it in one PDF), images (`src/images.rs`: the picture of an image block decoded in the background at the size it is drawn, the outline and handles of the selected one, resize and move with the pointer, insert, paste, copy and drop; the bytes come through the `ImageProvider` an editor is given, `FakeImages` in tests), tables (`src/tables.rs`: the caret's table, `Editor::table_at_caret`, the fifteen commands, the drag of a column's border; `src/layout/table.rs`: a cell shaped on its own at its column's width, unchanged cells not shaped again; `layout/pages.rs`: a row moved to the next sheet whole, the header row drawn again at the top of every later sheet), and the seams the crates below plug into. No crate draws a GPUI path (`paint_path` makes the window hold a texture its own size and a 4x MSAA copy until the next resize, about 400 MB on a large Retina window): the tick of a to-do is a sprite (`src/tick.rs`). A caret, the editor's or a text field's, blinks only in the active window (`docs/gpui-notes.md`). |
+| `crates/innerword-editor-tools` | GPUI | Contextual editor overlays: format menu, insert menu, link popover, font picker, find and replace, the context menu of the text and of an image, the popover for an image's description, the floating format bar over a mouse selection; for tables the insert menu's row Table (no insert menu in a cell), the Table section of the format menu, the Table submenu of the text menu and the format bar's table menu over cells. |
 | `crates/innerword-vim-mode` | GPUI | Glue that attaches the `innerword-vim` engine to an `Editor` (key interception, caret style, command line, status). |
-| `crates/innerword-comments` | GPUI | Comments panel: threads, composer, replies, resolve, navigation. |
+| `crates/innerword-comments` | GPUI | Comments panel: threads, composer, replies, resolve, navigation. A comment over cells of a table quotes and anchors only the covered cells, each piece followed through edits; none is offered over cells without text. |
 | `crates/innerword-spell` | GPUI | Spell checking: the spell service behind a trait (the macOS system checker `NSSpellChecker`, and a fake built from word lists for the tests of every crate) and the `SpellChecker` entity that attaches to an `Editor` and keeps its spelling marks current (what is on screen first, the rest in slices while idle, one paragraph per edit), with the rows for the context menu, the actions and the queries the Vim keys need. |
 | `crates/innerword-library` | GPUI | `Library` model (the single owner of the store, emits change events; `Library::change_outside` is the one way for code that works on the store itself, the app carrying out an agent's request, to make a change and have the same events emitted; `put_image` and `touch_image` store and keep the bytes of images and tell nobody; `create_page`, `save_page` and `put_file` for pages; `create_board` and `save_board`, compare-and-swap, for whiteboards) and the library sidebar panel (rows, the trash and the drag ghost carry the item's `DocumentKind`: a page's row has a globe, a whiteboard's its own icon, `item_icon`; the toast of a folder trashed or duplicated counts what it holds by kind, "1 page", "2 whiteboards", "3 items" when mixed, `rows::items_in`; files dropped on the panel are `LibraryPanelEvent::DropPaths` with the folder under them; New Whiteboard in the library's menu, its + menu and a folder row's, named in place, once the app gave it the scene of an empty one, `set_new_board_content`; `NewBoard`, `new_board_command` and `TREE_KEY_CONTEXT` for its row in the list of shortcuts). |
 | `crates/innerword-keymap` | pure Rust | The keyboard shortcuts as data: keystroke text in one normal form (a key bound in two spellings is one key), the defaults in order, the user's changes as the one stored value, the keymap to install in an order that keeps precedence, guard rails and conflicts as a typed verdict about the rows the app lists (two rows under one place name are in one place; the commands of a part of the app that is not shown hold no key), the shortcuts file (export, and an import plan that says what is wrong with a key it cannot read). |
@@ -43,7 +43,7 @@ names ("Working rules", "Saved names keep their old spelling").
 | `crates/innerword-assistant` | pure Rust | The engine of the assistant: the interface to a terminal agent (`Backend`, nothing in it assumes Claude), the Claude Code backend, the fake backend for the tests of every crate, the conversation model (`Transcript`, `ChatSession`), context assembly (`OpenKind::Text`, `Page`, `Board`), the drawings of answers (`drawing`: the fenced `whiteboard` block found and read with `innerword_board::Drawing`, `DrawingTarget`, the line the chat shows in its place), the system prompts (by the open item's `DrawingTarget`), the library's MCP server as read-only tools. |
 | `crates/innerword-assistant-ui` | GPUI | The assistant as it is seen: the shared chat components (message list with streamed, formatted answers, composer, model and effort pickers, the answer actions (Insert at Caret, Replace Selection, Copy, Draw), notices) and the side chat panel (`AssistantPanel`). |
 | `crates/innerword-assistant-quick` | GPUI | The quick chat: a popover at the selection or the caret (`QuickChat`), what it captures and what it does to the text (an answer that names an image of the document brings it back; no answer reads a file). |
-| `crates/innerword-agent` | pure Rust | The command layer for agents: a typed API for every operation on the library (read, create, edit, images, comments, history, export, trash) over `innerword-store`, `innerword-core`, `innerword-export` and `innerword-image`, with the app-is-open rule and the safety net (a version before every change) inside it. An image file an agent names is read and made into what the library stores in the process that was asked, and travels with the request. Pages too: `add_page` is prepared (read, fetched, checked by a `PageChecker`) by whoever asks, and added, updated by its address (a version kept first), confirmed unchanged or left in the trash; `pages`, and a page's branch of every read, of the versions and of export (a folder, the original, text, a PDF); exit codes 14 (`page_incomplete`) and 15 (`wrong_kind`). Whiteboards: `create_board`, `add_to_board`, `update_board`, `remove_from_board` (skeletons and changes made into elements by `innerword-board`, a version kept first; a picture file an `image` skeleton names read and made where asked, stored before the scene names it), `boards`, and a whiteboard's branch of every read (its listing of elements), of the versions and of export (a PDF only, `PageChecker::print_board`, a child `innerword __board-pdf`); 15 for a text operation on a whiteboard and the reverse, 3 for an element it does not have, 9 for the PDF of an empty one. The live channel is at protocol 4. |
+| `crates/innerword-agent` | pure Rust | The command layer for agents: a typed API for every operation on the library (read, create, edit, images, comments, history, export, trash) over `innerword-store`, `innerword-core`, `innerword-export` and `innerword-image`, with the app-is-open rule and the safety net (a version before every change) inside it. An image file an agent names is read and made into what the library stores in the process that was asked, and travels with the request. Pages too: `add_page` is prepared (read, fetched, checked by a `PageChecker`) by whoever asks, and added, updated by its address (a version kept first), confirmed unchanged or left in the trash; `pages`, and a page's branch of every read, of the versions and of export (a folder, the original, text, a PDF); exit codes 14 (`page_incomplete`) and 15 (`wrong_kind`). Whiteboards: `create_board`, `add_to_board`, `update_board`, `remove_from_board` (skeletons and changes made into elements by `innerword-board`, a version kept first; a picture file an `image` skeleton names read and made where asked, stored before the scene names it), `boards`, and a whiteboard's branch of every read (its listing of elements), of the versions and of export (a PDF only, `PageChecker::print_board`, a child `innerword __board-pdf`); 15 for a text operation on a whiteboard and the reverse, 3 for an element it does not have, 9 for the PDF of an empty one. Tables are GitHub tables in the Markdown an agent reads and writes: `edit` stays within one cell (a text across cells, into or out of a table is refused, exit code 2, and `find` marks such a place), a whole table given as Markdown changes its shape, and a rewrite edits a table cell by cell and keeps its widths while its columns stay. The live channel is at protocol 5. |
 | `crates/innerword-mcp` | pure Rust | The MCP protocol layer: a stdio server that only has tools, over a line stream (41 tools, 12 of them read-only; `add_image`, `add_page`, one page a call, and the four of whiteboards, `create_board`, `add_to_board`, `update_board`, `remove_from_board`, are among those that change the library, `list_pages` and `list_boards` are hidden behind `innerword pages` and `innerword boards`, and no tool returns a picture). |
 | `crates/innerword-cli` | pure Rust bin `innerword` | The command line tool for agents and scripts (`innerword image add`, `innerword images`, `innerword page add` with `--list`, `innerword pages`, `innerword board new|add|update|remove`, `innerword boards` among its commands), and `innerword mcp`, the MCP server. WebKit never runs in its process: `innerword __page-check <dir>`, `innerword __page-pdf <dir> <out>` and `innerword __board-pdf <dir> <out>` are its children (`src/page_check.rs`, `src/board_pdf.rs`, not in the help). Ships inside the app bundle at `Contents/MacOS/innerword`. |
 | `crates/innerword-agent-setup` | pure Rust | What is known about the agents on a Mac: how each is detected, where its skills live, how an MCP server is added to it; the text of the skill; installing and removing it. Used by the tool (`innerword agents ...`) and by the app (the Agents panel). |
@@ -129,7 +129,7 @@ INNER_WORD_AUTOMATION="wait:1200; keys:cmd-n; type:Hello; state; screenshot:/som
 ```
 
 Steps: `wait:<ms>`, `keys:<keystrokes>` (the key `;` is written `\;`: `keys:cmd-\;`), `type:<text>`, `action:<name>`, `menu:<name>` (opens
-a menu of the workspace at its control: `title`, `save`, `statistics`, `page`, `limit`, `zoom`),
+a menu of the workspace at its control: `title`, `save`, `statistics`, `page`, `limit`, `zoom`, `table`),
 `choose:<label>` (chooses that item of the open context menu, as a click would),
 `menukey:<title>` (prints the key the native menu bar has beside that item, read from
 AppKit's own menu: `menukey:Bold`),
@@ -151,7 +151,9 @@ pages, 595.28 x 841.89 pt, 18 rows, 0 rows off, 0 images, fonts: …, made in 0.
 fails with why nothing was written; 60 s unless given), `image:<path>` (inserts the image file at the caret as Insert > Image… does once
 the file is chosen, waits until it is stored and in the text and says `image: inserted <id>
 1600x1067 at block 3`, or the sentence for a file that cannot be used) and `image:select:<n>`
-(puts the caret on the n-th image, from 1; see "Images"), `page:make:<folder>[|<entry>]`
+(puts the caret on the n-th image, from 1; see "Images"), `table:<rows>x<columns>`,
+`table:cell:<row>,<column>` and `table:widths:<w1>,<w2>,…` / `table:widths:equal` (see
+"Tables"), `page:make:<folder>[|<entry>]`
 (stores a folder that is offline already as a page, as it is: QA only), `page:import:<path>`
 (adds a file or folder as File > Import Page… does once it is chosen, waits until it is done
 and says `page: added page:12 “Orbitarium” 31 files 1.0 MB` or `page: not added: <the
@@ -166,7 +168,8 @@ the zoom of the view (`zoom=[page 177% fit-width life=177%]`), printing (`print=
 `export=[preparing 40%]`, `export=[writing]`), images (`images=3`, and with the caret on one
 `image=[block=2 width=50% natural=1600x1067@144 align=center ready alt="..."]`: the block
 from 0, the width as a share of the text column, pixels and pixels per inch, and `ready`,
-`loading`, `missing` or `broken` for its picture), the open page (`web=[id=12 state=loaded
+`loading`, `missing` or `broken` for its picture), the caret's table (`table=[row=2/5
+column=1/3 covered=none header=on widths=equal]` or `table=[none]`), the open page (`web=[id=12 state=loaded
 zoom=100% overlay=none|holes:N|dimmed:N|covered:N focus=page|find|elsewhere responder=web|gpui
 find="q":found missing=0]` or `web=[none]`; `dimmed` under a modal, `covered` under a context
 menu, N the holes), the open whiteboard (`board=[id=12 state=loaded
@@ -340,6 +343,13 @@ theme, a crash, print, export, its versions, and adding pages (Import Page…, d
 sidebar, a page and the text, a refusal and Show Why, Cancel while a fetch is held, the
 note, files that were lost, no engine); agents' pages are in `live.rs`, the side chat over a
 page in `assistant.rs`, the library's menus in `context_menus.rs`;
+`tests/suite/tables.rs` holds tables in the assembled app: the ways a table comes in,
+every command of a table from the palette, the menu bar and the text's menu with the
+pointer, what a command says outside a table, the status bar's item and its counts, a
+relaunch with widths, the exports (the PDF against Print's, the header on every later
+page), Select All and Delete, the version history, the scripted steps (an agent's table is
+in `live.rs`, the assistant's answers in a table in `assistant.rs`, `mod tables`, the
+counts of the list of shortcuts in `keybindings.rs`);
 `tests/suite/boards.rs` holds whiteboards in the assembled app on the fake page engine:
 saving and its compare-and-swap, the page asked at every way of closing and quitting, a
 failed adopt, pictures, the recovery copy, the keys and the menu bar without the
@@ -767,14 +777,16 @@ open" below).
     lock file names a channel, at once and without trying the lock; otherwise it takes the
     lock and writes. `live::execute` runs the same function on the store the app hands in.
     One request and one answer per connection, each one line of JSON with a version
-    (`{"version":4,"wait_ms":10000,"op":"edit","request":{...}}`); the answer is the
+    (`{"version":5,"wait_ms":10000,"op":"edit","request":{...}}`); the answer is the
     result as the direct write gives it, the error as it was (`WireError`), or a
-    `Refusal`. **The protocol is version 4** (`live::PROTOCOL_VERSION`): version 2 since
+    `Refusal`. **The protocol is version 5** (`live::PROTOCOL_VERSION`): version 2 since
     requests bring image files with them ("Images" below), version 3 since an `add_page`
     brings the files of a page ("Pages"), version 4 since whiteboards (four operations a
     version 3 app does not know, the kind in `Detail::WrongKind`, and the pictures a
     whiteboard's request carries, stored by the listener before the request is queued, as
-    a page's files are). A request reads past a field it does not know,
+    a page's files are), version 5 since tables (an app of version 4 would read a table
+    in an agent's Markdown and write it into a library it cannot take to schema 6). A
+    request reads past a field it does not know,
     so an app of version 1 (0.6.0) would have taken a request with a picture, kept the
     image as a link and answered "done"; with the number changed the two versions refuse
     each other whole, a `flush` included (`Refusal::Protocol`: exit code 5 with the
@@ -1155,6 +1167,19 @@ break (shift-enter); a code block is one block with multi-line text. Font *famil
 font *size* is per block (GPUI shapes a line at a single size). Comment threads are anchored
 to text through span attributes so they move with edits.
 
+A table is **one block** (`BlockKind::Table`, a `Table`: each column's alignment, the
+column widths when the writer set them, in thousandths of the column of text summing to
+1000, and whether the first row is a header row). Its text holds every cell in reading
+order, the cells of a row separated by U+001F and the rows by U+001E
+(`innerword_core::table::CELL_END`, `ROW_END`); the formatting and comment anchors of the
+cells are the block's runs, and a `\n` in a cell is a line break in it. Every invariant of
+a table is an invariant of one block. Read as one string anywhere (search, agents, plain
+text, the clipboard's text) it is a tab between cells, a line break between rows and a
+space for a line break in a cell, as many bytes as its text. On disk the separators never
+appear: a table is `{"type":"table","header":true,"columns":[{"width":600},{"width":400,
+"align":"right"}],"rows":[[{"text","runs"}, ...], ...]}`, and a document that holds one is written as format version 3
+(`innerword_core::serial`, `FORMAT_VERSION`).
+
 A divider, a page break and an image are *void* blocks: no text, one caret position. An
 image block (`BlockKind::Image`, an `Image`) holds the id of its stored bytes (`ImageId`:
 the first 16 bytes of their SHA-256, 32 hex digits; `innerword-core` never sees the bytes), their
@@ -1193,7 +1218,12 @@ document, or of the open page as WebKit prints it; see "Printing"),
 and the seven commands of an image (see "Images"): "Image" (Insert > Image…, the open panel),
 "Image width 25 %", "50 %", "75 %" and "100 %", "Image original size" and "Image
 description". The four widths, the original size and the description need a selected image
-and say so in a toast without one. The six commands of pages (see "Pages"): "Import page…"
+and say so in a toast without one. The fifteen commands of tables (see "Tables"), all
+without a key, "In the text": "Insert table", "Insert row above", "Insert row below",
+"Insert column left", "Insert column right", "Delete row", "Delete column", "Delete
+table", "Header row", "Wider column", "Narrower column", "Equal column widths", "Select
+table", "Paragraph above table" and "Paragraph below table"; outside a table the
+fourteen but the first say "Put the caret in a table first." in a toast. The six commands of pages (see "Pages"): "Import page…"
 (File > Import Page…, the open panel, files and folders; only with a page engine), "Cancel
 adding pages", "Show the report of the pages added last" (the summary's Show Why), "Reload
 page", "Copy page address" and "Open page address in browser" (a page with an address). On
@@ -1295,11 +1325,11 @@ Editor:
 | `cmd-opt-0`, `cmd-opt-1` … `cmd-opt-6` | Paragraph, heading 1–6 |
 | `cmd-shift-7` / `cmd-shift-8` / `cmd-shift-9` | Numbered list / bullet list / todo list |
 | `cmd-'` / `cmd-shift-'` | Quote / code block |
-| `tab` / `shift-tab`, `cmd-]` / `cmd-[` | Indent / outdent |
-| `alt-up` / `alt-down` | Move block up / down |
-| `shift-enter` / `cmd-enter` | Soft line break / page break |
+| `tab` / `shift-tab`, `cmd-]` / `cmd-[` | Indent / outdent; in a table, `tab` / `shift-tab` go to the next / previous cell (`tab` in the last cell adds a row): "Indent or next cell", "Outdent or previous cell" |
+| `alt-up` / `alt-down` | Move block up / down; in a table, the rows of the selection ("Move block or rows up" / "down") |
+| `shift-enter` / `cmd-enter` | Soft line break / page break; in a table, `enter` and `shift-enter` are a line break in the cell and `cmd-enter` makes a paragraph below the table ("Page break or paragraph below table") |
 | `cmd-shift-enter` | Toggle todo checked |
-| `cmd-shift-l` `cmd-shift-e` `cmd-shift-r` `cmd-shift-j` | Align left, centre, right, justify |
+| `cmd-shift-l` `cmd-shift-e` `cmd-shift-r` `cmd-shift-j` | Align left, centre, right, justify; in a table, align the columns of the selection (left, centre, right; a table has no justify) |
 | `cmd-shift-.` / `cmd-shift-,` | Larger / smaller text; on a selected image, a larger / smaller image ("Larger text or image", "Smaller text or image" in the palette and the list) |
 | `cmd-t` | Font picker |
 | `cmd-.` | Contextual format menu |
@@ -1474,8 +1504,14 @@ document"). Three crates: `innerword-keymap` knows what a change is,
   one row** (`tests/suite/keybindings.rs`,
   `every_key_of_the_keymap_is_a_row_and_an_entry_of_the_file`): a namespace of actions that
   is bound and not in `KEY_GROUPS` fails that test. With every part of the app shown the
-  list has 443 rows and the shortcuts file 425 entries, one for each key context of a
-  command; without the assistant 412 rows, and the same 425 entries. The assistant's
+  list has 458 rows and the shortcuts file 440 entries, one for each key context of a
+  command; without the assistant 427 rows, and the same 440 entries (counted in a
+  scripted run when tables were added, `keys:cmd-/; state` with and without
+  `INNER_WORD_ASSISTANT_FAKE=ready` and the file of "Export…"; held by
+  `the_list_and_the_file_count_the_commands_of_tables`). Tables added 15 rows and 15
+  entries, their fifteen commands "In the text"; the four keys that do something else in
+  a table keep their rows, retitled for both. Before tables: 443 rows and 425 entries,
+  412 without the assistant. The assistant's
   drawing added one row and one entry ("Draw answer (on the whiteboard, or as a new
   whiteboard)", `cmd-shift-d`, "In the
   assistant's chats"; counted in a scripted run when it was added, as below). Before whiteboards
@@ -2195,6 +2231,151 @@ pictures, the collector's timers and what it says), `pasteboard.rs`,
   call what the listeners call), the open panel, a HEIC from Photos, and everything on an
   Intel Mac.
 
+## Tables
+
+A document can hold tables. The design, with its reasons and what each stage built, is
+`docs/tables-design.md` (its last section, "As built", says where the build went its own
+way). Where it lives: `innerword-core` (`src/table.rs`, the model; `src/editor/tables.rs`,
+every change; `serial.rs`, the stored form), `innerword-store` (schema 6),
+`innerword-export` (Markdown, DOCX, plain text), `innerword-editor` (`src/tables.rs`,
+`src/layout/table.rs`, `layout/pages.rs`), `innerword-editor-tools`, `innerword-spell`,
+`innerword-vim`, `innerword-comments`, `innerword-agent` and the tool; in the app
+`workspace/tables.rs` (the status bar item and its menu, the toasts, the scripted steps),
+`menus.rs` (Insert > Table, Format > Table), `version_history.rs` (`table_preview`),
+`assistant/apply.rs` and `innerword-assistant-quick` (answers in a table).
+
+- **One block per table** ("Document model"). A table is always the full width of the
+  column of text, at most 20 columns (`MAX_COLUMNS`) and, made in the app or by an agent,
+  1,000 rows (`MAX_ROWS`; a file may bring more). "Insert table" makes three columns and
+  three rows, a header row on, equal columns, the caret in the first cell; after a block
+  of text it goes below it, in an empty paragraph it takes its place, and a paragraph
+  follows a table that would be the last block.
+- **The caret in a table** is in a cell. `tab` / `shift-tab` go to the next / previous
+  cell (`tab` in the last cell adds a row), `alt-up` / `alt-down` move the selection's rows,
+  `cmd-enter` makes a paragraph below the table, the alignment keys align columns, `enter`
+  and `shift-enter` break the line in the cell: the commands that have those keys do the
+  table's thing in a table, decided from the selection when the key arrives, and their
+  titles say both ("Default keymap"). **No new default key.** Turn Into in a table changes
+  nothing and says "A table cannot be turned into another kind of block."
+  (`workspace::A_TABLE_IS_NOT_TURNED_INTO`).
+- **Deleting never changes a table's shape.** `backspace` at a cell's start and `delete`
+  at its end do nothing; a selection with an end in a table empties the cells it covers. A
+  table goes by "Delete table" or by a selection that covers it from outside (an end at its
+  very start counts as before it and one at its very end as after it), so Select All and
+  Delete empty a document that begins or ends with a table.
+- **A selection across cells** with both ends in one table is the rectangle of cells
+  between them, each cell whole; with one end outside it is the whole rows from the inside
+  end's row to the table's edge. Formatting, comments, copy and clearing work cell by
+  cell; a change that would move text between cells is refused with
+  `innerword_core::table::ACROSS_CELLS`. Copy of cells is a table fragment, with the cells
+  as tab-separated rows for other apps; a table fragment or tab-separated text pasted into
+  a cell fills the grid from that cell and the table grows to take it all.
+- **The fifteen commands** (palette category "Table"; "Default keymap" names them): Insert
+  table, the four insertions of a row or a column, Delete row, column and table, Header
+  row, Wider column, Narrower column, Equal column widths, Select table, Paragraph above
+  and below table. In the menu bar (Insert > Table, Format > Table), the text's menu (a
+  Table submenu, with Align Column), the format menu (`cmd-.`), the `/` menu (its row
+  Table; no `/` menu opens in a cell), the format bar over cells, and the status bar.
+  **Outside a table** the fourteen that need one change nothing and say "Put the caret in
+  a table first." (`workspace::PUT_THE_CARET_IN_A_TABLE`,
+  `Workspace::table_command_came_this_far`), from the palette, the menu bar and with the
+  keyboard elsewhere in the window, as the image's commands do; with the caret in a table
+  a command from the menu bar while the keyboard is in the library goes to the text. A
+  limit says its sentence (`TableNotice`: the narrowest column, 20 columns, 1,000 rows).
+- **The status bar item "Table"** is there while the caret is in a table: "Table, row 2 of
+  5", or "Table, 2 × 3 cells" over a rectangle. A click or a right-click opens its menu
+  (`MenuKind::Table`, `menu:table`): the commands of Format > Table with Header Row,
+  the column's alignment and Equal Column Widths checked as they are. The counts count the
+  cells a rectangle covers, never the ones between its ends that it leaves out.
+- **Column widths.** Equal until the writer sets them. Over an inner border of a table the
+  pointer is the resize cursor; a drag trades width between the two columns beside the
+  border, in steps of five thousandths, never under 25 (`MIN_COLUMN_WIDTH`), snapping to
+  the equal share; a chip says the two shares; nothing changes until the release, which
+  is one undo step; `escape` gives up. "Wider column" and "Narrower column" move 50
+  thousandths from the keyboard, "Equal column widths" goes back. DOCX writes them;
+  Markdown has no place for them (dropped when written, equal when read); agents see them
+  only in the stored JSON and cannot set them.
+- **The header row** is on by default: a tint and a heavier rule under it, its text not
+  bold. **It is drawn again at the top of every later sheet** the table runs onto, in
+  page view, in print and in the PDF export: a picture of the header, never a place for
+  the caret (a click on it goes to the row below it), not repeated when it is taller than
+  a third of the sheet's text area. A table row moves to the next sheet whole when it fits
+  on one; a row taller than a sheet breaks between its lines. Paper is what page view
+  shows; a DOCX repeats the header row with Word's own flag.
+- **Exports**: Markdown a GitHub table (`| --- |` with the alignment, `<br>` for a line
+  break in a cell, an empty first line for a table without a header row), DOCX a Word
+  table with its widths, plain text tab-separated rows, PDF the paper of Print. No
+  separator of the block's text reaches a file, the clipboard, an agent or the assistant.
+- **Agents** read and write GitHub tables in Markdown ("Agents"): `edit` changes text inside
+  one cell and refuses a text that runs across cells, into a table or out of one (exit code
+  2; `find` marks such a place); a whole table given as Markdown changes its shape; a
+  rewrite edits a table cell by cell and keeps its widths while its columns stay. While the
+  app is open an agent's table comes into the open document as any change does (one step
+  of undo, the note's Undo).
+- **The assistant** reads tables as GitHub tables. An answer applied with the selection's
+  start in a table goes the way a paste goes, as an answer in a code block does: the side
+  chat's Insert at Caret and Replace Selection (`assistant/apply.rs`, the paste branch), the
+  quick chat's Replace Selection (`Replacement::Inline` and `state.paste`, never whole
+  blocks: two paragraphs go into the cell joined by a line break, a table fills the grid).
+  The quick chat over a rectangle is sent the covered cells as tab-separated rows
+  (`Capture::of_selection`). An answer that holds a table, applied outside one, brings a
+  table block in.
+- **The version history** shows a table as its rows, one line each, the cells separated by
+  " | " (`version_history::table_preview`).
+- **Spelling** checks each cell as a text of its own; **Vim** takes the lines of a table's
+  cells as its line units (`dd` empties a cell's line and never removes a table; `:m` and
+  `:t` say Not in a table); **comments** over cells quote and anchor only the covered cells.
+- **Scripted runs**: `table:<rows>x<columns>` inserts a table of that size below the
+  caret's block, its cells filled with words ("Column 2", "Row 20, column 2"), the caret
+  at the end of its middle cell, and says `table: inserted 1000x5 at block 1 in 77.3 ms,
+  caret in row 501, column 3`; `table:cell:<row>,<column>` puts the caret in a cell of
+  the caret's table (from 1); `table:widths:300,700` and `table:widths:equal` set its
+  widths as the release of a drag does (one undo step; no pointer steps). `state` has
+  `table=[row=501/1000 column=3/5 covered=none header=on widths=equal]` (`covered=2x1` over
+  a rectangle, `widths=300,700` when set) or `table=[none]`; `menu:table` opens the status
+  bar's menu.
+
+  ```bash
+  INNER_WORD_DATA_DIR=/some/tmp \
+  INNER_WORD_AUTOMATION="wait:1500; keys:cmd-n; type:A paragraph.; wait:500; typecost:Teh quick brown fox.; table:1000x5; wait:3000; typecost:Teh quick brown fox.; savecost:7; print:pdf:/some/tmp/t.pdf; state; shortcut:editor::WidenColumn=f5; keycost:f5 f5 f5; state; quit" \
+  ./target/release/inner-word
+  ```
+- **What it costs** (release build, measured when tables were added, the script above: a
+  table of 1,000 rows and 5 columns, 20,000 words, in a new document): `table:1000x5` 77 ms.
+  **Typing in its middle cell**: a key reaches the picture in 9.4 ms at the median (11.7 ms
+  p95, 15.4 at most) against 7.5 ms (9.5, 13.2) in the paragraph before it, of which the
+  dispatch is 4.9 ms against 0.5 (the table is one block of 84,000 characters; the layout
+  shapes the edited cell only); the main thread kept
+  a 4 ms timer waiting 7.1 ms at most, and the spell checker's longest slice was 10.6 ms.
+  **A save**: 146,640 bytes of JSON, the whole save on the main thread 5.0 ms at the median
+  (`savecost:`), the autosave 0.03 ms on the main thread and 6 ms in the background.
+  **Print**: 101 pages, 10,500 rows (the header row drawn again on each of the later
+  sheets among them), 0 rows off, made in 0.16 s (`print:pdf:`). **A step of a border
+  drag**, measured as the same layout work from the keyboard (`Wider column` on `f5`,
+  `keycost:f5 f5 f5`): 48 ms of dispatch and 50 ms from the key to the picture at the
+  median, every cell laid out again at its new width; a drag over a table this large
+  follows the pointer in steps of about 50 ms.
+- **Not in this version**: merged cells; a table, a list, a heading, a quote, a code block,
+  a divider or an image inside a cell; dragging a row or the table's outer edges; columns
+  sized to their contents; widths from agents or from Markdown; a switch for the repeated
+  header and more than one header row; the input rule that makes a table of a typed line
+  of pipes (not wanted); shading, border styles, colours of the grid, vertical alignment,
+  row heights, padding, table styles; a table narrower than the column, aligned or
+  indented; a text size per cell; sorting, formulas, a caption; tab-separated text turned
+  into a table outside one, or a table into text; a table on the clipboard as HTML or RTF
+  (other apps get tab-separated text); more than 20 columns or 1,000 rows made in the app;
+  a table in a whiteboard, a page, a comment or the assistant's composer; Vim text objects
+  for cells, rows or columns.
+- **Checked by hand only, or by nothing**: an input method in a cell in a real active
+  window; `tab` and `shift-tab` with a real keyboard, Vim mode off and on; pasting from
+  Numbers, Excel and Google Sheets and into Numbers, Pages and Word; a DOCX with tables in
+  Word, Pages and LibreOffice (widths, borders, the repeated header, a row kept on a page);
+  dragging across cells and a column border with a real pointer and a trackpad (the
+  cursor, the chip, the snap, `escape` mid-drag, a release outside the window, a drag on a
+  repeated header); the repeated header in a real print panel and in Preview; everything
+  on an Intel Mac. The `screenshot:` step failed in the session that built this ("could
+  not create image from window": the screen recording permission).
+
 ## Pages
 
 A page is a web page (an HTML file or a folder, with its styles, scripts, fonts, pictures
@@ -2660,7 +2841,7 @@ Every feature is reachable with the mouse alone (product rule 1). How it fits to
 
 - **The menu bar** (`crates/innerword-app/src/menus.rs`) is the complete map: Inner Word (with
   the keyboard shortcuts: the list, import, export, reset all), File (New Whiteboard,
-  Export…, Export as PDF… and Cancel PDF Export, Print… and Cancel Printing), Edit (with Spelling), Format (with Turn Into, Align and Image), Insert (with Image… and Whiteboard), View (with
+  Export…, Export as PDF… and Cancel PDF Export, Print… and Cancel Printing), Edit (with Spelling), Format (with Turn Into, Align, Image and Table), Insert (with Image…, Table and Whiteboard), View (with
   Theme), Help. While the
   assistant is shown it has its items too (Edit > Ask the Assistant…; View > Show or Hide
   Assistant, Go to Assistant, New Chat, Clear Chat), and none of them otherwise. Every item
@@ -2679,6 +2860,11 @@ Every feature is reachable with the mouse alone (product rule 1). How it fits to
   an address, Import Page… on the library and on a folder row). The text menu has a second hook for
   what goes first (`EditorTools::set_text_menu_leading_extension`): the spell checker's
   suggestions on a marked word.
+- **A table** is everything with the pointer: a click puts the caret in a cell, a drag
+  across cells selects the rectangle, a double click a word of a cell and a triple click
+  its text; a drag of an inner border sets the widths ("Tables"); a right-click in a cell
+  opens the text's menu with its Table submenu; the status bar's item "Table" opens the
+  table's menu; Insert > Table and Format > Table in the menu bar.
 - **An image** is everything with the pointer (the editor's `mouse.rs`, the tools'
   `text_menu.rs` and `image_description.rs`). A click on the picture selects it: an
   outline and four corner handles. A
@@ -2721,7 +2907,7 @@ Every feature is reachable with the mouse alone (product rule 1). How it fits to
   turns it off through `EditorTools::set_format_bar_enabled`. It is not a `ToolKind`.
 - **The app's own menus** (`crates/innerword-app/src/workspace/menus.rs`): the title above the
   text (right-click, or the chevron beside it) and the items of the status bar (the save
-  state, the counts, the page indicator, the character limit, the zoom; a click or a
+  state, the counts, the page indicator, the character limit, the zoom, the table; a click or a
   right-click).
 - **Modals** close on `escape`, a click on the backdrop, or their close control; rows and
   controls take clicks.

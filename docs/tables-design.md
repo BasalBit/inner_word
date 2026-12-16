@@ -2030,3 +2030,99 @@ Still open, each with the choice this design makes until the user says otherwise
    (chosen) or another share.
 4. **Select All in a document that is one table and nothing else** selects every cell, and
    Delete empties them (chosen: both ends are in the table); "Delete Table" removes it.
+
+## As built
+
+Where each stage went its own way from the sections above, as the stages reported it.
+What a stage left for a person or for another stage is under "Left open".
+
+**Stage 2a, the editing engine.** Smart punctuation reads its context from the cell's
+start, not the block's. `delete_range_impl` removes a void block at the end of the range
+it deletes. `replace_range`, when it goes block by block, refuses a replacement of another
+length that starts at offset 0 of a table instead of guessing which cells it meant.
+
+**Stage 2b, export and import.** An address in a cell is made a link (autolink) with a
+`|` in it escaped. A header cell that is only white space is written `&nbsp;` so that GFM
+reads the line as a header. The row limit is checked after an empty head row is dropped.
+Warnings the importer gave for a table it then could read are taken back. The header's
+tint in a DOCX is `F2EEE7`. `pageBreakBefore` was kept.
+
+**Stage 2c, the store.** The test that an older version refuses a library with a table is
+a unit test in `schema.rs`. The token helper (`content_holds_a_table`) allows white space
+around the colon. The step to schema 6 is taken first in the transaction that writes the
+row, so a write that fails after it takes it back, through `take_steps_up_to` (which
+takes 5 on the way when the library has no whiteboard); `SCHEMA_VERSION` is 6 and
+`OPEN_SCHEMA_VERSION` stays 4.
+
+**Stage 2d, layout, painting and paper.** One start rule for a table's lead
+(`table_lead` / `table_start`). What is kept with the header on a sheet is the header and
+the **whole** next row. A heading before a table is kept with it. The escape from the
+header's room counts its rule. The selection is filled cell by cell. The tests are in
+`src/tests/tables.rs`.
+
+**Stage 3a, interaction in the editor.** A triple click takes the cell's text (as
+`Drag::Words`); `word_at` stays within a cell. A border drag steps from where the border
+stood at the press (`(stored - start) % 5`). Turn Into in a table travels on to whoever is
+further out. A right-click checks the covered cells. `paste_plain_text` is shared with the
+paste of cells. "Travels on" covers fourteen commands. `cargo fmt` touched other files of
+the crate.
+
+**Stage 3b, agents.** `edit_cells` removes rows first and then inserts them, doubling, so
+a rewrite near 1,000 rows never writes over a row. A whole table replaced by white space
+is removed. A line break in a cell is found as `<br>` and kept (`line_breaks_kept`).
+Changes go through a wrapper of `replace_range`. Widths are kept by the number of columns,
+without comparing the words of the cells. The check's findings were timed in the debug
+build only (0.11 s, 0.19 s and 14.7 s).
+
+**Stage 4a, the tools.** Align Column is a heading in the Table submenu, not a nested
+submenu. The format menu has no Align section in a table. The `/` menu does not open in a
+cell and says nothing. Table is offered only in editors of documents that can be edited.
+The format bar's table menu comes only when every block the selection touches is a table.
+The Insert submenu of the text menu has no Table. Find scrolls by
+`Editor::is_on_screen`.
+
+**Stage 4b, spelling.** The tall-row tests go through next misspelling; identical cells
+are served from the cache of words used (`used`).
+
+**Stage 4c, Vim.** `put_over` puts whole blocks below the table. `ctrl-r` of lines types
+them into the cell without a tab. `r<CR>` at the start of the first table breaks the
+cell's line. The Enter typed there is recorded as `ParagraphBreak` for `.`. Ex offsets and
+counts count the lines of cells in reading order. `dj` / `dk` in a table take the line
+`j` / `k` go to.
+
+**Stage 4d, comments.** The pieces of a selection are rebuilt from public APIs
+(`selection_pieces`), the tracked target is a list of pieces (`RangeTracker`), the
+anchoring selection is the rectangle; one more test than named.
+
+**Stage 5, the app.**
+- The status bar item reads "Table, row 2 of 5" and, over a rectangle, "Table, 2 × 3
+  cells". Its menu checks Equal Column Widths while no widths are set, besides Header Row
+  and the column's alignment, and shows Align Column as a heading with Left, Centre and
+  Right, as the text menu's Table submenu does.
+- `table:<rows>x<columns>` fills the cells with words ("Column 2" in the header, "Row 20,
+  column 2" below) and puts the caret at the end of the middle cell, so `typecost:` right
+  after it types there; a step `table:cell:<row>,<column>` (from 1) was added beside it.
+  The table goes below the caret's block (never in its place) and a paragraph follows it
+  when it would be the last block.
+- The side chat's answers in a table take the paste branch (`state.paste(fragment)`), as
+  6.7 says: what is pasted keeps the answer's formatting.
+- The status bar's absence of the item is tested through the state line and the menu's
+  items, not GPUI's debug bounds: a frame of gpui 0.2.2 never forgets a debug selector
+  once one was drawn.
+- The quick chat's capture keeps the flat text of the range beside the covered cells'
+  tab-separated rows (`Capture::in_document`), so the check that the text is still what
+  was captured compares like with like.
+- The state line has `table=[…]` after `images=…` and the selected image's `image=[…]`,
+  so a test of the images' state line names it.
+- The acceptance run's numbers are in CLAUDE.md, "Tables": typing in the middle cell of a
+  table of 1,000 rows reaches the picture in 9.4 ms against 7.5 ms in a paragraph, its
+  dispatch 4.9 ms against 0.5; a step of a border drag is about 50 ms on it.
+
+**Left open.**
+- A person opens the sample DOCX in Word and Pages (stage 2b).
+- The agent's tests that assume schema 5 were not run by stage 2c.
+- No release measurement of a large rewrite by an agent (stage 3b); core's `check_table`
+  is O(separators × runs) in the debug build.
+- A doc comment in `innerword-editor/src/spelling.rs:26` (stage 4b, not its crate).
+- A border drag on a table of 1,000 rows follows the pointer in steps of about 50 ms
+  (stage 5's acceptance run): every cell is laid out again at each step.

@@ -658,3 +658,132 @@ fn an_answer_never_makes_an_image_of_a_file_or_of_an_id_the_document_does_not_ha
         assert!(linked, "the path stays a link: {:?}", inserted.text());
     });
 }
+
+/// A table of four rows (a header and three rows of three cells) and a
+/// paragraph after it.
+fn fruit() -> Document {
+    use innerword_core::table::Table;
+    let grid = [
+        ["Item", "Price", "Notes"],
+        ["Apples", "3", "Fresh"],
+        ["Pears", "4", "Ripe"],
+        ["Plums", "5", "Sweet"],
+    ]
+    .iter()
+    .map(|row| row.iter().map(|text| Block::paragraph(text)).collect())
+    .collect();
+    Document::from_blocks(vec![
+        Block::table_with_cells(Table::new(3, true), grid),
+        Block::paragraph("After."),
+    ])
+}
+
+/// The range of cell (`row`, `column`) of the table of block 0.
+fn cell_of(
+    editor: &gpui::Entity<Editor>,
+    row: usize,
+    column: usize,
+    cx: &mut VisualTestContext,
+) -> TextRange {
+    editor.read_with(cx, |editor, _| {
+        let range = editor
+            .document()
+            .block(0)
+            .and_then(|table| table.cell_range(innerword_core::Cell::new(row, column)))
+            .expect("the cell is there");
+        TextRange::in_block(0, range.start, range.end)
+    })
+}
+
+/// The cells of the table of block 0, row by row.
+fn cells(editor: &gpui::Entity<Editor>, cx: &mut VisualTestContext) -> Vec<Vec<String>> {
+    editor.read_with(cx, |editor, _| {
+        let table = editor.document().block(0).expect("the table");
+        let mut rows = vec![Vec::new(); table.row_count()];
+        for (cell, range) in table.cells() {
+            rows[cell.row].push(table.text()[range].to_string());
+        }
+        rows
+    })
+}
+
+/// Selects the rectangle of rows 1 and 2 from its top right corner (the end
+/// of "Fresh") to its bottom left one (the start of "Pears") and captures
+/// it. In reading order the range runs from the end of (1, 2) to the start
+/// of (2, 0): the covered cells (1, 0), (1, 1), (2, 1) and (2, 2) lie
+/// outside it.
+fn capture_from_the_top_right(
+    editor: &gpui::Entity<Editor>,
+    cx: &mut VisualTestContext,
+) -> Capture {
+    let anchor = cell_of(editor, 1, 2, cx).end;
+    let head = cell_of(editor, 2, 0, cx).start;
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| state.set_selection(innerword_core::Selection::new(anchor, head)),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    editor.read_with(cx, |editor, _| Capture::of_selection(editor.state()))
+}
+
+/// A cell the rectangle covers that lies outside the byte range between
+/// its ends, changed after the question: the capture is no longer intact,
+/// and Replace changes nothing (it would have emptied the new text).
+#[gpui::test]
+fn an_edit_to_a_covered_cell_outside_the_range_spoils_the_capture(cx: &mut TestAppContext) {
+    setup(cx);
+    let (editor, cx) = open_editor(fruit(), cx);
+    let capture = capture_from_the_top_right(&editor, cx);
+    assert_eq!(capture.text(), "Apples\t3\tFresh\nPears\t4\tRipe");
+    assert!(editor.read_with(cx, |editor, _| capture.is_intact(editor.document())));
+
+    let ripe = cell_of(&editor, 2, 2, cx).end;
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| {
+                state.set_caret(ripe);
+                state.insert_text(" and sweet")
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+
+    assert!(!editor.read_with(cx, |editor, _| capture.is_intact(editor.document())));
+    assert!(!editor.read_with(cx, |editor, _| can_replace(editor, &capture)));
+    assert_eq!(replace(&editor, &capture, "X", cx), None);
+    assert_eq!(cells(&editor, cx)[2], ["Pears", "4", "Ripe and sweet"]);
+}
+
+/// Replace over a rectangle drawn from its top right corner: the covered
+/// cells are emptied, the answer goes into the top left one, and what is
+/// selected afterwards is the answer in that cell, never cells outside
+/// the rectangle.
+#[gpui::test]
+fn replace_over_a_rectangle_from_its_top_right_corner_selects_the_answer(cx: &mut TestAppContext) {
+    setup(cx);
+    let (editor, cx) = open_editor(fruit(), cx);
+    let capture = capture_from_the_top_right(&editor, cx);
+
+    let changed = replace(&editor, &capture, "X", cx);
+
+    assert_eq!(
+        cells(&editor, cx),
+        [
+            ["Item", "Price", "Notes"],
+            ["X", "", ""],
+            ["", "", ""],
+            ["Plums", "5", "Sweet"],
+        ]
+    );
+    let answer = cell_of(&editor, 1, 0, cx);
+    assert_eq!(changed, Some(answer));
+    assert_eq!(selection(&editor, cx), answer);
+    assert_eq!(selected_text(&editor, cx), "X");
+
+    undo(&editor, cx);
+    assert_eq!(cells(&editor, cx)[1], ["Apples", "3", "Fresh"]);
+    assert_eq!(cells(&editor, cx)[2], ["Pears", "4", "Ripe"]);
+}

@@ -418,6 +418,34 @@ fn insert_table_from_the_menu_bar_the_palette_and_the_insert_menu(cx: &mut TestA
         .expect("the document is whole");
 }
 
+/// Insert Table with the keyboard in the field a comment is written in
+/// (an editor that takes no table): the command goes to the text, which
+/// takes the keyboard and gets the table, as it does from the library.
+#[gpui::test]
+fn insert_table_from_the_comment_composer_goes_to_the_text(cx: &mut TestAppContext) {
+    init(cx);
+    let library = library(cx);
+    let (_, workspace, cx) = open_with(&simple_document("Tables", "A line."), &library, cx);
+    // A comment on the word "line".
+    caret_at(&workspace, Position::new(1, 4), cx);
+    cx.simulate_keystrokes("cmd-alt-m");
+    cx.run_until_parked();
+    assert!(workspace.read_with(cx, |w, cx| w.comments().read(cx).is_composing()));
+    assert!(!editor_focused(&workspace, cx));
+
+    choose_in_menu_bar("Insert", "Table", cx);
+    assert_eq!(
+        kinds(&workspace, cx),
+        ["heading", "paragraph", "table", "paragraph"]
+    );
+    assert!(editor_focused(&workspace, cx));
+    assert!(
+        workspace
+            .read_with(cx, |w, cx| w.editor().read(cx).table_at_caret())
+            .is_some()
+    );
+}
+
 /// What a command of a table did, as the test reads it after it ran.
 #[derive(Clone, Debug, PartialEq)]
 struct Shape {

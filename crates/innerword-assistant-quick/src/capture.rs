@@ -11,9 +11,13 @@
 //! (a rectangle, or the rows to the table's edge), not the byte range
 //! between its ends, which runs through cells outside the rectangle
 //! (`docs/tables-design.md`, 3.5). So the text that is sent is the covered
-//! cells as tab-separated rows ([`EditorState::selected_text`]); whether the
-//! captured text is still there is judged by the flat text of the range,
-//! which changes whenever a cell inside it does.
+//! cells as tab-separated rows ([`EditorState::selected_text`]). Whether the
+//! captured text is still there is judged by both: the covered cells (a
+//! rectangle drawn from its top right corner to its bottom left one covers
+//! cells before the start of its range and after its end in reading order,
+//! which the flat text of the range never sees) and the flat text of the
+//! range (the offsets the capture resolves to are only the same cells when
+//! nothing between them changed length either).
 
 use innerword_core::{BlockId, Document, EditorState, Position, TextRange};
 
@@ -29,7 +33,8 @@ pub struct Capture {
     /// table, the cells covered as tab-separated rows.
     text: String,
     /// The flat text of the range as the document had it
-    /// (`Document::text_in`): what [`Capture::intact_range`] compares.
+    /// (`Document::text_in`): what [`Capture::intact_range`] compares,
+    /// besides [`Capture::text`].
     in_document: String,
     /// The block the range starts in.
     start_block: BlockId,
@@ -50,11 +55,10 @@ impl Capture {
                 .map(|block| block.id())
                 .unwrap_or(BlockId::UNASSIGNED)
         };
-        let text = document.text_in(range);
         Capture {
             range,
-            in_document: text.clone(),
-            text,
+            in_document: document.text_in(range),
+            text: covered_text(document, range),
             start_block: id(range.start),
             end_block: id(range.end),
         }
@@ -64,11 +68,7 @@ impl Capture {
     /// the selection covers (of a table, the covered cells as tab-separated
     /// rows, never the cells outside a rectangle).
     pub fn of_selection(state: &EditorState) -> Capture {
-        let mut capture = Capture::new(state.document(), state.selection().range());
-        if capture.has_selection() {
-            capture.text = state.selected_text();
-        }
-        capture
+        Capture::new(state.document(), state.selection().range())
     }
 
     /// Whether text was selected (otherwise this is a caret).
@@ -107,7 +107,10 @@ impl Capture {
 
     /// Where the captured text is now, when it still is the text that was
     /// captured. `None` for a caret and when anything in the range has
-    /// changed.
+    /// changed: the flat text between its ends, and of a table every cell
+    /// the selection covers, also one outside the byte range between the
+    /// ends (a rectangle drawn from its top right corner to its bottom left
+    /// one, rows covered from outside the table).
     pub fn intact_range(&self, document: &Document) -> Option<TextRange> {
         if !self.has_selection() {
             return None;
@@ -115,7 +118,9 @@ impl Capture {
         let range = self.resolve(document)?;
         // The same number of blocks, and the same text in them.
         let blocks = |range: TextRange| range.end.block - range.start.block;
-        (blocks(range) == blocks(self.range) && document.text_in(range) == self.in_document)
+        (blocks(range) == blocks(self.range)
+            && document.text_in(range) == self.in_document
+            && covered_text(document, range) == self.text)
             .then_some(range)
     }
 
@@ -128,6 +133,23 @@ impl Capture {
     /// When that block is gone, `None`.
     pub fn end_block_index(&self, document: &Document) -> Option<usize> {
         document.block_index(self.end_block)
+    }
+}
+
+/// The text `range` selects in `document`, as [`EditorState::selected_text`]
+/// gives it: blocks joined by a line break; with an end in a table, the
+/// cells the range covers as tab-separated rows (a rectangle, or the rows
+/// to the table's edge), never the cells a rectangle leaves out.
+fn covered_text(document: &Document, range: TextRange) -> String {
+    let in_a_table = |position: Position| {
+        document
+            .block(position.block)
+            .is_some_and(|block| block.is_table())
+    };
+    if !range.is_empty() && (in_a_table(range.start) || in_a_table(range.end)) {
+        document.fragment(range).to_plain_text()
+    } else {
+        document.text_in(range)
     }
 }
 

@@ -95,6 +95,9 @@ impl Workspace {
     /// - a command of a table with the caret in one while the keyboard is
     ///   beside the text (a tool's field, the field a comment is written
     ///   in): the command goes to the text, which takes the keyboard;
+    /// - Insert Table while the keyboard is in another editor (the field a
+    ///   comment is written in, which takes no table): the command goes to
+    ///   the text, which takes the keyboard, as it does from the library;
     /// - Turn Into in the text with only tables under the selection: the
     ///   writer is told ([`A_TABLE_IS_NOT_TURNED_INTO`]).
     pub(crate) fn table_command_came_this_far(
@@ -114,6 +117,15 @@ impl Workspace {
                 window.focus(&focus);
                 window.dispatch_action(action.boxed_clone(), cx);
             }
+            return true;
+        }
+        if action.name() == editor::InsertTable.name() {
+            let focus = self.editor.read(cx).focus_handle(cx);
+            if focus.is_focused(window) {
+                return false;
+            }
+            window.focus(&focus);
+            window.dispatch_action(action.boxed_clone(), cx);
             return true;
         }
         if is_turn_into(action) {

@@ -44,7 +44,7 @@
 
 use gpui::Context;
 use innerword_core::{
-    Block, BlockKind, Document, EditorState, Fragment, InlineAttrs, Position, TextRange,
+    Block, BlockKind, Cell, Document, EditorState, Fragment, InlineAttrs, Position, TextRange,
 };
 use innerword_editor::Editor;
 use innerword_export::{
@@ -131,12 +131,19 @@ pub fn replace_selection(
             state.break_undo_group();
             state.grouped(|state| {
                 state.select_range(range);
+                let first = first_covered_cell(state);
                 let changed = match &replacement {
                     Replacement::Inline(fragment) => {
                         if !state.paste(fragment) {
                             return None;
                         }
-                        TextRange::new(range.start, state.selection().end())
+                        let start = first
+                            .and_then(|(block, cell)| {
+                                let range = state.document().block(block)?.cell_range(cell)?;
+                                Some(Position::new(block, range.start))
+                            })
+                            .unwrap_or(range.start);
+                        TextRange::new(start, state.selection().end())
                     }
                     Replacement::Blocks(fragment) => replace_with_blocks(state, fragment)?,
                 };
@@ -146,6 +153,25 @@ pub fn replace_selection(
         },
         cx,
     )
+}
+
+/// The first cell the selection of `state` covers in the table it starts
+/// in (the top left cell of a rectangle, the first cell of the first row
+/// covered from there to the table's edge), with the index of that table;
+/// `None` when the selection starts outside a table or stays in one cell.
+///
+/// What a paste over covered cells puts there starts at that cell, which
+/// is where the selection of the answer starts too: the start of the range
+/// is no position after the paste, because a rectangle drawn from its top
+/// right corner starts in reading order in a cell right of the first one,
+/// and the paste empties the cells before it.
+fn first_covered_cell(state: &EditorState) -> Option<(usize, Cell)> {
+    let start = state.selection().range().start.block;
+    let (block, rect) = state
+        .covered_tables()
+        .into_iter()
+        .find(|(block, _)| *block == start)?;
+    Some((block, Cell::new(rect.rows.start, rect.columns.start)))
 }
 
 /// Puts the blocks of `fragment` in the place of the selection of `state`,

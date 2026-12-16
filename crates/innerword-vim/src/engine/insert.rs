@@ -362,7 +362,9 @@ impl Vim {
                     // Vim's Insert and Replace mode is a cell's line: the
                     // break stays in the cell, as everywhere else in it.
                     cx.ed.insert_soft_break();
-                    self.record_insert(InsertAction::SoftBreak);
+                    // Recorded as the Enter it is: a repeat breaks the line
+                    // as Enter does where it is repeated (`break_line`).
+                    self.record_insert(InsertAction::ParagraphBreak);
                     return true;
                 }
                 self.record_insert(if key.shift {
@@ -628,6 +630,19 @@ impl Vim {
     /// `ctrl-r {register}`: inserts the register at the caret. A linewise
     /// register is followed by a line break, as in Vim.
     fn insert_paste(&mut self, cx: &mut Cx, content: &RegisterContent) {
+        let head = cx.ed.selection().head;
+        if content.linewise && buf::is_table(cx.ed.document(), head.block) {
+            // In a cell the lines are typed into the cell, a line break
+            // after them; whole blocks never go into a cell as blocks, and
+            // a tab never fills the cells beside it (3.10).
+            let mut lines = super::operators::lines_for_a_cell(&content.fragment);
+            let line = lines.blocks()[0]
+                .clone()
+                .with_span("\n", Default::default());
+            lines = Fragment::new(vec![line]);
+            cx.ed.paste(&lines);
+            return;
+        }
         if content.linewise {
             let mut blocks: Vec<Block> = content.fragment.blocks().to_vec();
             blocks.push(Block::new(BlockKind::Paragraph));

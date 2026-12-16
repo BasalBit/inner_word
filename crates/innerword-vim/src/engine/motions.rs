@@ -110,6 +110,10 @@ pub(crate) struct MotionOut {
     /// The range is taken as it is: no adjustment for an exclusive motion
     /// that ends at the start of a line (backspace over a line break).
     pub exact: bool,
+    /// A linewise motion that moved by a table's grid (`j`, `k` in a
+    /// table): ends in two cells take the rectangle between them, as a
+    /// Visual Line selection does, not the cells walked in reading order.
+    pub grid: bool,
 }
 
 fn out(pos: Position, kind: MotionKind) -> MotionOut {
@@ -120,6 +124,7 @@ fn out(pos: Position, kind: MotionKind) -> MotionOut {
         jump: false,
         big: false,
         exact: false,
+        grid: false,
     }
 }
 
@@ -318,7 +323,36 @@ impl Vim {
             }
             Motion::Down | Motion::Up => {
                 let down = m == Motion::Down;
-                if op_pending {
+                if op_pending && buf::is_table(doc, b) {
+                    // In a table `dj` takes the line `j` goes to: the next
+                    // line of the cell, else the cell below (3.2), past the
+                    // table's edge the line beside it.
+                    let mut p = origin;
+                    for _ in 0..n {
+                        match buf::grid_line_step(doc, p, down) {
+                            Some(q) => p = q,
+                            None => break,
+                        }
+                    }
+                    if buf::unit_at(doc, p) == buf::unit_at(doc, origin) {
+                        return None;
+                    }
+                    let col = buf::graphemes_between(t, ls, origin.offset);
+                    let target = buf::unit_at(doc, p);
+                    let tle = buf::line_end(doc, target.start_pos());
+                    let o = buf::advance_graphemes(
+                        buf::text_of(doc, target.block),
+                        target.start,
+                        col,
+                        tle,
+                    );
+                    let landing = buf::clamp_normal(doc, Position::new(target.block, o));
+                    MotionOut {
+                        goal: GoalUpdate::Keep,
+                        grid: true,
+                        ..out(landing, Linewise)
+                    }
+                } else if op_pending {
                     let u = buf::unit_at(doc, origin);
                     let step = if down { n as isize } else { -(n as isize) };
                     let target = buf::unit_offset(doc, u, step);
@@ -647,6 +681,7 @@ impl Vim {
             (m.pos, origin)
         };
         match m.kind {
+            MotionKind::Linewise if m.grid => Target::Lines(buf::lines_between(doc, s, e)),
             MotionKind::Linewise => Target::Lines(buf::lines_walked(doc, s, e)),
             MotionKind::Inclusive => Target::Chars(TextRange::new(s, buf::cell_end(doc, e))),
             MotionKind::Exclusive => {

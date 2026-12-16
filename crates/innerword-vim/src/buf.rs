@@ -381,6 +381,38 @@ pub(crate) fn unit_offset(doc: &Document, u: Unit, n: isize) -> Unit {
     cur
 }
 
+/// The line `j` (`down`) or `k` goes to from the place `p` in a table, by
+/// the table's grid (3.2): the next (previous) line of the same cell, else
+/// the first line of the cell below (the last line of the cell above), and
+/// past the table's edge the line unit beside it. `None` at the edge of the
+/// document, or when `p` is not in a table.
+pub(crate) fn grid_line_step(doc: &Document, p: Position, down: bool) -> Option<Position> {
+    let p = doc.clamp_position(p);
+    let blk = &doc.blocks()[p.block];
+    let (cell, range) = blk.cell_at(p.offset)?;
+    let u = unit_at(doc, p);
+    if down {
+        if u.end < range.end {
+            return Some(Position::new(p.block, u.end + 1));
+        }
+        if let Some(r) = blk.cell_range(Cell::new(cell.row + 1, cell.column)) {
+            return Some(Position::new(p.block, r.start));
+        }
+        let last = unit_at(doc, Position::new(p.block, len_of(doc, p.block)));
+        unit_next(doc, last).map(|n| n.start_pos())
+    } else {
+        if u.start > range.start {
+            return Some(unit_at(doc, Position::new(p.block, u.start - 1)).start_pos());
+        }
+        if cell.row > 0
+            && let Some(r) = blk.cell_range(Cell::new(cell.row - 1, cell.column))
+        {
+            return Some(unit_at(doc, Position::new(p.block, r.end)).start_pos());
+        }
+        unit_prev(doc, unit_at(doc, Position::new(p.block, 0))).map(|n| n.start_pos())
+    }
+}
+
 /// The first non-blank position of a unit (of its first hard line).
 ///
 /// On a line of nothing but blanks this is its last character, as in Vim.

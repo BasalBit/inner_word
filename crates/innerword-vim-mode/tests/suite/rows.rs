@@ -470,4 +470,13 @@ fn j_and_k_move_between_cells_by_the_layout(cx: &mut TestAppContext) {
     assert_eq!(after.2.matches("alpha").count(), 0);
     assert_eq!(after.2.matches("beta").count(), 1);
     assert_eq!(rig.mode(cx), Mode::Normal);
+    // `dj` takes the line `j` goes to: the cell below, not the cell beside.
+    cx.simulate_keystrokes("u");
+    rig.set_caret(at(1, start + 2), cx);
+    cx.simulate_keystrokes("d j");
+    let text = table(cx);
+    assert_eq!(text.matches("alpha").count(), 0, "{text:?}");
+    assert_eq!(text.matches("gamma").count(), 0, "{text:?}");
+    assert_eq!(text.matches("beta").count(), 1, "{text:?}");
+    assert_eq!(text.matches("delta").count(), 1, "{text:?}");
 }

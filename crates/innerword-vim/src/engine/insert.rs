@@ -356,6 +356,15 @@ impl Vim {
         }
         match key.code {
             KeyCode::Enter if !key.alt && !key.ctrl => {
+                if !key.shift && Self::at_start_of_first_table(cx) {
+                    // The editor's Enter at the start of a table that opens
+                    // the document makes a paragraph above it. A line of
+                    // Vim's Insert and Replace mode is a cell's line: the
+                    // break stays in the cell, as everywhere else in it.
+                    cx.ed.insert_soft_break();
+                    self.record_insert(InsertAction::SoftBreak);
+                    return true;
+                }
                 self.record_insert(if key.shift {
                     InsertAction::SoftBreak
                 } else {
@@ -628,6 +637,25 @@ impl Vim {
         }
     }
 
+    /// Whether the caret is at the very start of a table that is the
+    /// document's first block, where the editor's Enter does not break the
+    /// cell's line.
+    fn at_start_of_first_table(cx: &Cx) -> bool {
+        cx.ed.selection().is_collapsed()
+            && cx.ed.selection().head == Position::ZERO
+            && buf::is_table(cx.ed.document(), 0)
+    }
+
+    /// Enter, as a repeated insert does it: a new block, except in a table
+    /// (a line break in the cell, also at the start of the first one).
+    pub(crate) fn break_line(cx: &mut Cx) {
+        if Self::at_start_of_first_table(cx) {
+            cx.ed.insert_soft_break();
+        } else {
+            cx.ed.insert_paragraph_break();
+        }
+    }
+
     /// Does `actions` again at the caret.
     pub(crate) fn apply_insert_actions(
         &mut self,
@@ -642,7 +670,7 @@ impl Vim {
                     // punctuation act as they did while typing.
                     for g in graphemes(s) {
                         if g == "\n" {
-                            cx.ed.insert_paragraph_break();
+                            Self::break_line(cx);
                             continue;
                         }
                         cx.ed.insert_text(g);
@@ -651,9 +679,7 @@ impl Vim {
                         }
                     }
                 }
-                InsertAction::ParagraphBreak => {
-                    cx.ed.insert_paragraph_break();
-                }
+                InsertAction::ParagraphBreak => Self::break_line(cx),
                 InsertAction::SoftBreak => {
                     cx.ed.insert_soft_break();
                 }

@@ -88,26 +88,30 @@ fn cell_fragment(cx: &Cx, block: usize, range: Range<usize>) -> Fragment {
 /// The rows `rows` of the table `block` as a table block of their own: its
 /// columns, alignments and (when the rows start with the first) header, with
 /// the cells' text and formatting.
-fn table_of_rows(cx: &Cx, block: usize, rows: Range<usize>) -> Block {
+fn table_of_rows(cx: &Cx, block: usize, rows: Range<usize>, keep: &dyn Fn(Cell) -> bool) -> Block {
     let blk = &cx.ed.document().blocks()[block];
     let Some(table) = blk.as_table() else {
         return blk.clone();
     };
-    let table = table
-        .clone()
-        .with_header(table.header() && rows.start == 0)
-        .with_widths(None);
+    let table = table.clone().with_header(table.header() && rows.start == 0);
     let grid: Vec<Vec<Block>> = rows
         .map(|row| {
             (0..table.columns())
                 .map(|column| {
-                    blk.cell_content(Cell::new(row, column))
-                        .unwrap_or_else(|| Block::paragraph(""))
+                    let cell = Cell::new(row, column);
+                    if keep(cell) {
+                        blk.cell_content(cell)
+                            .unwrap_or_else(|| Block::paragraph(""))
+                    } else {
+                        Block::paragraph("")
+                    }
                 })
                 .collect()
         })
         .collect();
-    Block::table_with_cells(table, grid)
+    // (Whole rows keep every column, so the widths stay as they are, and the
+    // table's text size comes along, as in a copy of the same selection.)
+    Block::table_with_cells(table, grid).with_text_size(blk.text_size())
 }
 
 /// The register of a linewise range that touches a table, as a copy of the
@@ -117,6 +121,16 @@ fn table_of_rows(cx: &Cx, block: usize, rows: Range<usize>) -> Block {
 fn table_lines_fragment(cx: &Cx, lines: &Lines) -> Fragment {
     let doc = cx.ed.document();
     match lines {
+        Lines::Cells {
+            block,
+            reading: Some((from, to)),
+            ..
+        } => {
+            // Cells in reading order over several rows: the rows as a
+            // table, with the cells that are not among them empty.
+            let keep = |c: Cell| *from <= c && c <= *to;
+            Fragment::new(vec![table_of_rows(cx, *block, from.row..to.row + 1, &keep)])
+        }
         Lines::Cells { .. } => doc.fragment(TextRange::new(lines.start(doc), lines.end(doc))),
         Lines::Mixed { blocks, tables } => {
             let mut items: Vec<(usize, Option<&Range<usize>>)> =
@@ -126,7 +140,7 @@ fn table_lines_fragment(cx: &Cx, lines: &Lines) -> Fragment {
             let blocks = items
                 .into_iter()
                 .map(|(b, rows)| match rows {
-                    Some(rows) => table_of_rows(cx, b, rows.clone()),
+                    Some(rows) => table_of_rows(cx, b, rows.clone(), &|_| true),
                     None => doc.blocks()[b].clone(),
                 })
                 .collect();
@@ -145,9 +159,13 @@ fn empty_table_lines(cx: &mut Cx, lines: &Lines) -> Position {
     let mut cells: Vec<(usize, Range<usize>)> = Vec::new();
     let mut first = lines.start(doc);
     match lines {
-        Lines::Cells { block, rect } => {
+        Lines::Cells {
+            block,
+            rect,
+            reading,
+        } => {
             cells.extend(
-                buf::rect_cells(doc, *block, rect)
+                buf::lines_cells(doc, *block, rect, reading)
                     .into_iter()
                     .map(|r| (*block, r)),
             );
@@ -732,8 +750,12 @@ impl Vim {
                 let doc = cx.ed.document();
                 let mut cells: Vec<(usize, Range<usize>)> = Vec::new();
                 match lines {
-                    Lines::Cells { block, rect } => cells.extend(
-                        buf::rect_cells(doc, *block, rect)
+                    Lines::Cells {
+                        block,
+                        rect,
+                        reading,
+                    } => cells.extend(
+                        buf::lines_cells(doc, *block, rect, reading)
                             .into_iter()
                             .map(|r| (*block, r)),
                     ),
@@ -1319,6 +1341,28 @@ impl Vim {
                             .unwrap_or(end)
                     };
                     self.set_normal_caret(cx, caret);
+                } else if buf::is_table(cx.ed.document(), p.block) {
+                    // In a cell the lines go between two line breaks, the
+                    // halves of the cell's line staying on theirs. (A paste
+                    // of empty blocks around them would lose the first
+                    // break: running text joins what is empty.)
+                    let mut blocks: Vec<Block> = Vec::new();
+                    for _ in 0..count {
+                        blocks.extend(content.fragment.blocks().iter().cloned());
+                    }
+                    cx.ed.set_caret(p);
+                    Self::break_line(cx);
+                    let first = cx.ed.selection().head;
+                    cx.ed.paste(&Fragment::new(blocks));
+                    let end = cx.ed.selection().head;
+                    Self::break_line(cx);
+                    let doc = cx.ed.document();
+                    let last = buf::prev_cell(doc, end)
+                        .filter(|q| *q >= first)
+                        .unwrap_or(first);
+                    put_range = Some((first, last));
+                    let c = buf::unit_first_non_blank(doc, buf::unit_at(doc, first));
+                    self.set_normal_caret(cx, c);
                 } else {
                     // Lines go between the two halves of the line, which is
                     // split where the selection was, as in Vim: an empty

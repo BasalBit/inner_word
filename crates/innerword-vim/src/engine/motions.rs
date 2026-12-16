@@ -647,7 +647,7 @@ impl Vim {
             (m.pos, origin)
         };
         match m.kind {
-            MotionKind::Linewise => Target::Lines(buf::lines_between(doc, s, e)),
+            MotionKind::Linewise => Target::Lines(buf::lines_walked(doc, s, e)),
             MotionKind::Inclusive => Target::Chars(TextRange::new(s, buf::cell_end(doc, e))),
             MotionKind::Exclusive => {
                 let mut e = e;
@@ -661,7 +661,7 @@ impl Vim {
                     let start_in_indent = buf::line_start(doc, s) == su.start
                         && s.offset <= buf::first_non_blank(doc, s.block, su.start);
                     if start_in_indent && e.offset == eu.start {
-                        return Target::Lines(buf::lines_between(doc, s, prev_end));
+                        return Target::Lines(buf::lines_walked(doc, s, prev_end));
                     }
                     // Otherwise the end moves to the end of the line before.
                     e = prev_end;
@@ -717,7 +717,7 @@ impl Vim {
         if count > 1 && last == u {
             return None;
         }
-        Some(buf::lines_between(
+        Some(buf::lines_walked(
             doc,
             Position::new(u.block, u.start),
             Position::new(last.block, last.start),

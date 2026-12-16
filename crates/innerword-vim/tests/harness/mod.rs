@@ -731,8 +731,25 @@ impl Session {
         Session::with(buffer, 1000, 10, VimOptions::default())
     }
 
+    /// A session over `buffer` with its blocks changed first (a table given
+    /// widths and a text size, which the notation cannot say).
+    pub fn changed(buffer: &str, change: impl FnOnce(&mut Vec<Block>)) -> Session {
+        Session::build(buffer, 1000, 10, VimOptions::default(), change)
+    }
+
     pub fn with(buffer: &str, width: usize, height: usize, options: VimOptions) -> Session {
-        let parsed = parse_buffer(buffer);
+        Session::build(buffer, width, height, options, |_| {})
+    }
+
+    fn build(
+        buffer: &str,
+        width: usize,
+        height: usize,
+        options: VimOptions,
+        change: impl FnOnce(&mut Vec<Block>),
+    ) -> Session {
+        let mut parsed = parse_buffer(buffer);
+        change(&mut parsed.blocks);
         let mut ed = EditorState::new(Document::from_blocks(parsed.blocks));
         ed.set_options(EditorOptions {
             input_rules: false,

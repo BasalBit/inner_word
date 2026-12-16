@@ -467,8 +467,16 @@ fn starts_paragraph(doc: &Document, b: usize) -> bool {
     b > 0
         && !white(doc, b)
         && !white(doc, b - 1)
-        && (block_class(doc, b) == BlockClass::Void)
-            != (block_class(doc, b - 1) == BlockClass::Void)
+        && stands_apart(doc, b) != stands_apart(doc, b - 1)
+}
+
+/// Whether block `b` is a paragraph of its own among text: a divider, a page
+/// break or a table. A table never joins the paragraph next to it, so `ip`,
+/// `ap` and `cip` from a paragraph never take it with them
+/// (docs/tables-design.md, 3.10: a linewise range with one end in a table
+/// never takes it whole).
+fn stands_apart(doc: &Document, b: usize) -> bool {
+    block_class(doc, b) == BlockClass::Void || doc.blocks()[b].kind().is_table()
 }
 
 /// `ip` / `ap`, following Vim's `current_par()`: a paragraph is a run of

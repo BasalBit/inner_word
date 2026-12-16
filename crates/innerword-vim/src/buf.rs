@@ -23,7 +23,7 @@
 use std::ops::Range;
 
 use innerword_core::table::is_separator;
-use innerword_core::{CellRect, Document, Position, TextRange, text};
+use innerword_core::{Cell, CellRect, Document, Position, TextRange, text};
 
 /// The text of block `b`.
 pub(crate) fn text_of(doc: &Document, b: usize) -> &str {
@@ -422,9 +422,16 @@ pub(crate) enum Lines {
         start: usize,
         end: usize,
     },
-    /// Whole cells: the rectangle between the cells of the two ends, both
-    /// in one table and in different cells (3.5's rectangle).
-    Cells { block: usize, rect: CellRect },
+    /// Whole cells, both ends in one table and in different cells: the
+    /// rectangle between the two cells (3.5's rectangle), or, when `reading`
+    /// names the two cells (a count or a motion walked the lines in reading
+    /// order, over more than a row), the cells from the first to the last in
+    /// reading order, so that what was counted is what changes.
+    Cells {
+        block: usize,
+        rect: CellRect,
+        reading: Option<(Cell, Cell)>,
+    },
     /// A range with one end in a table and the other outside it (or ends
     /// in two tables): the whole blocks it covers outside the tables, and
     /// the rows of each table it covers, from the inside end to the table's
@@ -446,6 +453,24 @@ pub(crate) fn rect_cells(doc: &Document, block: usize, rect: &CellRect) -> Vec<R
         .filter(|(c, _)| rect.contains(*c))
         .map(|(_, r)| r)
         .collect()
+}
+
+/// The cells a [`Lines::Cells`] covers, in reading order, empty ones
+/// included.
+pub(crate) fn lines_cells(
+    doc: &Document,
+    block: usize,
+    rect: &CellRect,
+    reading: &Option<(Cell, Cell)>,
+) -> Vec<Range<usize>> {
+    match reading {
+        None => rect_cells(doc, block, rect),
+        Some((from, to)) => doc.blocks()[block]
+            .cells()
+            .filter(|(c, _)| from <= c && c <= to)
+            .map(|(_, r)| r)
+            .collect(),
+    }
 }
 
 /// The cells of the rows `rows` of the table `block`, in reading order.
@@ -470,8 +495,14 @@ impl Lines {
             Lines::Code { block, start, .. } | Lines::Cell { block, start, .. } => {
                 Position::new(*block, *start)
             }
-            Lines::Cells { block, rect } => {
-                let first = rect_cells(doc, *block, rect).first().map_or(0, |r| r.start);
+            Lines::Cells {
+                block,
+                rect,
+                reading,
+            } => {
+                let first = lines_cells(doc, *block, rect, reading)
+                    .first()
+                    .map_or(0, |r| r.start);
                 Position::new(*block, first)
             }
             Lines::Mixed { blocks, tables } => {
@@ -492,8 +523,14 @@ impl Lines {
             Lines::Code { block, end, .. } | Lines::Cell { block, end, .. } => {
                 Position::new(*block, *end)
             }
-            Lines::Cells { block, rect } => {
-                let last = rect_cells(doc, *block, rect).last().map_or(0, |r| r.end);
+            Lines::Cells {
+                block,
+                rect,
+                reading,
+            } => {
+                let last = lines_cells(doc, *block, rect, reading)
+                    .last()
+                    .map_or(0, |r| r.end);
                 Position::new(*block, last)
             }
             Lines::Mixed { blocks, tables } => {
@@ -515,7 +552,11 @@ impl Lines {
             Lines::Code { block, start, end } | Lines::Cell { block, start, end } => {
                 lines_in(&text_of(doc, *block)[*start..*end])
             }
-            Lines::Cells { block, rect } => rect_cells(doc, *block, rect)
+            Lines::Cells {
+                block,
+                rect,
+                reading,
+            } => lines_cells(doc, *block, rect, reading)
                 .into_iter()
                 .map(|r| lines_in(&text_of(doc, *block)[r]))
                 .sum(),
@@ -543,6 +584,19 @@ impl Lines {
 /// range with both ends outside a table takes it whole, as
 /// [`Lines::Blocks`].
 pub(crate) fn lines_between(doc: &Document, a: Position, b: Position) -> Lines {
+    lines_between_as(doc, a, b, false)
+}
+
+/// [`lines_between`] for a range a count or a motion made by walking the
+/// line units in reading order: in a table, ends in two rows make the cells
+/// from the first to the last in reading order, not the rectangle (a Visual
+/// Line selection is the rectangle of 3.5; a count of `dd` is what it
+/// counted).
+pub(crate) fn lines_walked(doc: &Document, a: Position, b: Position) -> Lines {
+    lines_between_as(doc, a, b, true)
+}
+
+fn lines_between_as(doc: &Document, a: Position, b: Position, walked: bool) -> Lines {
     let (a, b) = if a <= b { (a, b) } else { (b, a) };
     let a = doc.clamp_position(a);
     let b = doc.clamp_position(b);
@@ -554,6 +608,7 @@ pub(crate) fn lines_between(doc: &Document, a: Position, b: Position) -> Lines {
             (Some(ca), Some(cb)) if ca != cb => Lines::Cells {
                 block: a.block,
                 rect: CellRect::spanning(ca, cb),
+                reading: (walked && ca.row != cb.row).then_some((ca, cb)),
             },
             _ => Lines::Cell {
                 block: a.block,
@@ -593,6 +648,21 @@ pub(crate) fn lines_between(doc: &Document, a: Position, b: Position) -> Lines {
         };
     }
     Lines::Blocks(a.block..b.block + 1)
+}
+
+/// The linewise range of the whole blocks `r`: [`Lines::Blocks`], except
+/// that a table at an end of it is never taken whole (see [`lines_between`]).
+pub(crate) fn lines_of_blocks(doc: &Document, r: Range<usize>) -> Lines {
+    let last = r.end - 1;
+    if is_table(doc, r.start) || is_table(doc, last) {
+        lines_between(
+            doc,
+            Position::new(r.start, 0),
+            Position::new(last, len_of(doc, last)),
+        )
+    } else {
+        Lines::Blocks(r)
+    }
 }
 
 /// What the range `from..to` of block `block` covers of a table's cells
@@ -713,8 +783,12 @@ pub(crate) fn lines_pieces(doc: &Document, lines: &Lines) -> Vec<(usize, Range<u
                 out.push((*block, *start..*end));
             }
         }
-        Lines::Cells { block, rect } => out.extend(
-            rect_cells(doc, *block, rect)
+        Lines::Cells {
+            block,
+            rect,
+            reading,
+        } => out.extend(
+            lines_cells(doc, *block, rect, reading)
                 .into_iter()
                 .filter(|r| !r.is_empty())
                 .map(|r| (*block, r)),

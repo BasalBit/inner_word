@@ -1364,7 +1364,7 @@ impl Vim {
             let target = match found {
                 Found::Text(o) => Target::Chars(o.range(doc, cursor)),
                 Found::Range(r) => Target::Chars(r),
-                Found::Blocks(r) => Target::Lines(Lines::Blocks(r)),
+                Found::Blocks(r) => Target::Lines(buf::lines_of_blocks(doc, r)),
                 Found::Cell(block, r) => Target::Lines(Lines::Cell {
                     block,
                     start: r.start,
@@ -1440,7 +1440,15 @@ impl Vim {
                     0
                 };
                 self.visual.anchor = Position::new(r.start, column);
-                self.visual.cursor = Position::new(r.end - 1, 0);
+                let last = r.end - 1;
+                self.visual.cursor = Position::new(
+                    last,
+                    if buf::is_table(doc, last) {
+                        buf::len_of(doc, last)
+                    } else {
+                        0
+                    },
+                );
                 self.base = Base::Visual { line: true };
             }
         }

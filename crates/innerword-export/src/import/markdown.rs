@@ -16,7 +16,8 @@
 //! - Thematic breaks are dividers.
 //! - A GitHub table is a table of the document: its first row is the header
 //!   (unless every cell of it is empty, which is how the exporter says "no
-//!   header": then the row is left out and the table has none), the
+//!   header": then the row is left out and the table has none; a cell with
+//!   [`EMPTY_HEADER_ROW_MARK`] keeps an empty row the header), the
 //!   delimiter row gives each column's alignment, every cell is inline text
 //!   with its formatting (`<br>` is a line break in it, `\|` a pipe), and no
 //!   column widths are set: the columns are equal shares. A row with more
@@ -169,6 +170,7 @@ use super::images::NoImages;
 use super::{
     ImageProblem, ImageResolution, ImageResolver, ImportWarning, ImportWarningKind, Imported,
 };
+use crate::EMPTY_HEADER_ROW_MARK;
 
 /// What happens to a level-1 heading that opens the Markdown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1345,6 +1347,20 @@ struct Grid {
     /// list says nothing), so what they said is taken back.
     warnings: usize,
     problems: usize,
+    /// A cell of the head row held [`EMPTY_HEADER_ROW_MARK`]: the row is
+    /// the header even when it holds nothing.
+    marked: bool,
+}
+
+/// Whether raw inline HTML is [`EMPTY_HEADER_ROW_MARK`], with any white
+/// space inside the comment.
+fn is_empty_header_mark(raw: &str) -> bool {
+    let wanted = html::parse_tag(EMPTY_HEADER_ROW_MARK);
+    matches!(
+        (html::parse_tag(raw.trim()), wanted),
+        (Some((HtmlTag::Comment(inner), used)), Some((HtmlTag::Comment(mark), _)))
+            if used == raw.trim().len() && inner == mark
+    )
 }
 
 impl<'a> Importer<'a> {
@@ -1950,6 +1966,8 @@ impl<'a> Importer<'a> {
                 }
             }
             Event::End(TagEnd::Table) => return true,
+            // The mark of an empty header row leaves nothing in its cell.
+            Event::InlineHtml(text) if table.rows.len() == 1 && is_empty_header_mark(&text) => {}
             Event::Text(text) | Event::InlineHtml(text) | Event::Html(text) => {
                 table.cell.push_str(&text);
             }
@@ -2045,6 +2063,16 @@ impl<'a> Importer<'a> {
             }
             Event::End(TagEnd::Table) => self.end_grid(),
             Event::Start(Tag::Table(_)) | Event::End(TagEnd::TableHead | TagEnd::TableRow) => {}
+            // In a cell of the header row, the mark that says that the row is
+            // a header row even when it holds nothing.
+            Event::InlineHtml(raw)
+                if self.grid.as_ref().is_some_and(|grid| grid.rows.len() == 1)
+                    && is_empty_header_mark(&raw) =>
+            {
+                if let Some(grid) = &mut self.grid {
+                    grid.marked = true;
+                }
+            }
             event => self.content_event(event, offset),
         }
     }
@@ -2066,10 +2094,11 @@ impl<'a> Importer<'a> {
         // A head row with nothing in it is how Markdown says that the
         // table has no header. Nothing: a cell of white space (the
         // exporter writes one as character references) is a cell of the
-        // header.
-        let empty_head = rows
-            .first()
-            .is_some_and(|row| row.iter().all(Draft::is_empty));
+        // header, and so is a row with the mark of an empty header row.
+        let empty_head = !grid.marked
+            && rows
+                .first()
+                .is_some_and(|row| row.iter().all(Draft::is_empty));
         if empty_head {
             rows.remove(0);
         }
@@ -2231,6 +2260,7 @@ impl<'a> Importer<'a> {
                     in_cell: false,
                     warnings: self.warnings.len(),
                     problems: self.problems.len(),
+                    marked: false,
                 });
                 // Said after the table's count of warnings is taken: a table
                 // that is kept as text at its end says only that.

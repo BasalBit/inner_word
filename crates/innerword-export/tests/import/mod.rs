@@ -916,10 +916,81 @@ fn a_header_of_white_space_keeps_its_row() {
         same_table(&table(back), &imported.document.blocks()[0]);
         assert_eq!(export(&imported.document), markdown);
     }
-    // A header row with nothing in it is still no header, as GFM says.
+    // A header row with nothing in it is kept too (with its mark, below).
     let empty = grid(&[&["", ""], &["c", "d"]], "ll", true);
-    let back = import(&export(&Document::from_blocks(vec![empty])));
-    assert_eq!(describe(&back), ["table(1x2 ll): c¦d"]);
+    let back = import(&export(&Document::from_blocks(vec![empty.clone()])));
+    same_table(&empty, &back.document.blocks()[0]);
+}
+
+/// A header row whose cells are all empty (what Insert Table makes) is
+/// written with a mark in its first cell, an HTML comment a renderer does
+/// not show, so that it is not read as the empty header row that says "no
+/// header": an agent that writes back what it read, and a Markdown file
+/// imported again, keep the row and the flag. No cell gets a character it
+/// did not have. Without the mark an empty header row is still no header,
+/// as Markdown from elsewhere means it (the review's R1-F1).
+#[test]
+fn an_empty_header_row_is_written_with_a_mark_and_kept() {
+    let table = grid(&[&["", ""], &["c", "d"]], "lr", true);
+    let doc = Document::from_blocks(vec![
+        Block::paragraph("intro"),
+        table.clone(),
+        Block::paragraph("outro"),
+    ]);
+    let markdown = export(&doc);
+    assert_eq!(
+        markdown,
+        format!("intro\n\n| {EMPTY_HEADER_ROW_MARK} |  |\n| --- | ---: |\n| c | d |\n\noutro\n")
+    );
+    assert_eq!(EMPTY_HEADER_ROW_MARK, "<!-- header row -->");
+    let imported = import(&markdown);
+    assert_eq!(imported.warnings, [], "{markdown}");
+    same_table(&table, &imported.document.blocks()[1]);
+    assert_eq!(describe(&imported)[1], "table(2x2 header lr): ¦⏎c¦d");
+    assert_eq!(export(&imported.document), markdown);
+    // A table of one column and one row: its header row is all there is.
+    let one = grid(&[&[""]], "l", true);
+    let markdown = export(&Document::from_blocks(vec![one.clone()]));
+    assert_eq!(markdown, format!("| {EMPTY_HEADER_ROW_MARK} |\n| --- |\n"));
+    same_table(&one, &import(&markdown).document.blocks()[0]);
+    // An empty header row without the mark: no header and no row.
+    assert_eq!(
+        blocks("|  |  |\n|---|---|\n| c | d |\n"),
+        ["table(1x2 ll): c¦d"]
+    );
+    // The mark in any cell of the head, with or without spaces around it.
+    assert_eq!(
+        blocks("|  | <!--header row--> |\n|---|---|\n| c | d |\n"),
+        ["table(2x2 header ll): ¦⏎c¦d"]
+    );
+    // Beside text in the head it says nothing more, and leaves nothing.
+    assert_eq!(
+        blocks(&format!(
+            "| a {EMPTY_HEADER_ROW_MARK} | b |\n|---|---|\n| c | d |\n"
+        )),
+        ["table(2x2 header ll): a¦b⏎c¦d"]
+    );
+    // Anywhere else it is the HTML comment it is.
+    let (b, w) = warned(&format!(
+        "| a | b |\n|---|---|\n| {EMPTY_HEADER_ROW_MARK} | d |\n"
+    ));
+    assert_eq!(b, ["table(2x2 header ll): a¦b⏎¦d"]);
+    assert_eq!(w, [ImportWarningKind::HtmlComment]);
+    // A table kept as text does not show it.
+    let (b, w) = warned(&format!(
+        "- item\n\n  | {EMPTY_HEADER_ROW_MARK} |\n  |---|\n  | c |\n"
+    ));
+    assert!(!b[1].contains("header row"), "{b:?}");
+    assert_eq!(w, [ImportWarningKind::Table]);
+    // Cells of white space keep their no-break spaces, not the mark.
+    let spaced = grid(&[&["\u{a0}", ""], &["c", "d"]], "ll", true);
+    assert!(!export(&Document::from_blocks(vec![spaced])).contains("<!--"));
+    // A table without a header row is written as before.
+    let none = grid(&[&["c", "d"]], "ll", false);
+    assert_eq!(
+        export(&Document::from_blocks(vec![none])),
+        "|  |  |\n| --- | --- |\n| c | d |\n"
+    );
 }
 
 /// GFM drops the cells of a row past the header's width. Reading never

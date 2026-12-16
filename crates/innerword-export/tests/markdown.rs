@@ -11,10 +11,10 @@ use innerword_core::{
     table::{CELL_END, ROW_END},
 };
 use innerword_export::{
-    ExportAsset, ExportFormat, ExportOptions, ExportSource, ImageData, ImageFileFormat,
-    ImageSource, MarkdownComments, MarkdownHighlight, MarkdownImages, MarkdownOptions,
-    MarkdownPageBreak, PartTitles, PlainTextOptions, export, export_package, images_dir_name,
-    to_markdown, to_plain_text,
+    EMPTY_HEADER_ROW_MARK, ExportAsset, ExportFormat, ExportOptions, ExportSource, ImageData,
+    ImageFileFormat, ImageSource, MarkdownComments, MarkdownHighlight, MarkdownImages,
+    MarkdownOptions, MarkdownPageBreak, PartTitles, PlainTextOptions, export, export_package,
+    images_dir_name, to_markdown, to_plain_text,
 };
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
@@ -216,6 +216,10 @@ fn parse(markdown: &str) -> Vec<Line> {
     // and whether the next cell is the first of its row.
     let mut table: Option<usize> = None;
     let mut head_end = 0usize;
+    // The head row of the table being read, and whether it held the mark
+    // of an empty header row.
+    let mut in_head = false;
+    let mut head_marked = false;
     let mut first_cell = true;
     for event in Parser::new_ext(markdown, parser_options()) {
         // Footnote definitions hold comments, not document text.
@@ -347,9 +351,14 @@ fn parse(markdown: &str) -> Vec<Line> {
                 ));
                 cur = None;
             }
-            Event::Start(Tag::TableHead) => first_cell = true,
+            Event::Start(Tag::TableHead) => {
+                first_cell = true;
+                in_head = true;
+                head_marked = false;
+            }
             Event::End(TagEnd::TableHead) => {
                 head_end = lines[table.expect("a table")].text.len();
+                in_head = false;
             }
             Event::Start(Tag::TableRow) => {
                 first_cell = true;
@@ -369,9 +378,10 @@ fn parse(markdown: &str) -> Vec<Line> {
             Event::End(TagEnd::TableCell) => cur = None,
             Event::End(TagEnd::Table) => {
                 // A head row with nothing in it says: no header, and is not
-                // a row.
+                // a row (unless it has the mark that says it is one).
                 let line = &mut lines[table.take().expect("a table")];
-                let empty = line.text[..head_end].iter().all(|(c, _)| *c == CELL_END);
+                let empty =
+                    !head_marked && line.text[..head_end].iter().all(|(c, _)| *c == CELL_END);
                 if empty {
                     let from = (head_end + 1).min(line.text.len());
                     line.text.drain(..from);
@@ -423,6 +433,7 @@ fn parse(markdown: &str) -> Vec<Line> {
                     let i = cur.unwrap_or_else(|| panic!("<br> outside a cell in:\n{markdown}"));
                     lines[i].text.push(('\n', Style::default()));
                 }
+                t if in_head && t == EMPTY_HEADER_ROW_MARK => head_marked = true,
                 t if t.starts_with("<span ") || t == "</span>" || t.starts_with("<!--") => {}
                 other => panic!("unexpected inline HTML {other:?} in:\n{markdown}"),
             },
@@ -537,7 +548,9 @@ fn block_text(block: &Block, options: &MarkdownOptions, heading: bool) -> Vec<(c
 }
 
 /// What a parser finds of a table: its cells' text between separators. A
-/// header row with nothing in it is no header and no row.
+/// header row with nothing in it is no header and no row, unless it has
+/// [`EMPTY_HEADER_ROW_MARK`], which the exporter writes into a header row
+/// whose cells are all empty.
 fn expected_table(block: &Block, table: &Table, options: &MarkdownOptions, depth: usize) -> Line {
     let mut rows: Vec<Vec<Vec<(char, Style)>>> = Vec::new();
     for (cell, _) in block.cells() {
@@ -549,7 +562,7 @@ fn expected_table(block: &Block, table: &Table, options: &MarkdownOptions, depth
             .expect("a row")
             .push(block_text(&content, options, false));
     }
-    let mut header = table.header();
+    let header = table.header();
     if header && rows[0].iter().all(Vec::is_empty) {
         // A header of white space is written as its no-break spaces, one
         // at least in a cell that has any.
@@ -558,10 +571,9 @@ fn expected_table(block: &Block, table: &Table, options: &MarkdownOptions, depth
             .filter(|(cell, _)| cell.row == 0)
             .map(|(cell, _)| block.cell_content(cell).expect("a cell").text().to_string())
             .collect();
-        if texts.iter().all(String::is_empty) {
-            header = false;
-            rows.remove(0);
-        } else {
+        // A header row with nothing in it at all is written with the mark
+        // that says it is one, and stays.
+        if !texts.iter().all(String::is_empty) {
             for (cell, text) in rows[0].iter_mut().zip(&texts) {
                 let spaces = text.chars().filter(|c| *c == '\u{a0}').count();
                 if !text.is_empty() {
@@ -3408,9 +3420,10 @@ mod import;
 
 #[test]
 fn an_empty_table_is_exported_and_never_taken_for_a_blank_line() {
-    // Markdown: a table of one empty cell is a table, not a blank line.
+    // Markdown: a table of one empty cell is a table, not a blank line (a
+    // header row with nothing in it has the mark that says it is one).
     let one = Block::table(1, 1, true);
-    assert_eq!(md(vec![one.clone()]), "|  |\n| --- |\n");
+    assert_eq!(md(vec![one.clone()]), "| <!-- header row --> |\n| --- |\n");
     assert_eq!(
         md(vec![
             Block::paragraph("a"),

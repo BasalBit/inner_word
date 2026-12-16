@@ -73,6 +73,17 @@ use escape::{
 };
 use inline::{Anchor, render_inline, render_table_cell};
 
+/// What the first cell of a header row whose cells are all empty holds in
+/// Markdown: an HTML comment, which a renderer does not show. GFM has no
+/// table without a header row, and an empty header row is how Markdown
+/// says "no header" (the exporter writes a table without one so, and the
+/// importer reads it so); the mark tells the importer that this empty row
+/// is a header row of the table, so that an agent that writes back what it
+/// read, or a Markdown file imported again, keeps it. The importer takes
+/// it in any cell of the header row, with any white space inside the
+/// comment; anywhere else it is an HTML comment like any other.
+pub const EMPTY_HEADER_ROW_MARK: &str = "<!-- header row -->";
+
 /// What happens to comment threads in Markdown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MarkdownComments {
@@ -633,7 +644,8 @@ impl<'a, 'p> Writer<'a, 'p> {
     /// A table as a GitHub table: a line a row, the delimiter row after the
     /// first with each column's alignment, no padding. A table without a
     /// header row is written with an empty one, which is how GFM says "no
-    /// header". A cell is the inline Markdown of its text, a line break in
+    /// header"; a header row with nothing in it has [`EMPTY_HEADER_ROW_MARK`]
+    /// in its first cell. A cell is the inline Markdown of its text, a line break in
     /// it `<br>`, a pipe `\|`. The widths are not written: Markdown has no
     /// place for them.
     fn table(&self, index: usize, block: &Block, table: &Table) -> String {
@@ -699,6 +711,12 @@ impl<'a, 'p> Writer<'a, 'p> {
                         *cell = "&nbsp;".repeat(no_break_spaces(text).max(1));
                     }
                 }
+            } else if head.iter().all(String::is_empty)
+                && let Some(first) = head.first_mut()
+            {
+                // A header row with nothing in it at all: the mark says
+                // that it is one, and gives no cell a character.
+                *first = EMPTY_HEADER_ROW_MARK.to_string();
             }
             head
         } else {

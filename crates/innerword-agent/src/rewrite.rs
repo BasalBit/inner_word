@@ -527,9 +527,45 @@ fn bag(block: &Block) -> HashMap<String, usize> {
 /// ([`edit_cells`]); any other change of a table replaces it.
 fn same_table_shape(a: &Block, b: &Block) -> bool {
     match (a.as_table(), b.as_table()) {
-        (Some(x), Some(y)) => x.aligns() == y.aligns() && x.header() == y.header(),
+        (Some(x), Some(y)) => {
+            x.aligns() == y.aligns()
+                && (x.header() == y.header() || with_the_empty_header_of(a, b).is_some())
+        }
         _ => false,
     }
+}
+
+/// Whether `block` is a table whose header row is on and holds nothing: what Insert Table
+/// makes, and what Markdown without [`EMPTY_HEADER_ROW_MARK`] cannot tell from a table
+/// without a header row.
+///
+/// [`EMPTY_HEADER_ROW_MARK`]: innerword_export::EMPTY_HEADER_ROW_MARK
+pub(crate) fn has_an_empty_header_row(block: &Block) -> bool {
+    block.as_table().is_some_and(Table::header)
+        && block
+            .cells()
+            .take_while(|(cell, _)| cell.row == 0)
+            .all(|(_, range)| range.is_empty())
+}
+
+/// The new table `new` as it stands for the old table `old`: when `old` has a header row
+/// with nothing in it ([`has_an_empty_header_row`]) and `new`, of as many columns, has no
+/// header row, `new` with that empty header row above its rows. Markdown says "no header"
+/// with an empty head row, and that is also what a table whose header row is empty reads
+/// as without the mark the exporter writes: an agent's own table at the place of such a
+/// table keeps its header row (the review's R1-F1). `None` otherwise.
+fn with_the_empty_header_of(old: &Block, new: &Block) -> Option<Block> {
+    let (was, now) = (old.as_table()?, new.as_table()?);
+    if now.header() || was.columns() != now.columns() || !has_an_empty_header_row(old) {
+        return None;
+    }
+    let mut rows: Vec<Vec<Block>> = vec![vec![Block::new(BlockKind::Paragraph); now.columns()]];
+    rows.extend(
+        table_cells(new)
+            .into_iter()
+            .map(|row| row.into_iter().map(|cell| cell.content).collect()),
+    );
+    Some(Block::table_with_cells(now.clone().with_header(true), rows))
 }
 
 /// How much one table of a shape is another: the share of the words they have in common,
@@ -604,7 +640,8 @@ fn edit_block(ed: &mut EditorState, index: usize, new: &Block) {
         return;
     }
     if old.is_table() && new.is_table() {
-        edit_cells(ed, index, &old, new);
+        let headed = with_the_empty_header_of(&old, new);
+        edit_cells(ed, index, &old, headed.as_ref().unwrap_or(new));
         return;
     }
     edit_text(ed, index, 0, &old, new);

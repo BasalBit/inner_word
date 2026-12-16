@@ -27,6 +27,7 @@ use innerword_core::{Block, Document, ImageId, Position, TextRange, text};
 
 use crate::error::{Error, Occurrence, Result};
 use crate::markdown_in;
+use crate::rewrite;
 use crate::sections::heading_above;
 use crate::types::MatchedAs;
 
@@ -161,11 +162,26 @@ pub(crate) fn find(document: &Document, wanted: &str, literal: bool) -> Result<M
         // would be found on the line break before the table.
         if blocks.len() == 1 && blocks[0].is_table() {
             let wanted = blocks[0].flat_text();
+            // A table whose header row is on and empty reads, without the mark the
+            // exporter writes for it, as a table without a header: such a table is the
+            // one named when the rest of it is.
+            let headed = blocks[0]
+                .as_table()
+                .filter(|table| !table.header())
+                .map(|table| format!("{}\n{wanted}", "\t".repeat(table.columns() - 1)));
             let ranges: Vec<TextRange> = document
                 .blocks()
                 .iter()
                 .enumerate()
-                .filter(|(_, block)| block.is_table() && block.flat_text() == wanted)
+                .filter(|(_, block)| {
+                    block.is_table()
+                        && (block.flat_text() == wanted
+                            || headed.as_ref().is_some_and(|headed| {
+                                block.column_count() == blocks[0].column_count()
+                                    && rewrite::has_an_empty_header_row(block)
+                                    && block.flat_text() == *headed
+                            }))
+                })
                 .map(|(index, block)| {
                     TextRange::new(Position::new(index, 0), Position::new(index, block.len()))
                 })

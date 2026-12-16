@@ -642,17 +642,128 @@ fn an_empty_table_written_back_as_read_stays() {
     let same = replace(&fx, doc.id, &read);
     assert!(!same.written.changed, "{same:?}");
     assert_eq!(fx.document(doc.id), before);
-    // The table with a header row that is empty too: read as no header, and still there.
+    // The table with a header row that is empty too, as Insert Table makes it: the
+    // header row and its flag stay.
     let doc = fx.create(None, "# Notes\n\nBefore.\n");
     change(&fx, doc.id, |ed| {
         ed.set_caret(innerword_core::Position::new(1, 0));
         assert!(ed.insert_table_sized(3, 3, true));
     });
+    let before = fx.document(doc.id);
     let read = fx.markdown(doc.id);
-    replace(&fx, doc.id, &read);
-    let after = fx.document(doc.id);
-    assert!(after.blocks().iter().any(Block::is_table), "{read}");
+    let same = replace(&fx, doc.id, &read);
+    assert!(!same.written.changed, "{read}\n{same:?}");
+    assert_eq!(fx.document(doc.id), before);
     assert_eq!(fx.markdown(doc.id), read);
+}
+
+/// The document of the review's R1-F1: a table whose header row is on and empty, between
+/// two paragraphs, with a comment on a cell of its body.
+fn empty_header(fx: &Fixture) -> (DocumentId, u64) {
+    let doc = fx.create(None, "intro\n\n| a | b |\n|---|---|\n| c | d |\n\noutro\n");
+    change(fx, doc.id, |ed| {
+        let table = Block::table_with_cells(
+            innerword_core::Table::new(2, true),
+            vec![
+                vec![Block::paragraph(""), Block::paragraph("")],
+                vec![Block::paragraph("c"), Block::paragraph("d")],
+            ],
+        );
+        *ed = EditorState::new(Document::from_blocks(vec![
+            Block::paragraph("intro"),
+            table,
+            Block::paragraph("outro"),
+        ]));
+    });
+    let thread = comment(fx, doc.id, "c");
+    (doc.id, thread)
+}
+
+/// The header flag and the empty header row of the table in `document`.
+fn header_of(document: &Document) -> (bool, Vec<Vec<String>>) {
+    let index = document.blocks().iter().position(Block::is_table).unwrap();
+    (
+        document.blocks()[index].as_table().unwrap().header(),
+        cells(document, index),
+    )
+}
+
+#[test]
+fn an_empty_header_row_written_back_as_read_changes_nothing() {
+    let fx = fixture();
+    let (id, thread) = empty_header(&fx);
+    let before = fx.document(id);
+    let dump = fx.dump();
+    let read = fx.markdown(id);
+    assert!(read.contains("| <!-- header row --> |  |"), "{read}");
+    let same = replace(&fx, id, &read);
+    assert!(!same.written.changed, "{same:?}");
+    assert_eq!(fx.document(id), before);
+    assert_eq!(fx.dump(), dump, "no version, no write");
+    assert_eq!(anchors(&fx, id), [(thread, Some("c".into()))]);
+    // The same as a dry run says.
+    let dry = fx
+        .library
+        .replace_document(&ReplaceDocumentRequest {
+            document: id.into(),
+            markdown: read.clone(),
+            write: innerword_agent::WriteOptions {
+                dry_run: true,
+                ..claude()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!dry.written.changed, "{dry:?}");
+}
+
+#[test]
+fn a_table_given_with_an_empty_head_where_the_header_row_is_empty_keeps_it() {
+    let fx = fixture();
+    let (id, thread) = empty_header(&fx);
+    let before = fx.document(id);
+    // As an agent writes a table of its own: an empty head row, no mark.
+    let unmarked = "intro\n\n|  |  |\n| --- | --- |\n| c | d |\n\noutro\n";
+    let same = replace(&fx, id, unmarked);
+    assert!(!same.written.changed, "{same:?}");
+    assert_eq!(fx.document(id), before);
+    // A cell changed: the table is edited in place, its header row kept, and the comment
+    // on the cell that did not change stays.
+    let changed = replace(&fx, id, &unmarked.replace("| d |", "| e |"));
+    assert!(changed.written.changed);
+    let after = fx.document(id);
+    assert_eq!(
+        header_of(&after),
+        (
+            true,
+            vec![vec!["".into(), "".into()], vec!["c".into(), "e".into()]]
+        )
+    );
+    assert_eq!(after.blocks()[1].id(), before.blocks()[1].id());
+    assert_eq!(anchors(&fx, id), [(thread, Some("c".into()))]);
+    // A whole table as the old text of an edit, without the mark, is found there; the
+    // new one takes its place with the header row.
+    edit(
+        &fx,
+        id,
+        "|  |  |\n| --- | --- |\n| c | e |",
+        "|  |  |\n| --- | --- |\n| c | f |",
+    )
+    .unwrap();
+    assert_eq!(
+        header_of(&fx.document(id)),
+        (
+            true,
+            vec![vec!["".into(), "".into()], vec!["c".into(), "f".into()]]
+        )
+    );
+    assert_eq!(anchors(&fx, id), [(thread, Some("c".into()))]);
+    // Markdown from elsewhere with an empty head is still a table without a header.
+    let other = fx.create(None, "|  |  |\n|---|---|\n| x | y |\n");
+    assert_eq!(
+        header_of(&fx.document(other.id)),
+        (false, vec![vec!["x".into(), "y".into()]])
+    );
 }
 
 #[test]

@@ -1420,3 +1420,145 @@ fn page_break_in_a_table_makes_a_paragraph_below_and_twice_a_page_break_below() 
     );
     sound(&e);
 }
+
+// ----- what the check of the first attempt found --------------------------------------
+
+#[test]
+fn a_quote_and_dashes_at_a_cells_start_act_as_at_a_blocks_start() {
+    // A quote at the start of every cell opens (3.3), the first one and
+    // those after a separator alike, as it does in a paragraph.
+    for (row, column) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let mut e = ed(vec![table(&[&["", ""], &["", ""]])]);
+        e.set_caret(at(&e, 0, row, column, 0));
+        typ(&mut e, "\"");
+        assert_eq!(
+            cells(&e, 0)[row][column],
+            "\u{201C}",
+            "cell ({row}, {column})"
+        );
+        typ(&mut e, "a\"");
+        assert_eq!(
+            cells(&e, 0)[row][column],
+            "\u{201C}a\u{201D}",
+            "cell ({row}, {column})"
+        );
+        typ(&mut e, " '");
+        assert_eq!(cells(&e, 0)[row][column], "\u{201C}a\u{201D} \u{2018}");
+        sound(&e);
+    }
+    // After text in the cell before, too: the separator is a cell's edge.
+    let mut e = ed(vec![table(&[&["a", ""]])]);
+    e.set_caret(at(&e, 0, 0, 1, 0));
+    typ(&mut e, "'");
+    assert_eq!(cells(&e, 0), owned(&[&["a", "\u{2018}"]]));
+    // `--` at a cell's start waits for the next character, as at a block's
+    // start, in every cell.
+    for column in [0, 1] {
+        let mut e = ed(vec![table(&[&["", ""]])]);
+        e.set_caret(at(&e, 0, 0, column, 0));
+        typ(&mut e, "--");
+        assert_eq!(cells(&e, 0)[0][column], "--", "column {column}");
+        typ(&mut e, " x");
+        assert_eq!(cells(&e, 0)[0][column], "\u{2014} x", "column {column}");
+        sound(&e);
+        // A third dash keeps them literal, as at a block's start.
+        let mut e = ed(vec![table(&[&["", ""]])]);
+        e.set_caret(at(&e, 0, 0, column, 0));
+        typ(&mut e, "--- x");
+        assert_eq!(cells(&e, 0)[0][column], "--- x", "column {column}");
+    }
+    // In the middle of a cell's text it is the em dash at once.
+    let mut e = ed(vec![table(&[&["", "a"]])]);
+    e.set_caret(end_of(&e, 0, 0, 1));
+    typ(&mut e, " --");
+    assert_eq!(cells(&e, 0), owned(&[&["", "a \u{2014}"]]));
+}
+
+#[test]
+fn a_cut_from_a_table_to_the_void_block_below_takes_what_it_copies() {
+    // From inside the table to the divider below: the rows covered are
+    // emptied and the divider, which the copy has, goes too.
+    let mut e = ed(vec![
+        table(&[&["ab", "cd"]]),
+        Block::new(BlockKind::Divider),
+        para("z"),
+    ]);
+    e.set_selection(Selection::new(p(0, 1), p(1, 0)));
+    let f = e.copy();
+    assert_eq!(f.blocks().len(), 2);
+    assert!(f.blocks()[1].kind().is_void());
+    e.cut();
+    assert_eq!(e.document().block_count(), 2);
+    assert_eq!(cells(&e, 0), owned(&[&["", ""]]));
+    assert_eq!(texts(&e)[1], "z");
+    assert_eq!(caret(&e), at(&e, 0, 0, 0, 0));
+    sound(&e);
+    // From the table's end to the divider: only the divider is copied,
+    // and only the divider goes; a paste puts back one.
+    let mut e = ed(vec![
+        table(&[&["ab", "cd"]]),
+        Block::new(BlockKind::Divider),
+        para("z"),
+    ]);
+    let end = e.document().blocks()[0].len();
+    e.set_selection(Selection::new(p(0, end), p(1, 0)));
+    let f = e.copy();
+    assert_eq!(f.blocks().len(), 1);
+    assert!(f.blocks()[0].kind().is_void());
+    e.cut();
+    assert_eq!(e.document().block_count(), 2);
+    assert_eq!(cells(&e, 0), owned(&[&["ab", "cd"]]));
+    assert_eq!(texts(&e)[1], "z");
+    e.paste(&f);
+    let dividers = e
+        .document()
+        .blocks()
+        .iter()
+        .filter(|b| b.kind().is_void())
+        .count();
+    assert_eq!(dividers, 1, "{:?}", kinds(&e));
+    sound(&e);
+    // An image below the table, the last block: it goes, and the table
+    // keeps a paragraph after it.
+    let mut e = ed(vec![table(&[&["ab"]]), pic()]);
+    let end = e.document().blocks()[0].len();
+    e.set_selection(Selection::new(p(0, end), p(1, 0)));
+    e.cut();
+    assert!(e.document().blocks().iter().all(|b| !b.kind().is_void()));
+    assert_eq!(cells(&e, 0), owned(&[&["ab"]]));
+    sound(&e);
+}
+
+#[test]
+fn a_replacement_over_blocks_that_touches_a_table_never_moves_text_into_it() {
+    // From a paragraph's start to the table's start: a case change goes
+    // block by block, the paragraph stays and the cell keeps its text.
+    let mut e = ed(vec![para("above"), table(&[&["a", "b"]]), para("x")]);
+    let r = TextRange::new(p(0, 0), p(1, 0));
+    let flat = e.document().text_in(r);
+    assert!(e.replace_range(r, &flat.to_uppercase()));
+    assert_eq!(texts(&e)[0], "ABOVE");
+    assert_eq!(cells(&e, 1), owned(&[&["a", "b"]]));
+    assert_eq!(texts(&e)[2], "x");
+    sound(&e);
+    // From the table's end into the paragraph below: no line break is
+    // left in the paragraph.
+    let mut e = ed(vec![table(&[&["a", "b"]]), para("below")]);
+    let end = e.document().blocks()[0].len();
+    let r = TextRange::new(p(0, end), p(1, 3));
+    let flat = e.document().text_in(r);
+    assert!(e.replace_range(r, &flat.to_uppercase()));
+    assert_eq!(cells(&e, 0), owned(&[&["a", "b"]]));
+    assert_eq!(texts(&e)[1], "BELow");
+    sound(&e);
+    // A replacement that does not line up is refused, nothing changed.
+    let mut e = ed(vec![para("above"), table(&[&["a", "b"]])]);
+    assert!(!e.replace_range(TextRange::new(p(0, 0), p(1, 0)), "new"));
+    assert_eq!(texts(&e)[0], "above");
+    assert_eq!(cells(&e, 1), owned(&[&["a", "b"]]));
+    assert_eq!(e.undo_depth(), 0);
+    // Blocks without a table merge as before.
+    let mut e = ed(vec![para("ab"), para("cd")]);
+    assert!(e.replace_range(TextRange::new(p(0, 1), p(1, 1)), "X"));
+    assert_eq!(texts(&e), vec!["aXd"]);
+}

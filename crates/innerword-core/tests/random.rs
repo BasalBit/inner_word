@@ -1390,15 +1390,11 @@ fn check_cells(e: &EditorState, was: &Before, allowed: &Allowed, what: &str) {
                     .fill
                     .filter(|(t, _)| t == id && !was.covered.contains_key(id))
                     .map(|(_, c)| c.row * columns + c.column);
-                // A replacement over blocks that covers no cell of a table
-                // is a deletion and an insertion where the caret lands,
-                // which can be a cell (the start of a table after blocks
-                // removed whole, 3.4).
-                let landed = after_caret
-                    .filter(|(t, _)| t == id && !was.covered.contains_key(id))
-                    .map(|(_, c)| c.row * columns + c.column);
+                // A replacement over blocks with a table among them is made
+                // block by block or not at all: no cell takes in outside
+                // text, also where it only touches the table at an edge.
                 for (k, (a, b)) in old.iter().flatten().zip(new.iter().flatten()).enumerate() {
-                    if Some(k) == one_cell || Some(k) == landed {
+                    if Some(k) == one_cell {
                         continue;
                     }
                     assert_eq!(

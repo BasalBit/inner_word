@@ -30,12 +30,13 @@ impl EditorState {
     /// line break of the flat text is), and otherwise not at all: then
     /// nothing changes and the answer is `false`
     /// ([`ACROSS_CELLS`](crate::table::ACROSS_CELLS) is the sentence for
-    /// it). A range over several blocks that covers cells of a table is
+    /// it). A range over several blocks with a table among them (covering
+    /// cells of it, or only starting at its end or ending at its start) is
     /// the same: a replacement that lines up with its flat text
     /// ([`Document::text_in`](crate::Document::text_in)) character for
     /// character is made block by block, each block and each cell keeping
     /// its place (a case change over a table and the text around it); any
-    /// other is refused.
+    /// other is refused, so no text outside a table ever moves into a cell.
     pub fn replace_range(&mut self, range: TextRange, replacement: &str) -> bool {
         let s = self.doc.clamp_position(range.start);
         let e = self.doc.clamp_position(range.end);
@@ -50,10 +51,12 @@ impl EditorState {
             // across a cell edge that does not line up changes nothing.
             return false;
         }
-        if s.block != e.block
-            && (s.block..=e.block)
-                .any(|i| super::tables::covered_rect(&self.doc, s, e, i).is_some())
-        {
+        if s.block != e.block && (s.block..=e.block).any(|i| self.doc.blocks[i].kind.is_table()) {
+            // A table among the blocks, covered or only touched at an
+            // edge: block by block or not at all. A deletion and an
+            // insertion would put the outside text into a cell (the caret
+            // lands in the table's first cell when the blocks before it go
+            // whole) or a line break before the text after it.
             return self.replace_block_by_block(s, e, &rep);
         }
         let attrs = if s < e {
@@ -84,8 +87,8 @@ impl EditorState {
         })
     }
 
-    /// A replacement of `s..e` (over several blocks, covering cells of a
-    /// table) made block by block, when it lines up with the flat text
+    /// A replacement of `s..e` (over several blocks, a table among them)
+    /// made block by block, when it lines up with the flat text
     /// character for character; `false` and nothing changed otherwise.
     fn replace_block_by_block(&mut self, s: Position, e: Position, rep: &str) -> bool {
         let old = self.doc.text_in(TextRange::new(s, e));

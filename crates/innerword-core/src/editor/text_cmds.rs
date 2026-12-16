@@ -574,6 +574,14 @@ impl EditorState {
             return caret.unwrap_or(p);
         }
         if s >= e {
+            // The start moved past a table onto the end itself. When that
+            // is a void block's one position it is still covered, as a void
+            // block at an end always is, and as a copy of the range takes
+            // it: cut must not leave behind what it copied.
+            if s == e && self.doc.blocks[e.block].kind.is_void() {
+                let p = self.remove_whole(e.block, e.block);
+                return caret.unwrap_or(p);
+            }
             return caret.unwrap_or(s);
         }
         let p = self.delete_whole_or_merge(s, e);

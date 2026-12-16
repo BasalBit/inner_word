@@ -55,6 +55,9 @@
 //! The image is held by the id of its block. A change from elsewhere that
 //! is taken over in the middle of a drag (`Editor::adopt_document`) either
 //! still has the block, and the drag goes on, or not, and it ends.
+//!
+//! **A column's border** of a table is dragged the same way (a preview, a
+//! chip, `escape`, one undo step at the release): `crate::tables`.
 
 use std::{ops::Range, time::Duration};
 

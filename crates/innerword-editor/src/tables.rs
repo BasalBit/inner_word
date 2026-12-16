@@ -65,8 +65,9 @@ pub struct TableAtCaret {
     pub block: usize,
     /// The cell the caret (the selection's head) is in.
     pub cell: Cell,
-    /// How many rows and columns the table has.
+    /// How many rows the table has.
     pub rows: usize,
+    /// How many columns the table has.
     pub columns: usize,
     /// Its first row is a header row.
     pub header: bool,

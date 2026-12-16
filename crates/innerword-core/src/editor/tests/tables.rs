@@ -369,8 +369,10 @@ fn a_tab_in_a_cell_becomes_a_space() {
     e.set_caret(p(0, 0));
     e.insert_text("a\tb");
     assert_eq!(cells(&e, 0), owned(&[&["a b", ""]]));
+    // A paste with a tab is cells (3.6): it fills the grid from the caret's
+    // cell, and no tab reaches the text.
     e.paste(&Fragment::new(vec![Block::paragraph("c\td")]));
-    assert_eq!(cells(&e, 0), owned(&[&["a bc d", ""]]));
+    assert_eq!(cells(&e, 0), owned(&[&["c", "d"]]));
     sound(&e);
     // Built and read with a tab.
     assert_eq!(grid(&table(&[&["x\ty", "z"]])), owned(&[&["x y", "z"]]));
@@ -725,9 +727,12 @@ fn no_merge_split_or_slice_reaches_into_a_table() {
     assert_eq!(e.document().block_count(), 1);
     assert_eq!(cells(&e, 0), owned(&[&["a\nx\ny\n1", "b1"], &["a2", "b2"]]));
     sound(&e);
+    // At the start of a table that opens the document Enter makes a
+    // paragraph above it (3.2); the table is not split.
     e.set_caret(p(0, 0));
     e.insert_paragraph_break();
-    assert_eq!(e.document().block_count(), 1);
+    assert_eq!(e.document().block_count(), 2);
+    assert_eq!(cells(&e, 1), owned(&[&["a\nx\ny\n1", "b1"], &["a2", "b2"]]));
     sound(&e);
 
     // `delete_range_impl`'s merge: an end inside a table empties the rows it

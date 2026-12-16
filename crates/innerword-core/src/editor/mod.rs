@@ -7,6 +7,7 @@ mod comments;
 mod format;
 mod rules;
 mod search_cmds;
+mod tables;
 mod text_cmds;
 
 #[cfg(test)]
@@ -502,14 +503,43 @@ impl EditorState {
         total.finish()
     }
 
-    /// The selected text, blocks joined by `\n` (empty for a caret).
+    /// The selected text, blocks joined by `\n` (empty for a caret). Of
+    /// a table, the cells the selection covers (a rectangle, or the rows
+    /// to the table's edge when it runs out of the table) as tab-separated
+    /// rows, the flat text of those cells: never the cells between the
+    /// ends in reading order that a rectangle leaves out.
     pub fn selected_text(&self) -> String {
-        self.doc.text_in(self.selection.range())
+        let r = self.selection.range();
+        if !r.is_empty() && self.selection_ends_in_a_table() {
+            return self.doc.fragment(r).to_plain_text();
+        }
+        self.doc.text_in(r)
     }
 
-    /// Statistics for the selected text.
+    /// Statistics for the selected text. Of a table, the cells the
+    /// selection covers, as one paragraph.
     pub fn selection_stats(&self) -> Stats {
-        self.doc.stats_in(self.selection.range())
+        let r = self.selection.range();
+        if r.is_empty() || !self.selection_ends_in_a_table() {
+            return self.doc.stats_in(r);
+        }
+        let mut s = Stats::default();
+        for i in r.start.block..=r.end.block {
+            let b = &self.doc.blocks[i];
+            let pieces = tables::covered_pieces(&self.doc, r.start, r.end, i);
+            if b.kind.is_table() {
+                let joined: Vec<&str> = pieces.iter().map(|p| &b.text[p.clone()]).collect();
+                let text = joined.join(&crate::table::CELL_END.to_string());
+                if !text.is_empty() {
+                    s += Stats::of_text(&text);
+                }
+            } else {
+                for p in pieces {
+                    s += Stats::of_text(&b.text[p]);
+                }
+            }
+        }
+        s.finish()
     }
 
     /// Checks the document invariants and that the selection is valid.
@@ -744,30 +774,30 @@ impl EditorState {
     }
 
     /// Byte ranges of the selection in every touched non-void block, in
-    /// order (in a table one for each cell piece, never a separator); code
-    /// blocks are included only with `include_code`.
+    /// order; code blocks are included only with `include_code`. In a
+    /// table, the text of each covered cell whole (3.5: the rectangle
+    /// between two cells, or the rows to the table's edge when the
+    /// selection runs out of it; empty cells left out), or with both ends
+    /// in one cell the text between them: never a separator (which keeps
+    /// the default attributes), never a cell the selection does not cover.
+    /// The chokepoint of formatting and comments, which so act cell by
+    /// cell.
     pub(crate) fn selected_ranges(&self, include_code: bool) -> Vec<(usize, Range<usize>)> {
         let r = self.selection.range();
         let mut out = Vec::new();
+        if r.is_empty() {
+            return out;
+        }
         for i in r.start.block..=r.end.block {
             let b = &self.doc.blocks[i];
             if b.is_void() || (!include_code && b.kind.is_code()) {
                 continue;
             }
-            let from = if i == r.start.block {
-                r.start.offset
-            } else {
-                0
-            };
-            let to = if i == r.end.block {
-                r.end.offset
-            } else {
-                b.len()
-            };
-            // In a table, the part of each cell the range covers, never a
-            // separator (which keeps the default attributes): so "is all of
-            // it bold" reads the cells' text only.
-            out.extend(b.cell_pieces(from..to).into_iter().map(|r| (i, r)));
+            out.extend(
+                tables::covered_pieces(&self.doc, r.start, r.end, i)
+                    .into_iter()
+                    .map(|p| (i, p)),
+            );
         }
         out
     }
@@ -780,9 +810,21 @@ fn has_anchors(b: &Block) -> bool {
 /// The attributes new text inherits at `offset` of `block`: those of the
 /// preceding character (else the following one); the link and comment
 /// anchors only when both neighbours share them (typing strictly inside).
+/// In a table the neighbours are those in the cell: at a cell's start the
+/// cell's first character, never the cell before it (a separator is
+/// neither).
 pub(crate) fn inherited_attrs(block: &Block, offset: usize) -> InlineAttrs {
-    let before = block.attrs_before(offset);
-    let after = block.attrs_at(offset);
+    let (mut before, mut after) = (block.attrs_before(offset), block.attrs_at(offset));
+    if block.kind.is_table()
+        && let Some((_, cell)) = block.cell_at(offset)
+    {
+        if offset <= cell.start {
+            before = None;
+        }
+        if offset >= cell.end {
+            after = None;
+        }
+    }
     let mut a = before.or(after).cloned().unwrap_or_default();
     match (before, after) {
         (Some(b), Some(f)) => {

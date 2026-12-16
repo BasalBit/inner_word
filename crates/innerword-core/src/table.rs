@@ -57,6 +57,18 @@ pub const COLUMN_WIDTH_STEP: u16 = 50;
 /// The whole width of a table, in thousandths.
 const FULL_WIDTH: u16 = 1000;
 
+/// What a writer is told when a change would move text between cells of a
+/// table and so was not made: the one sentence beside
+/// [`EditorState::replace_range`](crate::EditorState::replace_range)'s
+/// refusal, for a caller that can be refused (a toast, Vim's command line).
+pub const ACROSS_CELLS: &str =
+    "That change would move text between cells of a table, so nothing was changed.";
+
+/// The rows of a table "Insert Table" makes: a header row and two.
+pub const NEW_TABLE_ROWS: usize = 3;
+/// The columns of a table "Insert Table" makes.
+pub const NEW_TABLE_COLUMNS: usize = 3;
+
 /// Whether `c` is one of the two separators of a table's text.
 pub fn is_separator(c: char) -> bool {
     c == CELL_END || c == ROW_END
@@ -114,7 +126,6 @@ pub struct Table {
     header: bool,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl Table {
     /// A table of `columns` columns (clamped to `1..=MAX_COLUMNS`), each
     /// flush left, no widths set.
@@ -208,6 +219,9 @@ impl Table {
 
     pub(crate) fn set_widths(&mut self, widths: Option<&[u16]>) {
         self.widths = widths.map(|w| {
+            if widths_are_valid(w, self.columns()) {
+                return w.to_vec().into_boxed_slice();
+            }
             let raw: Vec<Option<f64>> = w.iter().map(|w| Some(f64::from(*w))).collect();
             fit_widths(&raw, self.columns())
         });
@@ -641,6 +655,34 @@ impl Block {
             .collect()
     }
 
+    /// The cells of a table as paragraphs of their text and formatting,
+    /// row by row (nothing for any other block).
+    pub(crate) fn cell_blocks(&self) -> Vec<Vec<Block>> {
+        if !self.kind.is_table() {
+            return Vec::new();
+        }
+        let mut grid: Vec<Vec<Block>> = Vec::new();
+        for (cell, range) in self.cells() {
+            if cell.column == 0 {
+                grid.push(Vec::new());
+            }
+            grid.last_mut()
+                .expect("a row")
+                .push(self.piece_block(range));
+        }
+        grid
+    }
+
+    /// The offset of `inside` bytes into `cell` (clamped to the cell), for
+    /// a cell the table has; `None` otherwise.
+    pub(crate) fn offset_in_cell(&self, cell: Cell, inside: usize) -> Option<usize> {
+        let r = self.cell_range(cell)?;
+        Some(text::floor_char_boundary(
+            &self.text,
+            (r.start + inside).min(r.end),
+        ))
+    }
+
     /// The content of `cell` as a paragraph: its text and formatting.
     /// `None` for a cell the table does not have and for any other block.
     pub fn cell_content(&self, cell: Cell) -> Option<Block> {
@@ -989,7 +1031,6 @@ impl Block {
 /// The shape changes of a table. Each rebuilds the text and the runs
 /// together, so they cannot disagree; the editing engine's table commands
 /// call them, each inside one undo step.
-#[cfg_attr(not(test), allow(dead_code))]
 impl Block {
     /// The table's own metadata, mutably.
     fn table_mut(&mut self) -> Option<&mut Table> {

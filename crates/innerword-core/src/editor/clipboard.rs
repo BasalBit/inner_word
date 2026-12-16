@@ -6,6 +6,7 @@ use crate::history::EditKind;
 use crate::position::Position;
 
 use super::blocks::clean_fragment_blocks;
+use super::tables::grid_of;
 use super::text_cmds::Dir;
 use super::{EditorState, inherited_attrs};
 
@@ -78,10 +79,25 @@ impl EditorState {
     ///   block's kind unless that block is empty); blocks in between are
     ///   inserted whole. Void blocks and tables never merge: a fragment
     ///   that is one table goes in as a block of its own.
-    /// - Into a table: the fragment goes into the caret's cell as running
-    ///   text (several blocks joined by line breaks, a table's cells by
-    ///   spaces), formatting kept; void blocks (a picture, a divider) go
-    ///   below the table, the caret onto the last of them.
+    /// - Into a table, a fragment of one table (cells copied here) or text
+    ///   with a tab in it (cells copied from a spreadsheet: each block a
+    ///   row, its tabs between the cells) fills the grid from the caret's
+    ///   cell to the right and down, replacing what those cells hold, and
+    ///   the table grows by rows and columns to take it all (past
+    ///   [`MAX_ROWS`](crate::table::MAX_ROWS) or
+    ///   [`MAX_COLUMNS`](crate::table::MAX_COLUMNS) what does not fit is
+    ///   joined into the last row or column:
+    ///   [`EditorState::paste_overflows_table`] says so beforehand); the
+    ///   caret goes to the end of the last cell filled. Any other fragment
+    ///   goes into the caret's cell as running text (several blocks joined
+    ///   by line breaks, a table's cells by spaces), formatting kept; void
+    ///   blocks (a picture, a divider) go below the table, the caret onto
+    ///   the last of them.
+    /// - Over cells the selection covers (a rectangle, or rows when it
+    ///   runs out of a table) the selection is first deleted as typing
+    ///   deletes it (the cells emptied, never removed), and the paste goes
+    ///   where typing would: into the first covered cell when the
+    ///   selection starts in the table.
     ///
     /// Comment anchors in the fragment are dropped. The caret ends after the
     /// pasted content.
@@ -89,7 +105,7 @@ impl EditorState {
         self.edit(EditKind::Other, |ed| ed.paste_impl(fragment))
     }
 
-    fn paste_impl(&mut self, fragment: &Fragment) {
+    pub(crate) fn paste_impl(&mut self, fragment: &Fragment) {
         if !self.selection.is_collapsed() {
             self.delete_selection_impl();
         }
@@ -101,6 +117,13 @@ impl EditorState {
         self.pending = None;
         let target = &self.doc.blocks[pos.block];
         if target.kind.is_table() {
+            if let Some(grid) = grid_of(&blocks) {
+                // Cells (a copied table, or tab-separated text): they fill
+                // the grid from the caret's cell on, the table growing to
+                // take them all.
+                self.fill_from(pos, grid);
+                return;
+            }
             let (voids, texts): (Vec<Block>, Vec<Block>) =
                 blocks.into_iter().partition(|b| b.is_void());
             let mut running = Block::new(crate::block::BlockKind::Paragraph);

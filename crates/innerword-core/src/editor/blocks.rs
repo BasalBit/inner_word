@@ -273,19 +273,24 @@ impl EditorState {
     /// Sets the alignment of the touched blocks: every block with text,
     /// and every image (an image stands left, centred or right on its
     /// line; asked to be justified it stays as it is). Dividers and page
-    /// breaks have no alignment to set.
+    /// breaks have no alignment to set. In a table it aligns the columns
+    /// the selection covers, or the caret's column (a column is never
+    /// justified: asked to be, it stays as it is).
     pub fn set_alignment(&mut self, alignment: Alignment) -> bool {
         let targets: Vec<usize> = self
             .touched_blocks()
             .filter(|&i| {
                 let b = &self.doc.blocks[i];
-                !b.is_void() || (b.kind.is_image() && alignment != Alignment::Justify)
+                !b.kind.is_table()
+                    && (!b.is_void() || (b.kind.is_image() && alignment != Alignment::Justify))
             })
             .collect();
+        let columns = self.aligned_columns();
         self.edit(EditKind::Other, |ed| {
             for i in targets {
                 ed.update_block(i, |b| b.set_alignment(alignment));
             }
+            ed.align_columns(columns, alignment);
         })
     }
 
@@ -332,18 +337,33 @@ impl EditorState {
         })
     }
 
-    /// Indents the touched blocks one level (up to [`MAX_INDENT`]).
+    /// Indents the touched blocks one level (up to [`MAX_INDENT`]). With
+    /// both ends of the selection in one table it is "next cell" instead
+    /// ([`EditorState::next_cell`], whose answer it gives: whether
+    /// anything happened); a table is never indented.
     pub fn indent(&mut self) -> bool {
+        if self.moves_between_cells() {
+            return self.next_cell();
+        }
         self.shift_indent(1)
     }
 
-    /// Outdents the touched blocks one level.
+    /// Outdents the touched blocks one level. With both ends of the
+    /// selection in one table it is "previous cell" instead
+    /// ([`EditorState::previous_cell`]).
     pub fn outdent(&mut self) -> bool {
+        if self.moves_between_cells() {
+            return self.previous_cell();
+        }
         self.shift_indent(-1)
     }
 
     fn shift_indent(&mut self, delta: i32) -> bool {
-        let targets = self.touched_text_blocks();
+        let targets: Vec<usize> = self
+            .touched_text_blocks()
+            .into_iter()
+            .filter(|&i| !self.doc.blocks[i].kind.is_table())
+            .collect();
         self.edit(EditKind::Other, |ed| {
             for i in targets {
                 let cur = ed.doc.blocks[i].indent as i32;
@@ -353,8 +373,14 @@ impl EditorState {
         })
     }
 
-    /// Moves the touched blocks up past the previous block.
+    /// Moves the touched blocks up past the previous block. With both ends
+    /// of the selection in one table it moves the rows they cover one row
+    /// up instead, the selection with them (nothing from the first row);
+    /// with every row covered ("Select Table") the table moves as a block.
     pub fn move_blocks_up(&mut self) -> bool {
+        if let Some(moved) = self.move_rows_by_one(true) {
+            return moved;
+        }
         let r = self.touched_blocks();
         if r.start == 0 {
             return false;
@@ -377,8 +403,13 @@ impl EditorState {
         })
     }
 
-    /// Moves the touched blocks down past the next block.
+    /// Moves the touched blocks down past the next block. In a table the
+    /// covered rows go one row down instead (see
+    /// [`EditorState::move_blocks_up`]).
     pub fn move_blocks_down(&mut self) -> bool {
+        if let Some(moved) = self.move_rows_by_one(false) {
+            return moved;
+        }
         let r = self.touched_blocks();
         if r.end >= self.doc.blocks.len() {
             return false;
@@ -464,14 +495,21 @@ impl EditorState {
 
     /// Inserts a divider after the current block (an empty paragraph is
     /// turned into the divider instead); the caret lands in the paragraph
-    /// after it, which is created if needed.
+    /// after it, which is created if needed. With the caret in a table it
+    /// goes below the table.
     pub fn insert_divider(&mut self) -> bool {
         self.insert_void(BlockKind::Divider)
     }
 
     /// Inserts a page break after the current block (see
-    /// [`EditorState::insert_divider`]).
+    /// [`EditorState::insert_divider`]). A page break cannot stand in a
+    /// table: with the caret in one this makes an empty paragraph below
+    /// the table ([`EditorState::paragraph_below_table`]), and run again
+    /// there it turns that paragraph into the page break.
     pub fn insert_page_break(&mut self) -> bool {
+        if self.table_at_caret().is_some() {
+            return self.paragraph_below_table();
+        }
         self.insert_void(BlockKind::PageBreak)
     }
 

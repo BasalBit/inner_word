@@ -6,7 +6,10 @@ use crate::history::EditKind;
 use crate::position::{Position, Selection, TextRange};
 use crate::text::{self, char_class};
 
+use super::tables::{TableEnd, covered_rect, table_end};
 use super::{EditorState, inherited_attrs};
+use crate::fragment::Fragment;
+use crate::table::Cell;
 
 /// Whether `offset` of a table block is at the start of a cell.
 fn at_cell_start(b: &Block, offset: usize) -> bool {
@@ -142,12 +145,24 @@ impl EditorState {
     }
 
     /// Pastes plain `text` at the selection: like [`EditorState::insert_text`]
-    /// but as its own undo step and without input rules.
+    /// but as its own undo step and without input rules. Into a cell of a
+    /// table, text with a tab in it is cells (tab-separated rows, as a
+    /// spreadsheet copies them): it fills the table from the caret's cell
+    /// on, growing it as needed (see [`EditorState::paste`]).
     pub fn paste_plain_text(&mut self, text: &str) -> bool {
         let text = text::normalize_input(text).into_owned();
         self.edit(EditKind::Other, |ed| {
             if text.is_empty() {
                 ed.delete_selection_impl();
+            } else if text.contains('\t') && ed.selection_ends_in_a_table() {
+                if !ed.selection.is_collapsed() {
+                    ed.delete_selection_impl();
+                }
+                if ed.doc.blocks[ed.selection.head.block].kind.is_table() {
+                    ed.paste_impl(&Fragment::from_plain_text(&text));
+                } else {
+                    ed.insert_text_impl(&text, true);
+                }
             } else {
                 ed.insert_text_impl(&text, true);
             }
@@ -161,8 +176,17 @@ impl EditorState {
         // replaced character (retyping a bold word keeps it bold), unless
         // pending attributes say otherwise.
         let replaced = if !self.selection.is_collapsed() && self.pending.is_none() {
-            let s = self.selection.start();
-            self.doc.blocks[s.block].attrs_at(s.offset).cloned()
+            // Over cells of a table: the first character of the cell the
+            // text goes into (the top left of a rectangle), when it has one.
+            let s = self.first_covered_cell().unwrap_or(self.selection.start());
+            let b = &self.doc.blocks[s.block];
+            let in_empty_cell =
+                b.kind.is_table() && b.cell_at(s.offset).is_some_and(|(_, r)| r.is_empty());
+            if in_empty_cell {
+                None
+            } else {
+                b.attrs_at(s.offset).cloned()
+            }
         } else {
             None
         };
@@ -300,6 +324,15 @@ impl EditorState {
             return;
         }
         if b.kind.is_table() {
+            if pos.block == 0 && pos.offset == 0 {
+                // At the start of a table that opens the document: an
+                // empty paragraph above it, the caret in it (the one way
+                // to a line above such a table besides "Paragraph Above
+                // Table").
+                self.splice(0, 0, vec![Block::new(BlockKind::Paragraph)]);
+                self.caret_to(Position::ZERO);
+                return;
+            }
             // A table is never split: Enter is a line break in the cell.
             let attrs = inherited_attrs(b, pos.offset);
             let p = self.insert_in_block(pos, "\n", &attrs);
@@ -462,16 +495,15 @@ impl EditorState {
     /// what [`Document::fragment`](crate::document::Document::fragment)
     /// copies), and the caret goes to its first cell.
     pub(crate) fn delete_range_impl(&mut self, s: Position, e: Position) -> Position {
+        // What is covered of a table at either end, by the one rule of
+        // `tables::table_end` and `tables::covered_rect` that the selected
+        // ranges and the cells drawn selected read too.
         if s.block == e.block {
-            let b = &self.doc.blocks[s.block];
-            if let (Some((a, _)), Some((z, _))) = (b.cell_at(s.offset), b.cell_at(e.offset))
-                && a != z
-            {
+            if let Some(rect) = covered_rect(&self.doc, s, e, s.block) {
                 // Two cells of one table: the rectangle of cells between
                 // them is emptied, each cell whole and nothing outside it,
                 // as a copy takes it; the caret to its first cell.
-                let rect = crate::table::CellRect::spanning(a, z);
-                let first = crate::table::Cell::new(rect.rows.start, rect.columns.start);
+                let first = Cell::new(rect.rows.start, rect.columns.start);
                 self.update_block(s.block, |b| b.empty_cells(&rect));
                 let at = self.doc.blocks[s.block]
                     .cell_range(first)
@@ -488,36 +520,37 @@ impl EditorState {
         let mut caret = None;
         let first = &self.doc.blocks[s.block];
         if first.kind.is_table() {
-            let len = first.len();
-            if s.offset >= len {
+            match table_end(first, s.offset, true) {
+                // Before the table: it is covered whole (below).
+                TableEnd::Before => {}
                 // After the table: nothing of it is covered.
-                s = Position::new(s.block + 1, 0);
-            } else if s.offset > 0 {
+                TableEnd::After => s = Position::new(s.block + 1, 0),
                 // Inside it: its rows from here on are emptied.
-                let row = first.cell_at(s.offset).map_or(0, |(c, _)| c.row);
-                let from = first
-                    .cell_range(crate::table::Cell::new(row, 0))
-                    .map_or(0, |r| r.start);
-                self.update_block(s.block, |b| b.remove(from..len));
-                caret = Some(Position::new(s.block, from));
-                s = Position::new(s.block + 1, 0);
+                TableEnd::Inside(c) => {
+                    let len = first.len();
+                    let from = first.cell_range(Cell::new(c.row, 0)).map_or(0, |r| r.start);
+                    self.update_block(s.block, |b| b.remove(from..len));
+                    caret = Some(Position::new(s.block, from));
+                    s = Position::new(s.block + 1, 0);
+                }
             }
         }
         let last = &self.doc.blocks[e.block];
         let mut before_table = false;
         if last.kind.is_table() {
-            let len = last.len();
-            if e.offset == 0 {
+            match table_end(last, e.offset, false) {
                 // Before the table: nothing of it is covered.
-                before_table = true;
-            } else if e.offset < len {
+                TableEnd::Before => before_table = true,
+                // After the table: it is covered whole (below).
+                TableEnd::After => {}
                 // Inside it: its rows up to here are emptied.
-                let row = last.cell_at(e.offset).map_or(0, |(c, _)| c.row);
-                let to = last
-                    .cell_range(crate::table::Cell::new(row, last.column_count() - 1))
-                    .map_or(len, |r| r.end);
-                self.update_block(e.block, |b| b.remove(0..to));
-                before_table = true;
+                TableEnd::Inside(c) => {
+                    let to = last
+                        .cell_range(Cell::new(c.row, last.column_count() - 1))
+                        .map_or(last.len(), |r| r.end);
+                    self.update_block(e.block, |b| b.remove(0..to));
+                    before_table = true;
+                }
             }
         }
         if before_table {
@@ -605,7 +638,7 @@ impl EditorState {
     /// Removes blocks `from..=to` whole; a document left empty gets an
     /// empty paragraph. Returns where the caret goes: the start of the
     /// block after them, else the end of the block before.
-    fn remove_whole(&mut self, from: usize, to: usize) -> Position {
+    pub(crate) fn remove_whole(&mut self, from: usize, to: usize) -> Position {
         let n = to - from + 1;
         if n == self.doc.blocks.len() {
             self.splice(0, n, vec![Block::new(BlockKind::Paragraph)]);

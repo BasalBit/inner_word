@@ -8,6 +8,7 @@ mod items;
 pub mod live;
 mod pages;
 pub mod rules;
+mod tables;
 mod text;
 mod versions_export;
 

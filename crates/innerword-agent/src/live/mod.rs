@@ -32,10 +32,10 @@
 //! One request and one answer per connection, each one line of JSON.
 //!
 //! ```text
-//! {"version":4,"wait_ms":10000,"op":"edit","request":{"document":"doc:3","old_text":"a","new_text":"b","author":"Claude"}}
-//! {"version":4,"answer":"done","result":{ ...what Library::edit returns... }}
-//! {"version":4,"answer":"failed","error":{"code":"no_match","message":"...", "detail":{...}}}
-//! {"version":4,"answer":"refused","refusal":{"why":"switched_off"}}
+//! {"version":5,"wait_ms":10000,"op":"edit","request":{"document":"doc:3","old_text":"a","new_text":"b","author":"Claude"}}
+//! {"version":5,"answer":"done","result":{ ...what Library::edit returns... }}
+//! {"version":5,"answer":"failed","error":{"code":"no_match","message":"...", "detail":{...}}}
+//! {"version":5,"answer":"refused","refusal":{"why":"switched_off"}}
 //! ```
 //!
 //! A [`Request`] is one [`Operation`]: an operation of [`Library`](crate::Library) that
@@ -82,6 +82,13 @@
 //! skeletons name, read and made by the tool, base64 in the line, 32 MB a request at
 //! most), which the listener stores before it queues the request, as it stores a page's
 //! files ([`store_page_files`]). So a 0.10 app and a 0.11 tool refuse each other whole.
+//!
+//! **Version 5** added tables: a request carries Markdown, and Markdown with a GitHub
+//! table means a table to this version and a code block with a warning to an app of
+//! version 4, which would have taken the tool's `append` with a table, kept a code block
+//! and answered "done" (the reason of version 2 for pictures). With the number changed the
+//! two refuse each other whole. The cost is small: the tool and the app ship together in
+//! one bundle.
 //!
 //! `wait_ms` is how long the tool waits for the app to take the request up. An app that
 //! is busy for longer answers [`Refusal::TooLate`] at that moment by itself, and does not
@@ -134,9 +141,9 @@ pub use crate::error::Refusal;
 pub use crate::operations::Operation;
 pub use socket::{Closer, Incoming, Listener};
 
-/// The version of the protocol this build speaks: 4 since there are whiteboards (the
-/// module's notes say what each version added).
-pub const PROTOCOL_VERSION: u32 = 4;
+/// The version of the protocol this build speaks: 5 since there are tables (the module's
+/// notes say what each version added).
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// What the files of the page one request brings may weigh, in bytes as the library
 /// stores them (before they are written as base64): 64 MB, the most a page can be. The

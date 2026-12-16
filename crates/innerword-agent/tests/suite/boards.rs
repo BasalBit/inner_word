@@ -1828,7 +1828,7 @@ fn an_app_of_the_protocol_before_whiteboards_refuses_a_whiteboards_request_whole
                 .push(serde_json::to_string(incoming.request()).unwrap());
             incoming.begin();
             incoming
-                .answer(Answer::refused(Refusal::Protocol { app: 3, tool: 4 }))
+                .answer(Answer::refused(Refusal::Protocol { app: 3, tool: 5 }))
                 .ok();
             None
         })
@@ -1837,12 +1837,12 @@ fn an_app_of_the_protocol_before_whiteboards_refuses_a_whiteboards_request_whole
     assert_eq!(error.exit_code(), 5);
     let message = error.to_string();
     assert!(
-        message.contains("the app speaks version 3 of their channel, this tool version 4"),
+        message.contains("the app speaks version 3 of their channel, this tool version 5"),
         "{message}"
     );
     assert!(message.contains("nothing was changed"), "{message}");
     let line: serde_json::Value = serde_json::from_str(&lines.lock().unwrap()[0]).unwrap();
-    assert_eq!(line["version"], 4);
+    assert_eq!(line["version"], 5);
     assert_eq!(line["op"], "add_to_board");
     use base64::Engine;
     assert_eq!(

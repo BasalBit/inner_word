@@ -12,6 +12,13 @@
 //! replace. A text read as Markdown that names the image where it stands
 //! (`![…](image:<id>)`) is found there too, and only there: then the image is part of
 //! what was asked for.
+//!
+//! A table is its flat text there (`innerword_core::flat_text`: a tab between cells, a
+//! line break between rows, a space for a line break inside a cell), as many bytes as the
+//! block's text, so every offset of the match is the offset in the block. A match inside
+//! one cell is an edit of that cell; any other match that touches a table block would
+//! move text between cells (or between a cell and the text outside), and an edit refuses
+//! it ([`touches_a_table`]) unless the old text is a whole table given as Markdown.
 
 use innerword_core::{Block, Document, ImageId, Position, TextRange, text};
 
@@ -87,6 +94,10 @@ pub(crate) struct Matches {
     pub(crate) ranges: Vec<TextRange>,
     /// How the text was found. `None` when it was not.
     pub(crate) matched_as: Option<MatchedAs>,
+    /// The text, read as Markdown, is one whole table and nothing else: a match that is
+    /// exactly one table block of the document is then that table named as a whole, and
+    /// an edit may replace it ([`touches_a_table`]).
+    pub(crate) whole_table: bool,
 }
 
 /// Looks for `wanted` in `document`: as it stands, and when that finds nothing and
@@ -104,6 +115,7 @@ pub(crate) fn find(document: &Document, wanted: &str, literal: bool) -> Result<M
         return Ok(Matches {
             ranges,
             matched_as: Some(MatchedAs::Text),
+            whole_table: false,
         });
     }
     if !literal {
@@ -111,7 +123,7 @@ pub(crate) fn find(document: &Document, wanted: &str, literal: bool) -> Result<M
         let blocks = read.blocks();
         let as_text = blocks
             .iter()
-            .map(|block| block.text())
+            .map(|block| block.flat_text())
             .collect::<Vec<_>>()
             .join("\n");
         let as_text = as_text.trim_matches('\n');
@@ -131,12 +143,14 @@ pub(crate) fn find(document: &Document, wanted: &str, literal: bool) -> Result<M
             return Ok(Matches {
                 ranges,
                 matched_as: Some(MatchedAs::Markdown),
+                whole_table: blocks.len() == 1 && blocks[0].is_table(),
             });
         }
     }
     Ok(Matches {
         ranges: Vec::new(),
         matched_as: None,
+        whole_table: false,
     })
 }
 
@@ -285,6 +299,87 @@ pub(crate) fn across_an_image(
 pub(crate) const ACROSS_AN_IMAGE: &str = "the text to replace runs across an image; read the place again and replace the text \
      before and after the image separately, or name the image as it reads in Markdown";
 
+/// How a match touches a table without being inside one cell of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TableTouch {
+    /// Both ends are in a table (one or two): it runs across cells.
+    AcrossCells,
+    /// It starts outside a table and ends inside one.
+    Into,
+    /// It starts inside a table and ends outside it.
+    Out,
+    /// It starts and ends outside a table that stands between its ends.
+    Around,
+}
+
+impl TableTouch {
+    /// What an edit is told: the case, and what to do instead.
+    pub(crate) fn sentence(self) -> String {
+        let case = match self {
+            TableTouch::AcrossCells => "runs across cells of a table",
+            TableTouch::Into => "runs into a table",
+            TableTouch::Out => "runs out of a table",
+            TableTouch::Around => "runs across a table",
+        };
+        format!(
+            "the text to replace {case}; quote text within one cell, or give the whole table \
+             as Markdown as the old text and the new table as the new text"
+        )
+    }
+}
+
+/// Whether replacing the match `range` would touch a table block without being inside
+/// one cell of it: across cells, from text outside a table into a cell, from a cell out
+/// to the text outside, or around a whole table. Replacing such a match would move text
+/// between cells (or into a table from outside), so an edit refuses it, as it refuses a
+/// match across an image. A match with both ends in one cell of one table block is not
+/// touching in this sense. The one match that is taken whatever it covers is a whole
+/// table block named as Markdown (`whole_table`: the old text read as one whole table,
+/// [`Matches::whole_table`]): the edit then replaces that table.
+pub(crate) fn touches_a_table(
+    document: &Document,
+    range: &TextRange,
+    whole_table: bool,
+) -> Option<TableTouch> {
+    let last = range.end.block.min(document.block_count() - 1);
+    let first = range.start.block.min(last);
+    let blocks = &document.blocks()[first..=last];
+    if !blocks.iter().any(Block::is_table) {
+        return None;
+    }
+    if first == last {
+        let block = &blocks[0];
+        let same_cell = block.cell_at(range.start.offset).map(|(cell, _)| cell)
+            == block.cell_at(range.end.offset).map(|(cell, _)| cell);
+        if same_cell {
+            return None;
+        }
+        return if whole_table && range.start.offset == 0 && range.end.offset == block.len() {
+            None
+        } else {
+            Some(TableTouch::AcrossCells)
+        };
+    }
+    Some(
+        match (blocks[0].is_table(), blocks[blocks.len() - 1].is_table()) {
+            (true, true) => TableTouch::AcrossCells,
+            (false, true) => TableTouch::Into,
+            (true, false) => TableTouch::Out,
+            (false, false) => TableTouch::Around,
+        },
+    )
+}
+
+/// Whether the match `range` is exactly one table block, named as a whole: the only
+/// match that an edit replaces as a table.
+pub(crate) fn is_a_whole_table(document: &Document, range: &TextRange, whole_table: bool) -> bool {
+    whole_table
+        && range.start.block == range.end.block
+        && document.blocks().get(range.start.block).is_some_and(|block| {
+            block.is_table() && range.start.offset == 0 && range.end.offset == block.len()
+        })
+}
+
 /// The matches a request means: the only one, the one `occurrence` numbers (from 1), or
 /// with `all` every one. Fails with [`Error::NoMatch`] and [`Error::NotUnique`].
 pub(crate) fn choose(
@@ -317,12 +412,7 @@ pub(crate) fn choose(
     Err(Error::NotUnique {
         text: wanted.to_string(),
         count,
-        occurrences: occurrences(
-            document,
-            &matches.ranges,
-            matches.matched_as,
-            SHOWN_OCCURRENCES,
-        ),
+        occurrences: occurrences_of(document, matches, SHOWN_OCCURRENCES),
     })
 }
 
@@ -335,6 +425,32 @@ pub(crate) fn occurrences(
     matched_as: Option<MatchedAs>,
     limit: usize,
 ) -> Vec<Occurrence> {
+    occurrences_in(document, ranges, matched_as, false, limit)
+}
+
+/// [`occurrences`] of what [`find`] found, a whole table named as Markdown included
+/// (an edit takes that one, so it is not marked).
+pub(crate) fn occurrences_of(
+    document: &Document,
+    matches: &Matches,
+    limit: usize,
+) -> Vec<Occurrence> {
+    occurrences_in(
+        document,
+        &matches.ranges,
+        matches.matched_as,
+        matches.whole_table,
+        limit,
+    )
+}
+
+fn occurrences_in(
+    document: &Document,
+    ranges: &[TextRange],
+    matched_as: Option<MatchedAs>,
+    whole_table: bool,
+    limit: usize,
+) -> Vec<Occurrence> {
     ranges
         .iter()
         .take(limit)
@@ -345,6 +461,7 @@ pub(crate) fn occurrences(
             heading: heading_above(document, range.start.block),
             context: context(document, range),
             across_image: across_an_image(document, range, matched_as),
+            across_cells: touches_a_table(document, range, whole_table).is_some(),
             element: None,
         })
         .collect()
@@ -353,7 +470,9 @@ pub(crate) fn occurrences(
 /// The line a match is on, shortened around the match.
 fn context(document: &Document, range: &TextRange) -> String {
     const AROUND: usize = 40;
-    let block = document.blocks()[range.start.block].text();
+    // A table as its flat text, offset for offset: no separator reaches an answer.
+    let block = document.blocks()[range.start.block].flat_text();
+    let block: &str = &block;
     let start = range.start.offset.min(block.len());
     let end = if range.end.block == range.start.block {
         range.end.offset.min(block.len())

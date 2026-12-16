@@ -2304,4 +2304,56 @@ mod tests {
         assert!(block.repair().is_none());
         assert_eq!(block, good());
     }
+
+    #[test]
+    fn a_separator_of_a_table_never_carries_attributes() {
+        use crate::table::Table;
+        let bold = InlineAttrs {
+            bold: true,
+            ..Default::default()
+        };
+        let run = |len: usize, bold_run: bool| Run {
+            len,
+            attrs: if bold_run {
+                bold.clone()
+            } else {
+                InlineAttrs::default()
+            },
+        };
+        // "ab|c" / "|d": the bytes 2 and 4 are cell edges, 3 a row edge.
+        let table = |runs: Vec<Run>| {
+            let mut b = Block::table_with_cells(
+                Table::new(2, false),
+                vec![
+                    vec![Block::paragraph("ab"), Block::paragraph("c")],
+                    vec![Block::paragraph(""), Block::paragraph("d")],
+                ],
+            );
+            assert_eq!(b.text, "ab\u{1f}c\u{1e}\u{1f}d");
+            b.runs = runs;
+            b
+        };
+        // Bold text in cells, the separators plain: sound.
+        let ok = table(vec![
+            run(2, true),
+            run(1, false),
+            run(1, true),
+            run(3, false),
+        ]);
+        assert!(ok.check().is_ok(), "{:?}", ok.check());
+        let ok = table(vec![run(6, false), run(1, true)]);
+        assert!(ok.check().is_ok(), "{:?}", ok.check());
+        // A bold run over a cell edge, over the row edge and the empty
+        // cell, over the last separator: each is caught.
+        for runs in [
+            vec![run(3, true), run(4, false)],
+            vec![run(3, false), run(2, true), run(2, false)],
+            vec![run(5, false), run(2, true)],
+            vec![run(7, true)],
+        ] {
+            let b = table(runs.clone());
+            let err = b.check().expect_err("a separator with attributes");
+            assert!(err.contains("separator"), "{err} for {runs:?}");
+        }
+    }
 }

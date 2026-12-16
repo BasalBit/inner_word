@@ -937,10 +937,20 @@ impl Block {
                 "block {id}: the last row of the table has {cells_in_row} cells, not {columns}"
             ));
         }
-        for (i, c) in self.text.char_indices() {
-            if is_separator(c)
-                && runs::attrs_at(&self.runs, i).is_some_and(|a| *a != InlineAttrs::default())
-            {
+        // Every run that carries attributes holds no separator: one walk
+        // of the runs beside the text (asking each separator for its run
+        // walked the runs once per separator, which made this check, run
+        // after every command in a debug build, the cost of editing a
+        // large table).
+        let bytes = self.text.as_bytes();
+        for (range, attrs) in runs::spans(&self.runs) {
+            if *attrs == InlineAttrs::default() {
+                continue;
+            }
+            let held = &bytes[range.start.min(bytes.len())..range.end.min(bytes.len())];
+            // The separators are ASCII: a byte of one is never inside
+            // another character.
+            if held.iter().any(|&b| is_separator(char::from(b))) {
                 return Err(format!(
                     "block {id}: a separator of the table carries attributes"
                 ));

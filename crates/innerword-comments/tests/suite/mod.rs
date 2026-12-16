@@ -8,5 +8,6 @@ mod pure;
 mod random;
 mod rebinding;
 mod support;
+mod tables;
 mod threads;
 mod visibility;

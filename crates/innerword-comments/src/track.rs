@@ -2,9 +2,9 @@
 //!
 //! The target of a comment that is still being written is a plain
 //! [`TextRange`]: nothing in the document marks it, so nothing moves it when
-//! the text around it changes. A [`RangeTracker`] does that from outside.
+//! the text around it changes. A [`PieceTracker`] does that from outside.
 //! It remembers the text of the blocks around both ends of the range, and
-//! after every change of the document ([`RangeTracker::update`], with the
+//! after every change of the document ([`PieceTracker::update`], with the
 //! block splice the editor reports) it works out where the ends are now:
 //!
 //! - a change in other blocks only shifts block indices;
@@ -19,10 +19,95 @@
 
 use innerword_core::{BlockId, BlockSplice, Document, Position, TextRange};
 
+/// The target of a comment being written, as a list of pieces: one
+/// range for a selection in running text, one piece for each covered cell
+/// of a table (and for each stretch of text between tables). Each piece is
+/// followed through edits on its own, so text typed in one cell moves the
+/// pieces after it and nothing else. See the [module documentation](self).
+#[derive(Clone, Debug)]
+pub struct RangeTracker {
+    pieces: Vec<PieceTracker>,
+    /// The pieces' text, as of the last update.
+    text: String,
+}
+
+impl RangeTracker {
+    /// Starts following `range` (clamped) in `document`.
+    pub fn new(document: &Document, range: TextRange) -> Self {
+        Self::over(document, &[range])
+    }
+
+    /// Starts following each of `pieces` (clamped) in `document`.
+    pub fn over(document: &Document, pieces: &[TextRange]) -> Self {
+        let mut tracker = Self {
+            pieces: pieces
+                .iter()
+                .map(|piece| PieceTracker::new(document, *piece))
+                .collect(),
+            text: String::new(),
+        };
+        tracker.collect_text();
+        tracker
+    }
+
+    /// Where the target is now: from the start of the first piece that
+    /// still has text to the end of the last. Empty when all of it was
+    /// deleted (then at the place where the first piece was).
+    pub fn range(&self) -> TextRange {
+        let live = self.pieces();
+        match (live.first(), live.last()) {
+            (Some(first), Some(last)) => TextRange::new(first.start, last.end),
+            _ => self
+                .pieces
+                .first()
+                .map_or(TextRange::default(), PieceTracker::range),
+        }
+    }
+
+    /// The pieces that still have their text, in document order.
+    pub fn pieces(&self) -> Vec<TextRange> {
+        self.pieces
+            .iter()
+            .filter(|piece| !piece.is_lost())
+            .map(PieceTracker::range)
+            .collect()
+    }
+
+    /// The text of the pieces (the text of each, `\n` between them), as of
+    /// the last update. Never a cell separator.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Whether the text of every piece was deleted.
+    pub fn is_lost(&self) -> bool {
+        self.pieces.iter().all(PieceTracker::is_lost)
+    }
+
+    /// Brings the pieces up to date after a change of the document; see
+    /// [`PieceTracker::update`] for the arguments.
+    pub fn update(&mut self, document: &Document, splice: Option<BlockSplice>) {
+        for piece in &mut self.pieces {
+            piece.update(document, splice);
+        }
+        self.collect_text();
+    }
+
+    fn collect_text(&mut self) {
+        self.text = self
+            .pieces
+            .iter()
+            .filter(|piece| !piece.is_lost())
+            .map(PieceTracker::text)
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+}
+
 /// A [`TextRange`] that follows its text through edits. See the
 /// [module documentation](self).
 #[derive(Clone, Debug)]
-pub struct RangeTracker {
+struct PieceTracker {
     range: TextRange,
     /// The text of the range, as of the last update (`Document::text_in`).
     text: String,
@@ -65,9 +150,9 @@ struct Diff {
     new_lens: Vec<usize>,
 }
 
-impl RangeTracker {
+impl PieceTracker {
     /// Starts following `range` (clamped) in `document`.
-    pub fn new(document: &Document, range: TextRange) -> Self {
+    fn new(document: &Document, range: TextRange) -> Self {
         let mut tracker = Self {
             range,
             text: String::new(),
@@ -79,18 +164,18 @@ impl RangeTracker {
     }
 
     /// Where the range is now. Empty when its text was deleted.
-    pub fn range(&self) -> TextRange {
+    fn range(&self) -> TextRange {
         self.range
     }
 
     /// The text of the range (blocks joined by `\n`), as of the last update.
-    pub fn text(&self) -> &str {
+    fn text(&self) -> &str {
         &self.text
     }
 
     /// Whether the text of the range was deleted: the range is collapsed at
     /// the place where the text was.
-    pub fn is_lost(&self) -> bool {
+    fn is_lost(&self) -> bool {
         self.range.is_empty()
     }
 
@@ -98,7 +183,7 @@ impl RangeTracker {
     /// `document` is the document after the change, `splice` the blocks the
     /// change replaced (`Change::blocks`; several changes composed with
     /// `BlockSplice::then`), `None` when no block changed.
-    pub fn update(&mut self, document: &Document, splice: Option<BlockSplice>) {
+    fn update(&mut self, document: &Document, splice: Option<BlockSplice>) {
         if let Some(splice) = splice {
             if self.range.is_empty() {
                 // The text is gone: stay where it was, and take the range
@@ -310,7 +395,7 @@ impl Diff {
     }
 
     /// `position` (before the change) as an offset into `old`.
-    fn old_offset(&self, tracker: &RangeTracker, position: Position) -> usize {
+    fn old_offset(&self, tracker: &PieceTracker, position: Position) -> usize {
         let before: usize = (self.old_first..position.block)
             .filter_map(|index| tracker.snap(index))
             .map(|snap| snap.text.len() + 1)

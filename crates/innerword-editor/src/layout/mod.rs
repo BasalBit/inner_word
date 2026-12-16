@@ -1275,6 +1275,7 @@ impl DocumentLayout {
                 kept_height(
                     measure,
                     self.slots[index + 1..].iter().map(|slot| &slot.measure),
+                    f32::from(geometry.content_height),
                 ),
             ),
             (None, _) => place_flow(previous, measure, pad_top),

@@ -10,7 +10,8 @@
 
 use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
 use innerword_core::{
-    Alignment, Block, BlockKind, Cell, Document, DocumentSettings, Position, Table,
+    Alignment, Block, BlockKind, Cell, Document, DocumentSettings, Margins, PageSetup, Position,
+    Selection, Table,
     table::{equal_widths, is_separator},
 };
 use innerword_print::{Item, Page, RectItem, TextRow};
@@ -199,6 +200,73 @@ fn rects_of(page: &Page) -> Vec<&RectItem> {
             _ => None,
         })
         .collect()
+}
+
+/// A row of text on a sheet: the page, its text, its baseline in the
+/// sheet's points.
+type SheetText = (usize, String, f32);
+
+/// Page view's text: every row of every block on its sheet, and a table's
+/// header rows again where a copy of them stands.
+fn page_view_text(lay: &mut Lay, document: &Document) -> Vec<SheetText> {
+    let sheets = Sheets::of(lay);
+    let mut rows: Vec<SheetText> = Vec::new();
+    for index in 0..lay.count() {
+        let placed = lay.placed(index).unwrap();
+        let layout = &placed.layout;
+        let text = document.blocks()[index].text();
+        let mut push = |top: Pixels, row: usize| {
+            let page = sheets.page_at(top);
+            let piece = &text[layout.rows[row].range.clone()];
+            if !piece.is_empty() {
+                rows.push((
+                    page,
+                    piece.to_string(),
+                    f32::from(top - sheets.top(page) + layout.baseline),
+                ));
+            }
+        };
+        for row in 0..layout.rows.len() {
+            push(placed.row_top(row), row);
+        }
+        for copy in placed.header_copies() {
+            for row in placed.header_rows() {
+                push(copy + layout.rows[row].y, row);
+            }
+        }
+    }
+    rows
+}
+
+/// Paper's text, page by page.
+fn paper_text(pages: &[Page]) -> Vec<SheetText> {
+    pages
+        .iter()
+        .enumerate()
+        .flat_map(|(number, page)| {
+            rows_of(page)
+                .into_iter()
+                .map(move |row| (number, row.text.clone(), row.baseline))
+        })
+        .collect()
+}
+
+/// Paper has page view's text: the same rows on the same pages at the same
+/// baselines.
+fn assert_paper_is_page_view(mut paper: Vec<SheetText>, mut page_view: Vec<SheetText>) {
+    let order = |a: &SheetText, b: &SheetText| {
+        (a.0, (a.2 * 10.).round() as i64, &a.1).cmp(&(b.0, (b.2 * 10.).round() as i64, &b.1))
+    };
+    page_view.sort_by(order);
+    paper.sort_by(order);
+    assert_eq!(paper.len(), page_view.len());
+    for (on_paper, on_screen) in paper.iter().zip(&page_view) {
+        assert_eq!((on_paper.0, &on_paper.1), (on_screen.0, &on_screen.1));
+        assert!(
+            (on_paper.2 - on_screen.2).abs() < EPS,
+            "{on_paper:?} {on_screen:?}"
+        );
+    }
 }
 
 /// FNV-1a over a text: a hash that is the same on every machine and every
@@ -804,6 +872,76 @@ fn a_tables_bottom_is_its_lowest_band(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn a_selection_that_runs_on_past_a_table_goes_on_down_from_its_lowest_band(
+    cx: &mut TestAppContext,
+) {
+    setup(cx);
+    // The lowest line is the third of the first cell of the last row; the
+    // last row in reading order is the one line of the cell beside it.
+    let blocks = vec![
+        p("Before."),
+        table(
+            false,
+            &[vec![s("a"), s("b")], vec![lines("Lowest", 3), s("z")]],
+        ),
+        p("After the table."),
+    ];
+    let (editor, cx) = open(flowing(blocks), EditorConfig::full(), cx);
+    let cell = editor.read_with(cx, |editor, _| {
+        editor.document().blocks()[1]
+            .cell_range(Cell::new(1, 0))
+            .unwrap()
+    });
+    // From the start of that cell into the paragraph below.
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| {
+                state.set_selection(Selection::new(
+                    Position::new(1, cell.start),
+                    Position::new(2, 5),
+                ))
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    editor.read_with(cx, |editor, _| {
+        let lowest = editor.position_bounds(Position::new(1, cell.end)).unwrap();
+        let beside = editor
+            .position_bounds(Position::new(1, cell.end + 1))
+            .unwrap();
+        let after = editor.position_bounds(Position::new(2, 0)).unwrap();
+        assert!(
+            beside.top() < lowest.top(),
+            "z stands beside the first line"
+        );
+        assert!(after.top() > lowest.bottom() + px(2.));
+        // The selection is one shape: the lowest line's tint goes on down to
+        // the paragraph below, over the table's padding and the space
+        // between the two.
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+        assert!(
+            editor
+                .painted_selection
+                .iter()
+                .any(|rect| near(rect.top(), lowest.top()) && near(rect.bottom(), after.top())),
+            "nothing reaches from {lowest:?} down to {after:?}: {:?}",
+            editor.painted_selection
+        );
+        // The cell beside it is not stretched over the lines of the first.
+        assert!(
+            editor
+                .painted_selection
+                .iter()
+                .filter(|rect| near(rect.top(), beside.top()))
+                .all(|rect| rect.bottom() <= lowest.top() + px(1.)),
+            "{:?}",
+            editor.painted_selection
+        );
+    });
+}
+
 // --- The header row on later sheets ---------------------------------------------
 
 /// The y of every painted row of text (window coordinates) and how many
@@ -1065,6 +1203,88 @@ fn a_header_row_keeps_with_the_row_after_it(cx: &mut TestAppContext) {
     });
 }
 
+/// The document `blocks` in page view on A4 with a text area that ends
+/// `text_height` points below its top.
+fn with_text_height(blocks: Vec<Block>, text_height: f32) -> Document {
+    let page = PageSetup::default();
+    let (_, sheet_height) = page.page_size();
+    let page = PageSetup {
+        margins: Margins {
+            bottom: sheet_height - page.margins.top - text_height,
+            ..page.margins
+        },
+        ..page
+    };
+    Document::from_blocks(blocks).with_settings(DocumentSettings {
+        page,
+        page_view: true,
+        ..DocumentSettings::default()
+    })
+}
+
+#[gpui::test]
+fn a_heading_above_a_table_goes_to_the_sheet_the_table_starts_on(cx: &mut TestAppContext) {
+    setup(cx);
+    // A heading, then a table whose row after the header row has two lines.
+    let mut blocks = paragraphs(8);
+    blocks.push(Block::with_text(BlockKind::heading(2), "Results"));
+    blocks.push(table(
+        true,
+        &[
+            vec![s("Name"), s("Value")],
+            vec![s("First\nits second line"), s("1")],
+            vec![s("Second"), s("2")],
+        ],
+    ));
+    blocks.push(p("After the table."));
+    let (editor, cx) = open(paged(blocks.clone()), EditorConfig::full(), cx);
+    // Where the heading ends on its sheet, the space between it and the
+    // table, and what the table keeps together where it starts: the header
+    // row and the row after it, and at the least the header and that row's
+    // first line.
+    let (heading_bottom, gap, whole, least) = laid_out(&editor, cx, |lay| {
+        let sheets = Sheets::of(lay);
+        let heading = lay.placed(8).unwrap();
+        let placed = lay.placed(9).unwrap();
+        let table = placed.layout.table.as_ref().unwrap();
+        assert_eq!(sheets.page_at(placed.top), 0);
+        let one_line = placed.layout.line_height + px(2. * TABLE_PAD_Y);
+        (
+            f32::from(heading.bottom() - sheets.text_top(0)),
+            f32::from(placed.top - heading.bottom()),
+            f32::from(table.rows[0].height + table.rows[1].height),
+            f32::from(table.rows[0].height + one_line),
+        )
+    });
+    // The text area ends under the heading with room for the header and the
+    // first line of the row after it, and not for that whole row: the
+    // heading goes to the next sheet with the table, where the row is
+    // whole.
+    let room = (least + whole) / 2.;
+    let document = with_text_height(blocks, heading_bottom + gap + room);
+    editor.update(cx, |editor, cx| editor.set_document(document, cx));
+    cx.run_until_parked();
+    laid_out(&editor, cx, |lay| {
+        let sheets = Sheets::of(lay);
+        let heading = lay.placed(8).unwrap();
+        let placed = lay.placed(9).unwrap();
+        let table = placed.layout.table.as_ref().unwrap();
+        let page = sheets.page_at(placed.band_top(0));
+        assert_eq!(page, 1, "the table starts on the next sheet");
+        assert_eq!(
+            sheets.page_at(heading.top),
+            page,
+            "the heading is left alone at the foot of the sheet before"
+        );
+        assert!(close(heading.top, sheets.text_top(page)));
+        for band in 0..table.rows[1].bands.end as usize {
+            assert_eq!(sheets.page_at(placed.band_top(band)), page, "band {band}");
+        }
+        // The paragraph before it stays where it was.
+        assert_eq!(sheets.page_at(lay.placed(7).unwrap().top), 0);
+    });
+}
+
 #[gpui::test]
 fn a_header_taller_than_a_sheet_starts_where_it_falls_and_is_not_repeated(cx: &mut TestAppContext) {
     setup(cx);
@@ -1107,6 +1327,89 @@ fn a_header_taller_than_a_sheet_starts_where_it_falls_and_is_not_repeated(cx: &m
         })
         .collect();
     assert_eq!(heads.iter().sum::<usize>(), 1, "{heads:?}");
+}
+
+#[gpui::test]
+fn a_header_taller_than_a_sheet_near_the_foot_of_one_is_on_paper_where_page_view_has_it(
+    cx: &mut TestAppContext,
+) {
+    setup(cx);
+    let mut rows = vec![vec![lines("Head", 30), s("Value")]];
+    rows.extend((1..=3).map(|row| vec![format!("Item {row}"), format!("{row}")]));
+    let mut blocks = paragraphs(8);
+    blocks.push(table(true, &rows));
+    blocks.push(p("After the table."));
+    let (editor, cx) = open(paged(blocks.clone()), EditorConfig::full(), cx);
+    // Where the table comes on its sheet, and what the first line of its
+    // header takes there: its paddings and the room of the rule.
+    let (start, first_line) = laid_out(&editor, cx, |lay| {
+        let sheets = Sheets::of(lay);
+        let placed = lay.placed(8).unwrap();
+        assert_eq!(sheets.page_at(placed.top), 0);
+        (
+            f32::from(placed.top - sheets.text_top(0)),
+            f32::from(placed.layout.line_height) + 2. * TABLE_PAD_Y + TABLE_HEADER_RULE,
+        )
+    });
+    // The text area ends there with a point and a half too little for that
+    // line (the table starts on the next sheet), with room for it and no
+    // more (one line of the header on the first sheet), and with room for
+    // two.
+    let line_height = first_line - 2. * TABLE_PAD_Y - TABLE_HEADER_RULE;
+    for (room, first_page, lines_there) in [
+        (first_line - 1.5, 1, None),
+        (first_line + 0.5, 0, Some(1)),
+        (first_line + line_height + 0.5, 0, Some(2)),
+    ] {
+        let document = with_text_height(blocks.clone(), start + room);
+        let bottom_margin = document.settings().page.margins.bottom;
+        editor.update(cx, |editor, cx| editor.set_document(document, cx));
+        cx.run_until_parked();
+        let document = editor.read_with(cx, |editor, _| editor.document().clone());
+        let page_view = laid_out(&editor, cx, |lay| {
+            let sheets = Sheets::of(lay);
+            let placed = lay.placed(8).unwrap();
+            // Its first line is on the sheet its box starts on.
+            assert_eq!(sheets.page_at(placed.top), first_page, "room {room}");
+            assert_eq!(
+                sheets.page_at(placed.band_top(0)),
+                first_page,
+                "room {room}"
+            );
+            assert_eq!(placed.row_page(0), first_page, "room {room}");
+            if let Some(count) = lines_there {
+                let on_first = (0..placed.layout.band_count())
+                    .take_while(|band| sheets.page_at(placed.band_top(*band)) == first_page)
+                    .count();
+                assert_eq!(on_first, count, "room {room}");
+            } else {
+                assert!(
+                    close(placed.top, sheets.text_top(first_page)),
+                    "room {room}"
+                );
+            }
+            assert_lines_on_their_sheets(lay, 8);
+            page_view_text(lay, &document)
+        });
+        // On paper, every line where page view has it, inside the text
+        // area.
+        let pages = pages_of(&editor, cx);
+        let paper = paper_text(&pages);
+        for (number, text, baseline) in &paper {
+            let height = pages[*number].height;
+            assert!(
+                *baseline > MARGIN && *baseline < height - bottom_margin,
+                "room {room}: {text:?} at {baseline} on page {number}"
+            );
+        }
+        assert!(
+            paper
+                .iter()
+                .any(|(number, text, _)| *number == first_page && text == "Head 1"),
+            "room {room}"
+        );
+        assert_paper_is_page_view(paper, page_view);
+    }
 }
 
 #[gpui::test]
@@ -1422,64 +1725,16 @@ fn a_printed_table_is_page_views_table(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // Page view's text: every row of every block on its sheet, and the
-    // header's rows again where a copy stands. (page, text, baseline in
-    // the sheet's points.)
+    // header's rows again where a copy stands, against paper's.
     let document = editor.read_with(cx, |editor, _| editor.document().clone());
-    let (mut page_view, sheets, table_top) = laid_out(&editor, cx, |lay| {
-        let sheets = Sheets::of(lay);
-        let mut rows: Vec<(usize, String, f32)> = Vec::new();
-        for index in 0..lay.count() {
-            let placed = lay.placed(index).unwrap();
-            let layout = &placed.layout;
-            let text = document.blocks()[index].text();
-            let mut push = |top: Pixels, row: usize| {
-                let page = sheets.page_at(top);
-                let piece = &text[layout.rows[row].range.clone()];
-                if !piece.is_empty() {
-                    rows.push((
-                        page,
-                        piece.to_string(),
-                        f32::from(top - sheets.top(page) + layout.baseline),
-                    ));
-                }
-            };
-            for row in 0..layout.rows.len() {
-                push(placed.row_top(row), row);
-            }
-            for copy in placed.header_copies() {
-                for row in placed.header_rows() {
-                    push(copy + layout.rows[row].y, row);
-                }
-            }
-        }
+    let (page_view, sheets, table_top) = laid_out(&editor, cx, |lay| {
+        let rows = page_view_text(lay, &document);
         let table = lay.placed(5).unwrap();
         assert!(table.header_copies().len() >= 2);
-        (rows, sheets, table.top)
+        (rows, Sheets::of(lay), table.top)
     });
-    // Paper's text.
     let pages = pages_of(&editor, cx);
-    let mut paper: Vec<(usize, String, f32)> = pages
-        .iter()
-        .enumerate()
-        .flat_map(|(number, page)| {
-            rows_of(page)
-                .into_iter()
-                .map(move |row| (number, row.text.clone(), row.baseline))
-        })
-        .collect();
-    let order = |a: &(usize, String, f32), b: &(usize, String, f32)| {
-        (a.0, (a.2 * 10.).round() as i64, &a.1).cmp(&(b.0, (b.2 * 10.).round() as i64, &b.1))
-    };
-    page_view.sort_by(order);
-    paper.sort_by(order);
-    assert_eq!(paper.len(), page_view.len());
-    for (on_paper, on_screen) in paper.iter().zip(&page_view) {
-        assert_eq!((on_paper.0, &on_paper.1), (on_screen.0, &on_screen.1));
-        assert!(
-            (on_paper.2 - on_screen.2).abs() < EPS,
-            "{on_paper:?} {on_screen:?}"
-        );
-    }
+    assert_paper_is_page_view(paper_text(&pages), page_view);
     // Every page of the table after its first starts with the header.
     let first_page = sheets.page_at(table_top);
     for (number, page) in pages.iter().enumerate().skip(first_page + 1) {

@@ -53,22 +53,24 @@ pub(crate) fn row_height(bands: u32, line_height: f32, header_row: bool) -> f32 
     2. * TABLE_PAD_Y + bands as f32 * line_height + if header_row { TABLE_HEADER_RULE } else { 0. }
 }
 
-/// What a table needs on a sheet to start there, as `Measure::lead` says
-/// it: its first row whole, or with a header row the header and the first
-/// line of the row after it (4.3).
-fn lead(bands: &[u32], line_height: f32, header: bool) -> f32 {
-    let first = row_height(bands.first().copied().unwrap_or(1), line_height, header);
-    if header && bands.len() > 1 {
-        first + 2. * TABLE_PAD_Y + line_height
-    } else {
-        first
+/// The heights of the rows of a table whose rows have `bands` lines each
+/// (at least one row of one line).
+pub(crate) fn row_heights(bands: &[u32], line_height: f32, header: bool) -> Vec<f32> {
+    if bands.is_empty() {
+        return vec![row_height(1, line_height, header)];
     }
+    bands
+        .iter()
+        .enumerate()
+        .map(|(row, lines)| row_height((*lines).max(1), line_height, header && row == 0))
+        .collect()
 }
 
 /// The measure of a table whose rows have `bands` lines each.
 pub(crate) fn measure(metrics: &BlockMetrics, header: bool, bands: &[u32]) -> Measure {
     let line_height = f32::from(metrics.line_height).max(1.);
     let rows: u32 = bands.iter().map(|bands| (*bands).max(1)).sum();
+    let heights = row_heights(bands, line_height, header);
     let extra =
         bands.len().max(1) as f32 * 2. * TABLE_PAD_Y + if header { TABLE_HEADER_RULE } else { 0. };
     Measure {
@@ -86,7 +88,8 @@ pub(crate) fn measure(metrics: &BlockMetrics, header: bool, bands: &[u32]) -> Me
         table: Some(TableMeasure {
             extra,
             header,
-            lead: lead(bands, line_height, header),
+            first: heights[0],
+            second: heights.get(1).copied(),
         }),
     }
 }

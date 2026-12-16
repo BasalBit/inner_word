@@ -165,9 +165,12 @@ pub(crate) struct TableMeasure {
     pub(crate) extra: f32,
     /// The first row is the header row.
     pub(crate) header: bool,
-    /// What has to fit on a sheet for the table to start there (see
-    /// [`Measure::lead`]).
-    pub(crate) lead: f32,
+    /// The height of its first row and of the row after it (`None` for a
+    /// table of one row), each with its paddings and, for the header row,
+    /// the room of its rule: what decides where it can start
+    /// (`pages::table_lead`).
+    pub(crate) first: f32,
+    pub(crate) second: Option<f32>,
 }
 
 impl Default for Measure {
@@ -220,11 +223,12 @@ impl Measure {
     /// What has to fit on a sheet for the block to start there: all of a
     /// block that stays together or has no more than three rows, otherwise
     /// its first two rows (no single row is left behind at the bottom of a
-    /// sheet). A table's first row, or its header row and the first line
-    /// of the row after it (`layout::table`).
-    pub(crate) fn lead(&self) -> f32 {
+    /// sheet). A table's is what its placement asks on a sheet whose text
+    /// area is `page_height` tall ([`super::pages::table_lead`]), so that a
+    /// heading kept with a table keeps with what the table needs to start.
+    pub(crate) fn lead(&self, page_height: f32) -> f32 {
         if let Some(table) = &self.table {
-            return table.lead;
+            return super::pages::table_lead(table, self.line_height, page_height, false);
         }
         if self.keep_together || self.rows <= 3 {
             self.height()

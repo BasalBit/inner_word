@@ -662,18 +662,20 @@ impl Editor {
                                         .is_some_and(|next| next.is_void())));
                         // (A picture is tinted as a picture: its box, and
                         // nothing under it.)
-                        // (In a table that is a row in its last band, which
-                        // need not be its last row.)
-                        if continues
-                            && block_layout.image.is_none()
-                            && let Some((row, last)) = rects.last_mut()
-                            && block_layout.band_of(*row) + 1 == block_layout.band_count()
-                        {
+                        // The block's last row is the one in its lowest
+                        // band. In a table that is the table's bottom, and
+                        // every cell with a line there goes on down; the
+                        // last row in reading order need not be among them.
+                        if continues && block_layout.image.is_none() {
+                            let lowest = block_layout.band_count().saturating_sub(1);
                             let next_top = lay.layout.first_row_top(index + 1);
-                            if next_top > last.bottom()
-                                && lay.page_at(last.top()) == lay.page_at(next_top)
-                            {
-                                last.size.height = next_top - last.top();
+                            for (row, rect) in rects.iter_mut() {
+                                if block_layout.band_of(*row) == lowest
+                                    && next_top > rect.bottom()
+                                    && lay.page_at(rect.top()) == lay.page_at(next_top)
+                                {
+                                    rect.size.height = next_top - rect.top();
+                                }
                             }
                         }
                         for (_, rect) in rects {

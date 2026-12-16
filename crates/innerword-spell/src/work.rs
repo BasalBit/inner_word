@@ -625,7 +625,7 @@ impl SpellChecker {
                 }
                 let piece = &text[partial.at..end];
                 let cached = if whole_line {
-                    cache.get(piece).cloned()
+                    used.get(piece).or_else(|| cache.get(piece)).cloned()
                 } else {
                     None
                 };

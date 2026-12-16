@@ -305,6 +305,27 @@ fn page_preview(
 /// description. (The preview is text: it shows no picture.)
 pub const IMAGE_WITHOUT_DESCRIPTION: &str = "Image";
 
+/// What stands between two cells of a row of a table in the preview.
+pub const TABLE_CELL_SEPARATOR: &str = " | ";
+
+/// A table as the preview shows it: its rows, one line each, the cells
+/// separated by [`TABLE_CELL_SEPARATOR`], a line break inside a cell a
+/// space (`docs/tables-design.md`, 3.10). No separator of the block's
+/// text reaches the preview.
+pub fn table_preview(block: &innerword_core::Block) -> String {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for (cell, range) in block.cells() {
+        if cell.row >= rows.len() {
+            rows.resize_with(cell.row + 1, Vec::new);
+        }
+        rows[cell.row].push(block.text()[range].replace('\n', " "));
+    }
+    rows.iter()
+        .map(|row| row.join(TABLE_CELL_SEPARATOR))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The text of one version, ready to draw.
 #[derive(Clone, Debug, PartialEq)]
 struct Preview {
@@ -556,6 +577,8 @@ impl VersionHistory {
                                 SharedString::from(IMAGE_WITHOUT_DESCRIPTION)
                             }
                             Some(image) => SharedString::from(image.description.clone()),
+                            // A table reads as its rows, one line each.
+                            None if block.is_table() => SharedString::from(table_preview(block)),
                             None => SharedString::from(block.text().to_string()),
                         },
                         heading: block.kind().heading_level(),

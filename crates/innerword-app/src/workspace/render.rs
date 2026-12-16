@@ -646,6 +646,18 @@ impl Workspace {
                 window.dispatch_action(Box::new(crate::actions::TogglePageView), cx);
             }))
         });
+        // The caret's table: its place, and its menu for the pointer.
+        let table = self.table_status_label(cx).map(|label| {
+            self.status_item(
+                MenuKind::Table,
+                "status-table",
+                tip("The table the caret is in. Click for its commands"),
+                cx,
+            )
+            .debug_selector(|| MenuKind::Table.selector().into())
+            .child(label)
+            .on_click(opens_menu(MenuKind::Table))
+        });
         let mut counts: Vec<String> = [&status.words, &status.characters, &status.reading]
             .into_iter()
             .filter(|text| !text.is_empty())
@@ -722,6 +734,7 @@ impl Workspace {
             .gap(px(6.))
             .flex_none()
             .children(limit)
+            .children(table)
             .children(page)
             .children(statistics)
             .children(zoom)

@@ -583,6 +583,68 @@ fn after_the_writer_typed_the_note_no_longer_offers_undo(cx: &mut TestAppContext
     assert_eq!(shown[0].1.as_deref(), Some("Version History"));
 }
 
+/// An agent's GitHub table arrives in the open document as a table block,
+/// its cells and its header row as written, the caret where it was; the
+/// note's Undo takes it out again in one step.
+#[gpui::test]
+fn an_agents_table_is_taken_into_the_open_document_and_undone(cx: &mut TestAppContext) {
+    let (desk, id, cx) = desk_with_notes(cx);
+    set_caret(&desk, 1, 4, cx);
+    let tool = desk.tool();
+    ask(cx, move || {
+        tool.insert(&InsertRequest {
+            document: id.into(),
+            markdown: "| Item | Price |\n|---|---|\n| Apples | 3 |\n| Pears | 4 |".into(),
+            write: claude(),
+            ..InsertRequest::default()
+        })
+    })
+    .unwrap();
+    let document = desk
+        .workspace
+        .read_with(cx, |w, cx| w.editor().read(cx).document().clone());
+    let kinds: Vec<&str> = document
+        .blocks()
+        .iter()
+        .map(|block| block.kind().name())
+        .collect();
+    assert_eq!(kinds, ["heading", "paragraph", "paragraph", "table"]);
+    let table = document.block(3).unwrap();
+    assert_eq!((table.row_count(), table.column_count()), (3, 2));
+    assert!(table.as_table().unwrap().header());
+    let cells: Vec<String> = table
+        .cells()
+        .map(|(_, range)| table.text()[range].to_string())
+        .collect();
+    assert_eq!(cells, ["Item", "Price", "Apples", "3", "Pears", "4"]);
+    assert_eq!(selection(&desk, cx), Selection::caret(Position::new(1, 4)));
+    // Nothing to save afterwards: the table is what the agent stored.
+    assert_eq!(save_state(&desk, cx), Some(SaveState::Saved));
+    assert!(
+        stored(&desk, id, cx).contains("Apples"),
+        "{}",
+        stored(&desk, id, cx)
+    );
+
+    let note = "Claude changed \u{201c}Notes\u{201d}";
+    assert_eq!(
+        notes_shown(&desk, cx),
+        [(note.to_string(), Some("Undo".to_string()))]
+    );
+    press_note(&desk, note, cx);
+    assert_eq!(editor_text(&desk.workspace, cx), notes().plain_text());
+    let tables = desk.workspace.read_with(cx, |w, cx| {
+        w.editor()
+            .read(cx)
+            .document()
+            .blocks()
+            .iter()
+            .filter(|block| block.is_table())
+            .count()
+    });
+    assert_eq!(tables, 0);
+}
+
 // ----- names, places, the trash --------------------------------------------------------
 
 /// The app open on "Notes", with a second document "Other" beside it.

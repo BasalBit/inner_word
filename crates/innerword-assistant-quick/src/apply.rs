@@ -23,6 +23,13 @@
 //!   neighbouring text. This is what the side chat's Replace Selection
 //!   does too.
 //! - Inside a code block the answer is plain text, as a paste is.
+//! - **In a table** (the selection starts in one) the answer goes the way
+//!   a paste goes there, as in a code block (`docs/tables-design.md`, 3.6
+//!   and 6.7): paragraphs into the cell, joined by line breaks; a table
+//!   fills the grid from the cell; covered cells are emptied first and the
+//!   answer goes into the first of them. Never as whole blocks: in a cell
+//!   `insert_paragraph_break` is a line break, so the blocks would land
+//!   below the table and leave a stray break in the cell.
 //!
 //! **Insert below** puts the answer as whole blocks after the block the
 //! selection (or the caret) ended in, without touching that block.
@@ -109,7 +116,7 @@ pub fn replace_selection(
     let running_text = fragment.is_inline()
         && (matches!(fragment.blocks()[0].kind(), BlockKind::Paragraph)
             || (within_one_block && !whole_blocks));
-    let replacement = if target.kind().is_code() {
+    let replacement = if target.kind().is_code() || target.is_table() {
         Replacement::Inline(fragment)
     } else if running_text {
         Replacement::Inline(with_formatting_of(

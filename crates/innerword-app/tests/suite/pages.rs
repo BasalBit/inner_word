@@ -1394,7 +1394,9 @@ fn the_list_of_shortcuts_has_the_rows_of_pages(cx: &mut TestAppContext) {
         // library ("On a whiteboard"), and 43 fixed rows (what each of the
         // whiteboard's own keys does, 42, and its tool keys); Reload
         // whiteboard is Reload page.
-        assert_eq!(rows.len(), 355 + 2 + 1 + 1 + 6 + 1 + 3 + 43);
+        // And the fifteen commands of tables, "In the text"
+        // (docs/tables-design.md, 5.4).
+        assert_eq!(rows.len(), 355 + 2 + 1 + 1 + 6 + 1 + 3 + 43 + 15);
         let new_whiteboard: Vec<innerword_app::shortcuts::Place> = rows
             .iter()
             .filter(|row| row.title.as_ref() == "New whiteboard")
@@ -1432,7 +1434,8 @@ fn the_list_of_shortcuts_has_the_rows_of_pages(cx: &mut TestAppContext) {
             innerword_app::workspace::shortcuts_file_catalogue(cx)
                 .entries()
                 .len(),
-            410 + 2 + 1 + 1 + 6 + 1 + 3 + 1
+            // and the fifteen of tables, each in the text's key context.
+            410 + 2 + 1 + 1 + 6 + 1 + 3 + 1 + 15
         );
     });
 }

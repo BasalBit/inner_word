@@ -327,6 +327,34 @@ fn base_menus() -> Vec<Menu> {
                         MenuItem::action("Description…", tools::EditImageDescription),
                     ],
                 }),
+                // What there is to do with the caret's table. Each says what
+                // it needs outside a table; the column's alignment is
+                // Format > Align, and Header Row carries no check mark (GPUI's
+                // menu items have none; the context menu and the format menu
+                // check it).
+                MenuItem::submenu(Menu {
+                    name: "Table".into(),
+                    items: vec![
+                        MenuItem::action("Insert Row Above", editor::InsertRowAbove),
+                        MenuItem::action("Insert Row Below", editor::InsertRowBelow),
+                        MenuItem::action("Insert Column Left", editor::InsertColumnLeft),
+                        MenuItem::action("Insert Column Right", editor::InsertColumnRight),
+                        MenuItem::separator(),
+                        MenuItem::action("Delete Row", editor::DeleteRow),
+                        MenuItem::action("Delete Column", editor::DeleteColumn),
+                        MenuItem::action("Delete Table", editor::DeleteTable),
+                        MenuItem::separator(),
+                        MenuItem::action("Header Row", editor::ToggleHeaderRow),
+                        MenuItem::separator(),
+                        MenuItem::action("Wider Column", editor::WidenColumn),
+                        MenuItem::action("Narrower Column", editor::NarrowColumn),
+                        MenuItem::action("Equal Column Widths", editor::EqualColumnWidths),
+                        MenuItem::separator(),
+                        MenuItem::action("Select Table", editor::SelectTable),
+                        MenuItem::action("Paragraph Above Table", editor::ParagraphAboveTable),
+                        MenuItem::action("Paragraph Below Table", editor::ParagraphBelowTable),
+                    ],
+                }),
                 MenuItem::separator(),
                 MenuItem::action("Larger Text", editor::IncreaseTextSize),
                 MenuItem::action("Smaller Text", editor::DecreaseTextSize),
@@ -347,6 +375,7 @@ fn base_menus() -> Vec<Menu> {
             items: vec![
                 MenuItem::action("Divider", editor::InsertDivider),
                 MenuItem::action("Page Break", editor::InsertPageBreak),
+                MenuItem::action("Table", editor::InsertTable),
                 MenuItem::action("Line Break", editor::InsertSoftBreak),
                 MenuItem::action("Today's Date", tools::InsertDate),
                 MenuItem::separator(),

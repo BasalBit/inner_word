@@ -6,8 +6,16 @@
 //! ends in and the text it covered. With those it can say, at any later
 //! moment, where its text is now ([`Capture::resolve`]) and whether it is
 //! still the text that was asked about ([`Capture::is_intact`]).
+//!
+//! **A table.** A selection over cells of a table is the cells it covers
+//! (a rectangle, or the rows to the table's edge), not the byte range
+//! between its ends, which runs through cells outside the rectangle
+//! (`docs/tables-design.md`, 3.5). So the text that is sent is the covered
+//! cells as tab-separated rows ([`EditorState::selected_text`]); whether the
+//! captured text is still there is judged by the flat text of the range,
+//! which changes whenever a cell inside it does.
 
-use innerword_core::{BlockId, Document, Position, TextRange};
+use innerword_core::{BlockId, Document, EditorState, Position, TextRange};
 
 /// How much of the selection the popover quotes.
 pub const QUOTE_CHARS: usize = 120;
@@ -17,8 +25,12 @@ pub const QUOTE_CHARS: usize = 120;
 pub struct Capture {
     /// The range as it was (ordered; empty for a caret).
     range: TextRange,
-    /// The text in it, blocks joined by a line break.
+    /// The text in it, blocks joined by a line break; of cells of a
+    /// table, the cells covered as tab-separated rows.
     text: String,
+    /// The flat text of the range as the document had it
+    /// (`Document::text_in`): what [`Capture::intact_range`] compares.
+    in_document: String,
     /// The block the range starts in.
     start_block: BlockId,
     /// The block the range ends in.
@@ -38,12 +50,25 @@ impl Capture {
                 .map(|block| block.id())
                 .unwrap_or(BlockId::UNASSIGNED)
         };
+        let text = document.text_in(range);
         Capture {
             range,
-            text: document.text_in(range),
+            in_document: text.clone(),
+            text,
             start_block: id(range.start),
             end_block: id(range.end),
         }
+    }
+
+    /// Captures the selection of `state`: its range, and as its text what
+    /// the selection covers (of a table, the covered cells as tab-separated
+    /// rows, never the cells outside a rectangle).
+    pub fn of_selection(state: &EditorState) -> Capture {
+        let mut capture = Capture::new(state.document(), state.selection().range());
+        if capture.has_selection() {
+            capture.text = state.selected_text();
+        }
+        capture
     }
 
     /// Whether text was selected (otherwise this is a caret).
@@ -52,7 +77,8 @@ impl Capture {
     }
 
     /// The selected text, exactly: the blocks of a selection over several
-    /// are joined by a line break. Empty for a caret.
+    /// are joined by a line break, covered cells of a table are
+    /// tab-separated rows. Empty for a caret.
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -89,7 +115,7 @@ impl Capture {
         let range = self.resolve(document)?;
         // The same number of blocks, and the same text in them.
         let blocks = |range: TextRange| range.end.block - range.start.block;
-        (blocks(range) == blocks(self.range) && document.text_in(range) == self.text)
+        (blocks(range) == blocks(self.range) && document.text_in(range) == self.in_document)
             .then_some(range)
     }
 

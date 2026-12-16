@@ -94,6 +94,7 @@ mod saver;
 mod session;
 mod shortcuts;
 mod spelling;
+mod tables;
 mod zoom;
 
 use std::time::Duration;
@@ -189,6 +190,9 @@ pub use shortcuts::{
     reset_all_detail,
 };
 pub use spelling::CHECK_SPELLING_MENU_ITEM;
+pub use tables::{
+    A_TABLE_IS_NOT_TURNED_INTO, PUT_THE_CARET_IN_A_TABLE, is_table_command, is_turn_into,
+};
 pub use zoom::ZOOM_STORE_DELAY;
 
 /// The key context of the workspace root element.
@@ -905,8 +909,11 @@ impl Workspace {
         }
         if self.keyboard_in_text(window) {
             // A command that is only about an image, and no image took
-            // it: the writer is told what it needs.
-            if !self.image_command_came_this_far(action, window, cx) {
+            // it, or one of a table with the caret outside one: the writer
+            // is told what it needs.
+            if !self.image_command_came_this_far(action, window, cx)
+                && !self.table_command_came_this_far(action, window, cx)
+            {
                 cx.propagate();
             }
             return;
@@ -1564,6 +1571,10 @@ impl Workspace {
                 self.forget_agent_steps(cx);
                 self.apply_spelling(cx);
                 cx.notify();
+            }
+            // A command of a table that its limits stopped: why.
+            EditorEvent::TableNotice(notice) => {
+                self.show_toast(Toast::new(notice.sentence()), cx);
             }
             _ => cx.notify(),
         }

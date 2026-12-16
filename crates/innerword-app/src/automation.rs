@@ -35,6 +35,9 @@
 //! | `export:wait[:<ms>]`  | waits until the PDF export that was chosen (the picker's "PDF file", `action:workspace::ExportPdf`) has written its file into `INNER_WORD_EXPORT_DIR`, for at most `ms` milliseconds (60000 unless given), and prints what was made: `export: “Novel” written to <path>: 31 pages, 595.28 x 841.89 pt, 1204 rows, 0 rows off, 0 images, fonts: …, made in 0.21 s`; fails with the reason when nothing was written (cancelled, another job under way) or none ended in time. Each export is told once |
 //! | `image:<path>`        | inserts the image file at the caret, as "Insert > Image…" does once the file is chosen in the open panel (which a scripted run never opens); waits until the picture is stored and in the text and prints `image: inserted <id> 1600x1067 at block 3`, or the sentence that says why the file could not be used |
 //! | `image:select:<n>`    | puts the caret on the n-th image of the document (from 1): the image is selected |
+//! | `table:<rows>x<columns>` | inserts a table of that size after the caret's block (a header row, every cell holding a few words: `Column 2` in the header, `Row 12, column 2` below it), one undo step, and puts the caret at the end of its middle cell; prints `table: inserted 1000x5 at block 3 in 12.3 ms, caret in row 500, column 3` (for QA and measuring) |
+//! | `table:cell:<row>,<column>` | puts the caret at the end of that cell of the caret's table (both counted from 1) |
+//! | `table:widths:<w1>,<w2>,…` / `table:widths:equal` | sets the widths of the caret's table (thousandths of its width, one per column, summing to 1000), as the release of a dragged border does (one undo step; there are no pointer steps), or gives every column an equal share again |
 //! | `page:make:<folder>[\|<entry>]` | stores a folder (or file) that is offline already as a page in the folder selected in the library, as it is (nothing fetched, no WebKit check: QA only), and opens it |
 //! | `page:import:<path>`  | adds a file or folder as a page, as File > Import Page… does once it is chosen (what it names on the web fetched, the check), in the folder selected in the library; waits until it is done and prints a line per page (`page: added page:12 “Orbitarium” 31 files 1.0 MB`, its warnings under it, or `page: not added: <the sentence>`) and the summary |
 //! | `page:wait[:<ms>]`    | waits until the open page reports that it loaded (fails after `ms`, 10 s unless given) |
@@ -48,7 +51,7 @@
 //! | `screenshot:<path>`   | captures only this window to a PNG (waits for a fresh frame) |
 //! | `log:<text>`          | prints the text                                              |
 //! | `info`                | prints window bounds, scale factor, appearance, theme, focus |
-//! | `state`               | prints the workspace state: document, save state, modal, open context menu, focus, printing (`print=[idle]`, `print=[preparing 40%]` while the pages of a print are made, `print=[panel]` while the job is in the print panel), the PDF export (`export=[idle]`, `export=[preparing 40%]` while its pages are made, `export=[writing]` while the file is written), images (`images=N`: how many the document holds, and while the caret is on one `image=[block=3 width=50% natural=1600x1067@144 align=center ready]`: its block counted from 0, its width as a share of the text column, its pixel size and the density its file declares, its alignment, and `ready`, `loading`, `missing` or `broken` for its picture, then `alt="..."` when it has a description), spelling (on or off, the language and whose it is, marked words, blocks still to check), the zoom of the view (`zoom=[page 177% fit-width life=177%]`: the view, the percentage it is drawn at, `fit-width`, `fit-page` or `fit-width-up-to-N` when it follows the window, `sideways=<offset>/<most>` while a sheet is wider than its room, life size on this display), the keyboard shortcuts (how many commands have other keys than their defaults and, while the list is open, what it shows: its mode, the selected row with its keys, the open question with its choices), the open page (`web=[id=12 state=loaded zoom=100% overlay=none\|holes:N\|dimmed:N\|covered:N focus=page\|find\|elsewhere responder=web\|gpui\|none find="q":found missing=0]`, or `web=[none]`), the pages being added (`adding=[2/3 "Orbitarium" fetching]` with `fetching`, `checking` or `storing`, or `adding=[idle]`), agents that write while the app is open (`live=[channel=open\|closed switch=on\|off waiting=N changes=N last="..." run=N offers=Undo\|Open\|nothing cost=[save .. ms, change .. ms, window .. ms]]`: whether the channel is open, the owner's switch, requests that wait, how many changed something, what the note about the last of them says, how many it counts, what its button offers, and what the last change cost on the main thread: saving the open document first, the change in the library, bringing the window up to date), status bar |
+//! | `state`               | prints the workspace state: document, save state, modal, open context menu, focus, the caret's table (`table=[row=2/5 column=1/3 covered=2x1 header=on widths=equal]`, `widths=300,700` once they are set, `covered=none` for a caret, or `table=[none]`), printing (`print=[idle]`, `print=[preparing 40%]` while the pages of a print are made, `print=[panel]` while the job is in the print panel), the PDF export (`export=[idle]`, `export=[preparing 40%]` while its pages are made, `export=[writing]` while the file is written), images (`images=N`: how many the document holds, and while the caret is on one `image=[block=3 width=50% natural=1600x1067@144 align=center ready]`: its block counted from 0, its width as a share of the text column, its pixel size and the density its file declares, its alignment, and `ready`, `loading`, `missing` or `broken` for its picture, then `alt="..."` when it has a description), spelling (on or off, the language and whose it is, marked words, blocks still to check), the zoom of the view (`zoom=[page 177% fit-width life=177%]`: the view, the percentage it is drawn at, `fit-width`, `fit-page` or `fit-width-up-to-N` when it follows the window, `sideways=<offset>/<most>` while a sheet is wider than its room, life size on this display), the keyboard shortcuts (how many commands have other keys than their defaults and, while the list is open, what it shows: its mode, the selected row with its keys, the open question with its choices), the open page (`web=[id=12 state=loaded zoom=100% overlay=none\|holes:N\|dimmed:N\|covered:N focus=page\|find\|elsewhere responder=web\|gpui\|none find="q":found missing=0]`, or `web=[none]`), the pages being added (`adding=[2/3 "Orbitarium" fetching]` with `fetching`, `checking` or `storing`, or `adding=[idle]`), agents that write while the app is open (`live=[channel=open\|closed switch=on\|off waiting=N changes=N last="..." run=N offers=Undo\|Open\|nothing cost=[save .. ms, change .. ms, window .. ms]]`: whether the channel is open, the owner's switch, requests that wait, how many changed something, what the note about the last of them says, how many it counts, what its button offers, and what the last change cost on the main thread: saving the open document first, the change in the library, bringing the window up to date), status bar |
 //! | `dump`                | prints the start of the text in the editor                   |
 //! | `dump:<path>`         | writes the whole text in the editor to a file, its blocks one to a line as the document model joins them: what the writer has on screen, to hold against what the library has |
 //! | `book:<blocks>`       | creates a generated document of that many blocks and opens it |
@@ -206,6 +209,7 @@ pub enum Step {
     /// over, at most this long, and say what came of it (`export:wait`).
     ExportWait(Duration),
     Image(ImageStep),
+    Table(TableStep),
     Page(PageStep),
     /// A step of the open whiteboard (`crate::board_steps`).
     Board(crate::board_steps::BoardStep),
@@ -248,6 +252,17 @@ pub enum ImageStep {
     Insert(PathBuf),
     /// Put the caret on the n-th image of the document, counted from 1.
     Select(usize),
+}
+
+/// What a `table:` step does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TableStep {
+    /// Insert a table of this many rows and columns, its cells filled.
+    Insert { rows: usize, columns: usize },
+    /// Put the caret at the end of this cell (row, column; from 1).
+    Cell(usize, usize),
+    /// Set the widths of the caret's table; `None`: equal shares.
+    Widths(Option<Vec<u16>>),
 }
 
 /// What a `print:` step does with the pages of the open document.
@@ -374,6 +389,47 @@ fn unescape(text: &str) -> String {
         }
     }
     out
+}
+
+/// `table:<rows>x<columns>`, `table:cell:<row>,<column>`,
+/// `table:widths:<w1>,<w2>,…` or `table:widths:equal`.
+fn parse_table_step(arg: &str) -> Result<TableStep> {
+    let arg = arg.trim();
+    if let Some(widths) = arg.strip_prefix("widths:") {
+        let widths = widths.trim();
+        if widths == "equal" {
+            return Ok(TableStep::Widths(None));
+        }
+        let widths = widths
+            .split(',')
+            .map(|width| width.trim().parse::<u16>())
+            .collect::<Result<Vec<u16>, _>>()
+            .context("expected table:widths:<w1>,<w2>,… (thousandths) or table:widths:equal")?;
+        return Ok(TableStep::Widths(Some(widths)));
+    }
+    if let Some(cell) = arg.strip_prefix("cell:") {
+        let (row, column) = cell
+            .split_once(',')
+            .context("expected table:cell:<row>,<column>, counted from 1")?;
+        let row: usize = row.trim().parse().context("expected a row, from 1")?;
+        let column: usize = column.trim().parse().context("expected a column, from 1")?;
+        if row == 0 || column == 0 {
+            bail!("rows and columns are counted from 1");
+        }
+        return Ok(TableStep::Cell(row, column));
+    }
+    let (rows, columns) = arg
+        .split_once('x')
+        .context("expected table:<rows>x<columns>, table:cell:<row>,<column> or table:widths:…")?;
+    let rows: usize = rows.trim().parse().context("expected a number of rows")?;
+    let columns: usize = columns
+        .trim()
+        .parse()
+        .context("expected a number of columns")?;
+    if rows == 0 || columns == 0 {
+        bail!("a table has at least one row and one column");
+    }
+    Ok(TableStep::Insert { rows, columns })
 }
 
 fn parse_step(name: &str, arg: &str) -> Result<Step> {
@@ -603,6 +659,7 @@ fn parse_step(name: &str, arg: &str) -> Result<Step> {
                 Step::Image(ImageStep::Insert(PathBuf::from(unescape(arg))))
             }
         }
+        "table" => Step::Table(parse_table_step(arg)?),
         "page" => Step::Page(parse_page_step(arg)?),
         "board" => Step::Board(crate::board_steps::parse(arg, unescape)?),
         "zoom" => {
@@ -1346,6 +1403,16 @@ async fn execute(
             })??;
             frame_pause(window, view, cx).await;
         }
+        Step::Table(step) => {
+            workspace_handle(window, cx)?.update(cx, |workspace, _, cx| -> Result<()> {
+                let said = workspace
+                    .table_step(&step, cx)
+                    .map_err(|error| anyhow!(error))?;
+                eprintln!("[automation] table: {said}");
+                Ok(())
+            })??;
+            frame_pause(window, view, cx).await;
+        }
         Step::Zoom(what) => {
             workspace_handle(window, cx)?.update(cx, |workspace, window, cx| {
                 workspace.zoom_step(&what, window, cx)
@@ -2004,13 +2071,14 @@ pub fn describe_state(
     let print = workspace.describe_printing();
     let export = workspace.describe_pdf_export();
     let images = workspace.describe_images(cx);
+    let table = workspace.describe_table(cx);
     let web = workspace.describe_page(window, cx);
     let board = workspace.describe_board(window, cx);
     let adding = workspace.describe_adding();
     format!(
         "document={:?} title={:?} save={:?} saving={} last_save=[{last_save}] focus={focus} \
          modal={} menu=[{menu}] sidebar={} page_view={} zoom=[{zoom}] print=[{print}] \
-         export=[{export}] {images} \
+         export=[{export}] {images} table=[{table}] \
          vim=[{vim}] tool=[{tool}] bar=[{bar}] comments=[{comments}] spelling=[{spelling}] \
          keys=[{shortcuts}] words={:?} characters={:?} \
          page={:?} \

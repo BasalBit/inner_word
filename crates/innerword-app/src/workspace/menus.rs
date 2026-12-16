@@ -12,6 +12,7 @@
 //! | The page indicator | click turns page view off; right-click | page view, orientation, document settings |
 //! | The character-limit indicator | click or right-click | the network to count against, off |
 //! | The zoom ("125 %") | click or right-click | zoom in and out, actual size, fit width, fit page, life size, the steps (`zoom.rs`) |
+//! | "Table, row 2 of 5" (only while the caret is in a table) | click or right-click | the commands of Format > Table, Header Row and the column's alignment checked (`tables.rs`) |
 //! | The Vim mode chip | click or right-click (the Vim crate's own menu) | plus "Settings…" from here |
 //! | The text | right-click or `ctrl-enter` (the editor tools' menu) | plus "Add Comment" and "Go to Comment" from here, and "Ask the Assistant" while the assistant is shown |
 //! | A word marked as misspelled | the same menu | led by the suggestions, "Learn Spelling" and "Ignore Spelling" (the spell checker's rows, put first from here) |
@@ -59,17 +60,21 @@ pub enum MenuKind {
     Limit,
     /// The zoom of the text: on its percentage in the status bar.
     Zoom,
+    /// The caret's table: on the item "Table" of the status bar, while the
+    /// caret is in a table.
+    Table,
 }
 
 impl MenuKind {
     /// Every menu of the workspace.
-    pub const ALL: [MenuKind; 6] = [
+    pub const ALL: [MenuKind; 7] = [
         MenuKind::Title,
         MenuKind::Save,
         MenuKind::Statistics,
         MenuKind::Page,
         MenuKind::Limit,
         MenuKind::Zoom,
+        MenuKind::Table,
     ];
 
     /// The name of the menu in scripted runs (`menu:title`).
@@ -81,6 +86,7 @@ impl MenuKind {
             MenuKind::Page => "page",
             MenuKind::Limit => "limit",
             MenuKind::Zoom => "zoom",
+            MenuKind::Table => "table",
         }
     }
 
@@ -99,6 +105,7 @@ impl MenuKind {
             MenuKind::Page => "status-page",
             MenuKind::Limit => "status-limit",
             MenuKind::Zoom => "status-zoom",
+            MenuKind::Table => "status-table",
         }
     }
 
@@ -114,7 +121,7 @@ impl MenuKind {
 /// menu opened from the keyboard, from a script or by a plain click drops
 /// down from (or rises above) its control.
 #[derive(Clone, Default)]
-pub struct Anchors(Rc<[Cell<Option<Bounds<Pixels>>>; 6]>);
+pub struct Anchors(Rc<[Cell<Option<Bounds<Pixels>>>; 7]>);
 
 impl Anchors {
     /// Where the control of `kind` was drawn, if it was.
@@ -228,6 +235,7 @@ impl Workspace {
                 ]
             }
             MenuKind::Zoom => self.zoom_menu_items(cx),
+            MenuKind::Table => self.table_menu_items(cx),
             MenuKind::Limit => {
                 let mut items = vec![ContextMenuItem::section("Count the text against")];
                 items.extend(self.limit_items(cx));
@@ -309,7 +317,7 @@ impl Workspace {
                     .checked(on),
                 ]
             }
-            MenuKind::Save | MenuKind::Page | MenuKind::Limit => Vec::new(),
+            MenuKind::Save | MenuKind::Page | MenuKind::Limit | MenuKind::Table => Vec::new(),
         }
     }
 
@@ -369,7 +377,7 @@ impl Workspace {
                 ));
                 items
             }
-            MenuKind::Page | MenuKind::Limit => Vec::new(),
+            MenuKind::Page | MenuKind::Limit | MenuKind::Table => Vec::new(),
         }
     }
 

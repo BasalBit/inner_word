@@ -779,7 +779,7 @@ occurrence.",
             "Create a document",
             "Creates a new document from Markdown and returns its id and path. Without a title the title \
 follows the text (the first heading, else the first line). The folder must exist unless create_folders is \
-true. What the app has no form for (a table, a footnote) is kept as plain text and named in the warnings. \
+true. What the app has no form for (a footnote) is kept as plain text and named in the warnings. A GitHub table is a table of the document. \
 An image file named by its absolute path, ![description](/absolute/path.png), is read and becomes an image \
 of the document; an address on the web stays a link.",
             false,
@@ -835,8 +835,10 @@ unless all is true or occurrence picks one: include enough of the words around i
 text without markup; a piece copied from the Markdown form is found too. new_text is Markdown: plain words \
 take the formatting of what they replace, an empty text deletes. Formatting and comments outside the replaced \
 text stay. An old_text that runs across an image is refused: replace the text before and after it \
-separately, or give old_text as Markdown with the line of the image in it. The text as it was is kept as a \
-version first.",
+separately, or give old_text as Markdown with the line of the image in it. In a table old_text has to \
+stay within one cell (in the plain text a row is a line and its cells are separated by tabs); one that runs \
+across cells, into a table or out of one is refused: quote text within one cell, or give the whole table as \
+Markdown as old_text and the new table as new_text. The text as it was is kept as a version first.",
             false,
             writes(
                 vec![

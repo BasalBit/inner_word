@@ -1436,6 +1436,19 @@ fn the_table_steps_of_a_script_and_the_state_line(cx: &mut TestAppContext) {
 
 // ----- review R2: Align Column from elsewhere, its marks, Justify -------------------------------
 
+/// The alignment of each column of the table at block `block`.
+fn column_aligns(
+    workspace: &Entity<Workspace>,
+    block: usize,
+    cx: &mut VisualTestContext,
+) -> Vec<Alignment> {
+    document(workspace, cx)
+        .block(block)
+        .and_then(|block| block.as_table())
+        .map(|table| table.aligns().to_vec())
+        .expect("a table")
+}
+
 /// The check mark of the row `label` of the status bar's table menu.
 fn table_menu_check(
     workspace: &Entity<Workspace>,
@@ -1448,6 +1461,80 @@ fn table_menu_check(
         .find(|item| item.title().as_ref() == label)
         .unwrap_or_else(|| panic!("no row {label:?}"))
         .is_checked()
+}
+
+/// Align Left, Centre and Right with the keyboard in the find bar or in
+/// the field a comment is written in act on the caret's table, as the
+/// other items of the table's menu do (the keyboard moves to the text);
+/// outside a table they do what they did.
+#[gpui::test]
+fn align_column_chosen_with_the_keyboard_elsewhere_acts_on_the_table(cx: &mut TestAppContext) {
+    let (_library, _id, workspace, cx) = open_priced(cx);
+    let at = cell_end(&workspace, 2, 1, 1, cx);
+    caret_at(&workspace, at, cx);
+
+    // The find bar has the keyboard: Format > Align > Right.
+    cx.simulate_keystrokes("cmd-f");
+    cx.run_until_parked();
+    assert!(!editor_focused(&workspace, cx));
+    choose_in_menu_bar("Format", "Right", cx);
+    assert_eq!(
+        column_aligns(&workspace, 2, cx),
+        [Alignment::Left, Alignment::Right, Alignment::Left]
+    );
+    assert!(toasts(&workspace, cx).is_empty());
+    assert!(
+        editor_focused(&workspace, cx),
+        "the keyboard moves to the text"
+    );
+
+    // The status bar's menu, with the keyboard in the find bar again.
+    cx.simulate_keystrokes("cmd-f");
+    cx.run_until_parked();
+    assert!(!editor_focused(&workspace, cx));
+    assert!(workspace.update_in(cx, |w, window, cx| w.open_menu(
+        MenuKind::Table,
+        None,
+        window,
+        cx
+    )));
+    click_item("Centre", cx);
+    assert_eq!(
+        column_aligns(&workspace, 2, cx),
+        [Alignment::Left, Alignment::Center, Alignment::Left]
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // The field a comment is written in: a comment on the word at the caret.
+    let at = cell_end(&workspace, 2, 2, 2, cx);
+    caret_at(&workspace, at, cx);
+    cx.simulate_keystrokes("cmd-alt-m");
+    cx.run_until_parked();
+    assert!(workspace.read_with(cx, |w, cx| w.comments().read(cx).is_composing()));
+    assert!(!editor_focused(&workspace, cx));
+    choose_in_menu_bar("Format", "Left", cx);
+    assert!(toasts(&workspace, cx).is_empty());
+    choose_in_menu_bar("Format", "Right", cx);
+    assert_eq!(
+        column_aligns(&workspace, 2, cx),
+        [Alignment::Left, Alignment::Center, Alignment::Right]
+    );
+    assert!(editor_focused(&workspace, cx));
+
+    // Outside a table, with the keyboard in the find bar: as before,
+    // nothing changes and nothing is said.
+    caret_at(&workspace, Position::new(1, 3), cx);
+    cx.simulate_keystrokes("cmd-f");
+    cx.run_until_parked();
+    assert!(!editor_focused(&workspace, cx));
+    let before = document(&workspace, cx);
+    choose_in_menu_bar("Format", "Right", cx);
+    assert_eq!(
+        document(&workspace, cx).blocks()[1].alignment(),
+        before.blocks()[1].alignment()
+    );
+    assert!(toasts(&workspace, cx).is_empty());
 }
 
 /// The status bar's menu checks an alignment only when every column the

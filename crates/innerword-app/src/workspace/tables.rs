@@ -12,7 +12,8 @@
 //!   caret is not in one, and the writer is told what they need
 //!   ([`PUT_THE_CARET_IN_A_TABLE`]). Turn Into with nothing but tables
 //!   under the selection comes up the same way and is told
-//!   [`A_TABLE_IS_NOT_TURNED_INTO`]. A command the
+//!   [`A_TABLE_IS_NOT_TURNED_INTO`]; Align Left, Centre and Right with the
+//!   caret in a table go to the text from a tool's field. A command the
 //!   editor stopped at a table's limits says why ([`innerword_editor::TableNotice`], in
 //!   `Workspace::on_editor_event`).
 //! - **The status bar item "Table"** while the caret is in a table: the
@@ -62,6 +63,19 @@ pub fn is_table_command(action: &dyn Action) -> bool {
         .any(|command| command.name() == action.name())
 }
 
+/// Whether `action` is Align Left, Centre or Right, which align the
+/// columns of the caret's table while the caret is in one.
+pub fn is_column_alignment(action: &dyn Action) -> bool {
+    let alignments: [&dyn Action; 3] = [
+        &editor::AlignLeft,
+        &editor::AlignCenter,
+        &editor::AlignRight,
+    ];
+    alignments
+        .iter()
+        .any(|command| command.name() == action.name())
+}
+
 /// Whether `action` is one of the Turn Into commands (a paragraph, a
 /// heading, a list, a quote, a code block), which a table never takes.
 pub fn is_turn_into(action: &dyn Action) -> bool {
@@ -98,6 +112,9 @@ impl Workspace {
     /// - Insert Table while the keyboard is in another editor (the field a
     ///   comment is written in, which takes no table): the command goes to
     ///   the text, which takes the keyboard, as it does from the library;
+    /// - Align Left, Centre or Right with the caret in a table while the
+    ///   keyboard is beside the text: the command goes to the text, which
+    ///   takes the keyboard and aligns the table's columns;
     /// - Turn Into in the text with only tables under the selection: the
     ///   writer is told ([`A_TABLE_IS_NOT_TURNED_INTO`]).
     pub(crate) fn table_command_came_this_far(
@@ -127,6 +144,24 @@ impl Workspace {
             window.focus(&focus);
             window.dispatch_action(action.boxed_clone(), cx);
             return true;
+        }
+        if is_column_alignment(action) {
+            // Align Left, Centre and Right are the text's own alignment
+            // commands outside a table; with the caret in one they align
+            // its columns, and from a tool's field or the field a comment
+            // is written in they go to the text, which takes the keyboard,
+            // as the other items of the table's menu do. Outside a table
+            // they travel on as they always did.
+            let (in_table, focus) = {
+                let editor = self.editor.read(cx);
+                (editor.table_at_caret().is_some(), editor.focus_handle(cx))
+            };
+            if in_table && !focus.is_focused(window) {
+                window.focus(&focus);
+                window.dispatch_action(action.boxed_clone(), cx);
+                return true;
+            }
+            return false;
         }
         if is_turn_into(action) {
             let editor = self.editor.read(cx);

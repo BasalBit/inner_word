@@ -191,7 +191,7 @@ pub use shortcuts::{
 };
 pub use spelling::CHECK_SPELLING_MENU_ITEM;
 pub use tables::{
-    A_TABLE_IS_NOT_TURNED_INTO, PUT_THE_CARET_IN_A_TABLE, is_table_command, is_turn_into,
+    A_TABLE_IS_NOT_TURNED_INTO, PUT_THE_CARET_IN_A_TABLE, is_column_alignment, is_table_command, is_turn_into,
 };
 pub use zoom::ZOOM_STORE_DELAY;
 

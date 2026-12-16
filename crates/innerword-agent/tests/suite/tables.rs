@@ -711,10 +711,32 @@ fn every_operation_on_a_document_with_a_table_agrees_both_ways() {
             })
         }),
         ("edit", {
+            let request = edit_request("7\nafter", "7 and after");
+            Box::new(move |library, id| {
+                json(library.edit(&EditRequest {
+                    document: id.into(),
+                    ..request.clone()
+                }))
+            })
+        }),
+        ("edit", {
             let request = edit_request(
                 "| Item | Price |\n| --- | ---: |\n| **Ink** jar [shop](https://example.com/shop) | 12 |\n| Quill | 7 |",
                 "| Item | Price | Stock |\n| --- | ---: | --- |\n| Ink | 12 | 4 |\n| Quill | 7 | 0 |",
             );
+            Box::new(move |library, id| {
+                json(library.edit(&EditRequest {
+                    document: id.into(),
+                    ..request.clone()
+                }))
+            })
+        }),
+        // Inside one cell, with a tab and a line break in the new text: the cell takes it.
+        ("edit", {
+            let request = EditRequest {
+                literal: true,
+                ..edit_request("Quill", "Quill\tpen\nnib")
+            };
             Box::new(move |library, id| {
                 json(library.edit(&EditRequest {
                     document: id.into(),
@@ -752,6 +774,15 @@ fn every_operation_on_a_document_with_a_table_agrees_both_ways() {
             json(library.replace_document(&ReplaceDocumentRequest {
                 document: id.into(),
                 markdown: "# Menu\n\nintro\n\n| Item | Price |\n| --- | ---: |\n| Ink | 13 |\n\nafter\n".into(),
+                write: claude(),
+                ..Default::default()
+            }))
+        })),
+        // A row more: the table is edited in place.
+        ("replace_document", Box::new(|library, id| {
+            json(library.replace_document(&ReplaceDocumentRequest {
+                document: id.into(),
+                markdown: "# Menu\n\nintro\n\n| Item | Price |\n| --- | ---: |\n| Ink | 13 |\n| Wax | 3 |\n\nafter\n".into(),
                 write: claude(),
                 ..Default::default()
             }))
@@ -806,8 +837,8 @@ fn every_operation_on_a_document_with_a_table_agrees_both_ways() {
     assert!(through.library.app_is_open());
     assert_eq!(
         refused_steps,
-        [1, 2],
-        "the two edits across cells and into a table were refused, nothing else"
+        [1, 2, 3],
+        "the three edits across cells, into a table and out of one were refused, nothing else"
     );
     // What is read is the same too, in every format.
     for format in [TextFormat::Markdown, TextFormat::PlainText, TextFormat::Json] {
@@ -862,4 +893,455 @@ fn a_comment_can_be_added_across_cells_and_into_a_table() {
     );
     // The text itself is as it was.
     assert_eq!(fx.markdown(id), DRESSED);
+}
+
+/// A table of goods with nothing on it but its words.
+const GOODS: &str = "| Item | Price |\n| --- | --- |\n| Ink | 12 |\n| Quill | 7 |\n";
+
+fn edit_with(
+    fx: &Fixture,
+    id: DocumentId,
+    old: &str,
+    new: &str,
+    literal: bool,
+    dry_run: bool,
+) -> Result<ContentChanged, Error> {
+    fx.library.edit(&EditRequest {
+        document: id.into(),
+        old_text: old.into(),
+        new_text: new.into(),
+        literal,
+        write: innerword_agent::WriteOptions {
+            dry_run,
+            ..claude()
+        },
+        ..Default::default()
+    })
+}
+
+/// New text with a tab and a line break, several paragraphs or a line break at an end,
+/// for a place inside a cell: it goes into that cell (a tab as a space, a line break as a
+/// line break in the cell), and never into the cells beside or below it. Before the fix a
+/// paste read the tab as cells and filled the grid from the cell on, over "12", "Quill"
+/// and "7", or added a column.
+#[test]
+fn an_edit_inside_a_cell_never_reaches_the_cells_beside_it() {
+    let fx = fixture();
+    for (new, literal, cell) in [
+        ("A\tB\nC\tD", true, "A B\nC D"),
+        ("A\tB\n\nmore", false, "A B\nmore"),
+        // A line break at an end of a text that replaces the whole cell is no line
+        // break, as one at an end of a text that replaces whole blocks is none outside a
+        // table.
+        ("X\tY\tZ\n", false, "X Y Z"),
+        ("X\tY\tZ\n", true, "X Y Z"),
+        ("\nfoo", false, "foo"),
+        ("one\ttwo", true, "one two"),
+        ("one\ttwo", false, "one two"),
+        ("# Big\n\n- a\n- b", false, "Big\na\nb"),
+    ] {
+        let doc = fx.create(None, GOODS);
+        let block = fx
+            .document(doc.id)
+            .blocks()
+            .iter()
+            .position(Block::is_table)
+            .unwrap();
+        // A dry run says what the real run does: one block changed, nothing added.
+        let dry = edit_with(&fx, doc.id, "Ink", new, literal, true).unwrap();
+        assert_eq!(
+            (dry.blocks_added, dry.blocks_removed, dry.blocks_changed),
+            (0, 0, 1),
+            "{new:?}"
+        );
+        let changed = edit_with(&fx, doc.id, "Ink", new, literal, false).unwrap();
+        assert_eq!(changed.replacements, 1, "{new:?}");
+        assert_eq!(
+            (changed.blocks_added, changed.blocks_removed, changed.blocks_changed),
+            (0, 0, 1),
+            "{new:?}"
+        );
+        let after = fx.document(doc.id);
+        assert_eq!(after.block_count(), 1, "{new:?}");
+        assert_eq!(
+            cells(&after, block),
+            [
+                vec!["Item".to_string(), "Price".to_string()],
+                vec![cell.to_string(), "12".to_string()],
+                vec!["Quill".to_string(), "7".to_string()],
+            ],
+            "{new:?} (literal: {literal})"
+        );
+        assert_eq!(after.blocks()[block].column_count(), 2);
+    }
+    // In the middle of a cell a line break at an end of the new text is a line break in
+    // the cell, between the new text and the cell's own words.
+    for (old, new, cell) in [
+        ("pot", "\njar", "Ink \njar"),
+        ("Ink", "Dye\n", "Dye\n pot"),
+        // (White space before a line break at the end is Markdown's, and not kept.)
+        ("Ink", "Dye\t\n", "Dye\n pot"),
+        ("Ink", "Dye\tand\n", "Dye and\n pot"),
+    ] {
+        let doc = fx.create(None, "| Item | Price |\n| --- | --- |\n| Ink pot | 12 |\n");
+        edit(&fx, doc.id, old, new).unwrap();
+        assert_eq!(
+            cells(&fx.document(doc.id), 0),
+            [["Item", "Price"], [cell, "12"]],
+            "{old:?} -> {new:?}"
+        );
+    }
+    // A picture or a divider has no place in a cell: refused, nothing written.
+    let doc = fx.create(None, GOODS);
+    let before = fx.dump();
+    let message = refused(edit(&fx, doc.id, "Ink", "a\n\n---\n\nb"));
+    assert!(message.contains("cannot go into a cell"), "{message}");
+    assert_eq!(fx.dump(), before);
+}
+
+/// A row added or removed (with `set`, `replace-section` or a whole-table edit) is a row
+/// added to or removed from the table in place: the rows that stay keep their comments,
+/// their colours and the widths of the table, as the skill says.
+#[test]
+fn a_row_added_or_removed_keeps_the_comments_of_the_other_rows() {
+    let fx = fixture();
+    let (id, price, quill) = dressed(&fx);
+    let before = fx.document(id);
+    let ink = comment(&fx, id, "pot");
+    let colour = Rgb {
+        r: 200,
+        g: 30,
+        b: 30,
+    };
+    let pot_colour = |document: &Document| {
+        let table = &document.blocks()[TABLE];
+        let (_, cell) = table
+            .cells()
+            .find(|(_, range)| table.text()[range.clone()].starts_with("Ink"))
+            .unwrap();
+        table.attrs_at(cell.start + "Ink ".len() + 1).unwrap().color
+    };
+    let all_anchored = |fx: &Fixture| {
+        assert_eq!(
+            anchors(fx, id),
+            [
+                (price, Some("Price".into())),
+                (ink, Some("pot".into())),
+                (quill, Some("Quill".into())),
+            ]
+        );
+    };
+
+    // A row at the end, with `set`.
+    let added = DRESSED.replace("| Quill | 7 |", "| Quill | 7 |\n| Wax | 3 |");
+    let changed = replace(&fx, id, &added);
+    assert!(changed.warnings.is_empty(), "{:?}", changed.warnings);
+    assert_eq!(
+        (changed.blocks_added, changed.blocks_removed, changed.blocks_changed),
+        (0, 0, 1)
+    );
+    let after = fx.document(id);
+    assert_eq!(
+        cells(&after, TABLE),
+        [["Item", "Price"], ["Ink pot shop", "12"], ["Quill", "7"], ["Wax", "3"]]
+    );
+    assert_eq!(after.blocks()[TABLE].id(), before.blocks()[TABLE].id());
+    assert_eq!(
+        after.blocks()[TABLE].as_table().unwrap().widths().to_vec(),
+        [700, 300]
+    );
+    assert_eq!(pot_colour(&after), Some(colour));
+    assert_eq!(fx.markdown(id), added);
+    all_anchored(&fx);
+
+    // A row in the middle, with a whole-table edit.
+    let old = "| Item | Price |\n| --- | ---: |\n| **Ink** pot [shop](https://example.com/shop) | 12 |\n| Quill | 7 |\n| Wax | 3 |";
+    let new = "| Item | Price |\n| --- | ---: |\n| **Ink** pot [shop](https://example.com/shop) | 12 |\n| Sand | 1 |\n| Quill | 7 |\n| Wax | 3 |";
+    edit(&fx, id, old, new).unwrap();
+    assert_eq!(
+        cells(&fx.document(id), TABLE),
+        [
+            ["Item", "Price"],
+            ["Ink pot shop", "12"],
+            ["Sand", "1"],
+            ["Quill", "7"],
+            ["Wax", "3"]
+        ]
+    );
+    all_anchored(&fx);
+
+    // Rows removed, with `replace-section`.
+    let removed = fx
+        .library
+        .replace_section(&ReplaceSectionRequest {
+            document: id.into(),
+            heading: "Menu".into(),
+            markdown: "intro\n\n| Item | Price |\n| --- | ---: |\n| **Ink** pot [shop](https://example.com/shop) | 12 |\n| Quill | 7 |\n\nafter\n".into(),
+            write: claude(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(removed.written.changed);
+    let after = fx.document(id);
+    assert_eq!(
+        cells(&after, TABLE),
+        [["Item", "Price"], ["Ink pot shop", "12"], ["Quill", "7"]]
+    );
+    assert_eq!(after.blocks()[TABLE].id(), before.blocks()[TABLE].id());
+    assert_eq!(pot_colour(&after), Some(colour));
+    assert_eq!(fx.markdown(id), DRESSED);
+    all_anchored(&fx);
+
+    // A row changed and one removed: the row that changed is edited in place, and the
+    // comment on its word that stayed stays.
+    replace(&fx, id, &DRESSED.replace("| Quill | 7 |\n", "").replace("| 12 |", "| 13 |"));
+    let after = fx.document(id);
+    assert_eq!(cells(&after, TABLE), [["Item", "Price"], ["Ink pot shop", "13"]]);
+    assert_eq!(pot_colour(&after), Some(colour));
+    let kept: Vec<_> = anchors(&fx, id);
+    assert!(kept.contains(&(price, Some("Price".into()))), "{kept:?}");
+    assert!(kept.contains(&(ink, Some("pot".into()))), "{kept:?}");
+}
+
+/// The whole-table exception holds for a table of one column with an empty first or last
+/// row: its flat text begins or ends with a line break, which is a row and not the edge of
+/// the text.
+#[test]
+fn a_whole_table_of_one_column_with_an_empty_row_is_replaced() {
+    let fx = fixture();
+    for (markdown, rows) in [
+        ("intro\n\n| Item |\n| --- |\n| Ink |\n|  |\n\nafter\n", 3),
+        ("intro\n\n|  |\n| --- |\n|  |\n| Ink |\n\nafter\n", 2),
+    ] {
+        let doc = fx.create(None, markdown);
+        let document = fx.document(doc.id);
+        let index = document.blocks().iter().position(Block::is_table).unwrap();
+        assert_eq!(document.blocks()[index].row_count(), rows, "{markdown}");
+        // The table as the agent reads it.
+        let read = fx.markdown(doc.id);
+        let start = read.find('|').unwrap();
+        let end = read.rfind('|').unwrap() + 1;
+        let old = &read[start..end];
+        let found = find(&fx, doc.id, old);
+        assert_eq!(found.count, 1, "{old:?}");
+        assert!(!found.occurrences[0].across_cells, "{old:?}");
+        let changed = edit(&fx, doc.id, old, "| A | B |\n| --- | --- |\n| 1 | 2 |").unwrap();
+        assert_eq!(changed.replacements, 1);
+        let after = fx.document(doc.id);
+        assert_eq!(cells(&after, index), [["A", "B"], ["1", "2"]], "{old:?}");
+        assert_eq!(after.block_count(), document.block_count());
+        assert_eq!(after.blocks()[0], document.blocks()[0]);
+        assert_eq!(after.blocks()[index + 1], document.blocks()[index + 1]);
+    }
+}
+
+/// An old table that went and a new one with other words that came in its place are two
+/// tables: the new one does not take the widths of the old one because it has as many
+/// columns. A table that keeps its words and changes an alignment keeps them.
+#[test]
+fn a_table_with_other_words_in_place_of_another_has_equal_columns() {
+    let fx = fixture();
+    let (id, _, _) = dressed(&fx);
+    replace(
+        &fx,
+        id,
+        "# Menu\n\nintro\n\n| Town | River |\n| :---: | --- |\n| Lyon | Rhone |\n| Basel | Rhine |\n\nafter\n",
+    );
+    let after = fx.document(id);
+    let table = after.blocks()[TABLE].as_table().unwrap();
+    assert_eq!(table.columns(), 2);
+    assert!(!table.widths_set(), "{:?}", table.widths());
+    // Its own words with another alignment keep what the writer gave it since.
+    change(&fx, id, |ed| {
+        ed.set_column_widths(TABLE, Some(&[600, 400]));
+    });
+    replace(
+        &fx,
+        id,
+        "# Menu\n\nintro\n\n| Town | River |\n| --- | ---: |\n| Lyon | Rhone |\n| Basel | Rhine |\n\nafter\n",
+    );
+    let after = fx.document(id);
+    let table = after.blocks()[TABLE].as_table().unwrap();
+    assert_eq!(table.aligns(), [Alignment::Left, Alignment::Right]);
+    assert_eq!(table.widths().to_vec(), [600, 400]);
+}
+
+/// xorshift64*, as in `innerword-core`'s `tests/random.rs`: small, deterministic, good
+/// enough to make documents.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn chance(&mut self, percent: u64) -> bool {
+        self.next() % 100 < percent
+    }
+}
+
+const WORDS: [&str; 12] = [
+    "ink", "quill", "paper", "wax", "seal", "lamp", "desk", "book", "Ink", "12", "7", "river",
+];
+
+/// A few words, some of them formatted as Markdown says it.
+fn random_words(rng: &mut Rng, at_least: usize) -> String {
+    let count = at_least + rng.below(4);
+    let mut words: Vec<String> = Vec::new();
+    for _ in 0..count {
+        // Now and then a word of its own, which a comment can quote.
+        let own = format!("w{:x}", rng.next() % 0xffff);
+        let word = if rng.chance(25) {
+            own.as_str()
+        } else {
+            WORDS[rng.below(WORDS.len())]
+        };
+        words.push(match rng.below(8) {
+            0 => format!("**{word}**"),
+            1 => format!("*{word}*"),
+            2 => format!("`{word}`"),
+            3 => format!("[{word}](https://example.com/{word})"),
+            _ => word.to_string(),
+        });
+    }
+    words.join(" ")
+}
+
+/// A GitHub table: 1 to 4 columns, 1 to 5 rows of cells, some empty, some with a line
+/// break, a header row or none, any alignments.
+fn random_table(rng: &mut Rng) -> String {
+    let columns = 1 + rng.below(4);
+    let rows = 1 + rng.below(5);
+    let header = rng.chance(70);
+    let cell = |rng: &mut Rng| -> String {
+        match rng.below(6) {
+            0 => String::new(),
+            1 => format!("{}<br>{}", random_words(rng, 1), random_words(rng, 1)),
+            _ => random_words(rng, 1),
+        }
+    };
+    let line = |cells: Vec<String>| format!("| {} |", cells.join(" | "));
+    let mut out = Vec::new();
+    out.push(line(
+        (0..columns)
+            .map(|_| if header { random_words(rng, 1) } else { String::new() })
+            .collect(),
+    ));
+    out.push(line(
+        (0..columns)
+            .map(|_| ["---", ":---", ":---:", "---:"][rng.below(4)].to_string())
+            .collect(),
+    ));
+    for _ in 0..rows {
+        out.push(line((0..columns).map(|_| cell(rng)).collect()));
+    }
+    out.join("\n")
+}
+
+fn random_document(rng: &mut Rng) -> String {
+    let mut blocks = vec!["# Notes".to_string()];
+    for _ in 0..2 + rng.below(6) {
+        blocks.push(match rng.below(6) {
+            0 | 1 => random_table(rng),
+            2 => format!("## {}", random_words(rng, 1)),
+            3 => format!("- {}\n- {}", random_words(rng, 1), random_words(rng, 1)),
+            4 => format!("> {}", random_words(rng, 2)),
+            _ => random_words(rng, 3),
+        });
+    }
+    blocks.join("\n\n") + "\n"
+}
+
+/// The property of risk 6: the Markdown an agent reads of a document, written back with
+/// `set`, changes nothing, whatever tables it holds (empty cells, line breaks in cells,
+/// no header row, alignments, formatting, the widths a writer set, a colour, a comment in
+/// a cell): no version, no write, the same document.
+#[test]
+fn writing_a_documents_own_markdown_back_changes_nothing() {
+    let fx = fixture();
+    let mut rng = Rng(0x7AB1_E5DE_C0DE_0001);
+    let (mut with_tables, mut with_widths, mut with_comments) = (0, 0, 0);
+    for round in 0..40 {
+        let markdown = random_document(&mut rng);
+        let doc = fx.create(None, &markdown);
+        let document = fx.document(doc.id);
+        // What a writer adds that Markdown does not say: widths on a table, a colour on
+        // the first word of a cell, a comment.
+        let tables: Vec<usize> = document
+            .blocks()
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| block.is_table())
+            .map(|(index, _)| index)
+            .collect();
+        if let Some(&table) = tables.first() {
+            with_tables += 1;
+            let columns = document.blocks()[table].column_count() as u16;
+            if columns > 1 {
+                with_widths += 1;
+            }
+            let mut widths: Vec<u16> = (0..columns).map(|_| 1000 / columns).collect();
+            widths[0] += 1000 - widths.iter().sum::<u16>();
+            let painted = rng.chance(50);
+            change(&fx, doc.id, |ed| {
+                if columns > 1 {
+                    ed.set_column_widths(table, Some(&widths));
+                }
+                let block = ed.document().blocks()[table].clone();
+                if painted
+                    && let Some((_, range)) = block.cells().find(|(_, range)| !range.is_empty())
+                {
+                    ed.select_range(TextRange::in_block(table, range.start, range.end));
+                    ed.set_text_color(Some(Rgb { r: 10, g: 120, b: 40 }));
+                }
+            });
+        }
+        let quoted = fx
+            .document(doc.id)
+            .blocks()
+            .iter()
+            .filter(|block| block.is_table())
+            .flat_map(|block| {
+                block
+                    .cells()
+                    .flat_map(|(_, range)| {
+                        block.text()[range]
+                            .split_whitespace()
+                            .map(str::to_string)
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .find(|word| word.starts_with('w') && find(&fx, doc.id, word).count == 1);
+        if let Some(word) = &quoted {
+            comment(&fx, doc.id, word);
+            with_comments += 1;
+        }
+        let before = fx.document(doc.id);
+        let threads = anchors(&fx, doc.id);
+        let dump = fx.dump();
+        let read = fx.markdown(doc.id);
+        let same = replace(&fx, doc.id, &read);
+        assert!(
+            !same.written.changed,
+            "round {round}: written back, it changed:\n{read}\n{same:?}"
+        );
+        assert_eq!(fx.document(doc.id), before, "round {round}:\n{read}");
+        assert_eq!(anchors(&fx, doc.id), threads, "round {round}");
+        assert_eq!(fx.dump(), dump, "round {round}: no version, no write");
+    }
+    // The documents were what the property is about.
+    assert!(
+        with_tables >= 25 && with_widths >= 10 && with_comments >= 10,
+        "tables {with_tables}, widths {with_widths}, comments {with_comments}"
+    );
 }

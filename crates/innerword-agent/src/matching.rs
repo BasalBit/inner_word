@@ -121,6 +121,30 @@ pub(crate) fn find(document: &Document, wanted: &str, literal: bool) -> Result<M
     if !literal {
         let read = markdown_in::read_against(needle, document);
         let blocks = read.blocks();
+        // A whole table given as Markdown is the table blocks of the document that read as
+        // its flat text, every byte of it: line breaks at its ends are rows of its own (an
+        // empty first or last row of a table of one column), so the flat text is not
+        // trimmed and not looked for as a piece of the text, where an empty first row
+        // would be found on the line break before the table.
+        if blocks.len() == 1 && blocks[0].is_table() {
+            let wanted = blocks[0].flat_text();
+            let ranges: Vec<TextRange> = document
+                .blocks()
+                .iter()
+                .enumerate()
+                .filter(|(_, block)| block.is_table() && block.flat_text() == wanted)
+                .map(|(index, block)| {
+                    TextRange::new(Position::new(index, 0), Position::new(index, block.len()))
+                })
+                .collect();
+            if !ranges.is_empty() {
+                return Ok(Matches {
+                    ranges,
+                    matched_as: Some(MatchedAs::Markdown),
+                    whole_table: true,
+                });
+            }
+        }
         let as_text = blocks
             .iter()
             .map(|block| block.flat_text())

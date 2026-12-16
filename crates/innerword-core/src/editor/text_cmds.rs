@@ -116,7 +116,9 @@ impl EditorState {
     /// new text takes the pending attributes, else the attributes of the
     /// preceding character (at the start of a block, of the following one);
     /// when it replaces a selection, the formatting of the first replaced
-    /// character. A link or comment anchor is only continued when typing
+    /// character. Over a selection that starts outside every table the text
+    /// never goes into a cell ([`EditorState::delete_selection_to_type`]).
+    /// A link or comment anchor is only continued when typing
     /// strictly inside it. A `\n` splits the block like Enter (inside
     /// a code block it is a new line). Typing on a void block inserts a new
     /// paragraph after it. Consecutive typing coalesces into one undo step
@@ -155,9 +157,7 @@ impl EditorState {
             if text.is_empty() {
                 ed.delete_selection_impl();
             } else if text.contains('\t') && ed.selection_ends_in_a_table() {
-                if !ed.selection.is_collapsed() {
-                    ed.delete_selection_impl();
-                }
+                ed.delete_selection_to_replace();
                 if ed.doc.blocks[ed.selection.head.block].kind.is_table() {
                     ed.paste_impl(&Fragment::from_plain_text(&text));
                 } else {
@@ -190,9 +190,9 @@ impl EditorState {
         } else {
             None
         };
-        if !self.selection.is_collapsed() {
-            self.delete_selection_impl();
-        }
+        // Over a selection that starts outside a table the text never goes
+        // into a cell (`delete_selection_to_replace`).
+        self.delete_selection_to_replace();
         let mut pos = self.leave_void(self.selection.head);
         let mut attrs = self.insertion_attrs(pos);
         if let Some(r) = replaced {
@@ -282,7 +282,10 @@ impl EditorState {
         })
     }
 
-    /// Enter. Deletes the selection, then:
+    /// Enter. Deletes the selection, then (where that deletion kept an
+    /// empty paragraph above a table,
+    /// [`EditorState::delete_selection_to_type`], that paragraph is the new
+    /// line and nothing more happens):
     /// - on a void block: inserts a paragraph after it;
     /// - in a code block: inserts a new line keeping the current line's
     ///   leading whitespace; at the end of the block, when the last line and
@@ -307,8 +310,10 @@ impl EditorState {
     }
 
     fn paragraph_break_impl(&mut self) {
-        if !self.selection.is_collapsed() {
-            self.delete_selection_impl();
+        if self.delete_selection_to_replace() {
+            // Over blocks right above a table: the empty paragraph kept
+            // there is the new line, the caret in it.
+            return;
         }
         let pos = self.selection.head;
         let b = &self.doc.blocks[pos.block];
@@ -467,6 +472,49 @@ impl EditorState {
         }
         let p = self.delete_range_impl(r.start, r.end);
         self.caret_to(p);
+    }
+
+    /// Deletes the selection for something that takes its place: typed or
+    /// pasted text, a link, a line break, the text an input method
+    /// composes. It is [`EditorState::delete_selection`] with one
+    /// difference: **text that replaces a selection which starts outside a
+    /// table never goes into a cell.** Where the deletion would leave the
+    /// caret in a table only because the blocks before it went whole (a
+    /// range from a divider to the divider right above it, from a
+    /// paragraph's start to the table's start or into its rows, from after
+    /// one table into the next), an empty paragraph stays there, above the
+    /// table, with the caret in it. A selection that starts in a table
+    /// (its rows, its cells, a rectangle) is deleted as before and the
+    /// text goes into its first covered cell. Delete and Backspace keep
+    /// the plain rule (no paragraph is left behind,
+    /// docs/tables-design.md 3.4). One undo step; false when the selection
+    /// is collapsed.
+    pub fn delete_selection_to_type(&mut self) -> bool {
+        self.edit(EditKind::Other, |ed| {
+            ed.delete_selection_to_replace();
+        })
+    }
+
+    /// [`EditorState::delete_selection_to_type`] inside a transaction;
+    /// true when it kept an empty paragraph above a table (the caret is
+    /// in it).
+    pub(crate) fn delete_selection_to_replace(&mut self) -> bool {
+        let r = self.selection.range();
+        if r.is_empty() {
+            return false;
+        }
+        let first = &self.doc.blocks[r.start.block];
+        let starts_in_a_table = first.kind.is_table()
+            && (r.start.block == r.end.block
+                || matches!(table_end(first, r.start.offset, true), TableEnd::Inside(_)));
+        self.delete_selection_impl();
+        let h = self.selection.head;
+        if starts_in_a_table || !self.doc.blocks[h.block].kind.is_table() {
+            return false;
+        }
+        self.splice(h.block, 0, vec![Block::new(BlockKind::Paragraph)]);
+        self.caret_to(Position::new(h.block, 0));
+        true
     }
 
     /// Deletes `s..e` (valid, ordered) and returns where the caret goes.

@@ -1770,3 +1770,205 @@ fn select_word_at_stays_in_the_cell() {
     e.select_word_at(end_of(&e, 1, 1, 2));
     assert_eq!(e.selected_text(), "z");
 }
+
+// ----- text over blocks right above a table (review K1) -----------------------------
+
+/// The reviewer's document: a paragraph, a divider, a paragraph and a
+/// divider right above a table; the selection from the first divider to
+/// the second (forwards, or backwards).
+fn dividers_above_a_table(backwards: bool) -> EditorState {
+    let mut e = ed(vec![
+        para("ab"),
+        Block::new(BlockKind::Divider),
+        para("cd"),
+        Block::new(BlockKind::Divider),
+        table(&[&["a1", "b1"], &["a2", "b2"]]),
+    ]);
+    let (a, h) = if backwards {
+        (p(3, 0), p(1, 0))
+    } else {
+        (p(1, 0), p(3, 0))
+    };
+    e.set_selection(Selection::new(a, h));
+    e
+}
+
+const A_TABLE: &[&[&str]] = &[&["a1", "b1"], &["a2", "b2"]];
+
+#[test]
+fn text_typed_or_pasted_over_blocks_right_above_a_table_goes_above_it() {
+    let two = Fragment::new(vec![para("X"), para("Y")]);
+    let cells_of_a_table = Fragment::new(vec![table(&[&["X", "Y"]])]);
+    for backwards in [false, true] {
+        for how in [
+            "type",
+            "paste one block",
+            "paste two blocks",
+            "paste plain text",
+            "paste tab-separated text",
+            "paste cells",
+            "link",
+            "soft break",
+        ] {
+            let mut e = dividers_above_a_table(backwards);
+            let doc = e.document().clone();
+            match how {
+                "type" => {
+                    e.insert_text("X");
+                }
+                "paste one block" => {
+                    e.paste(&Fragment::new(vec![para("X")]));
+                }
+                "paste two blocks" => {
+                    e.paste(&two);
+                }
+                "paste plain text" => {
+                    e.paste_plain_text("X");
+                }
+                "paste tab-separated text" => {
+                    e.paste_plain_text("X\tY");
+                }
+                "paste cells" => {
+                    e.paste(&cells_of_a_table);
+                }
+                "link" => {
+                    e.insert_link("X", "https://example.com");
+                }
+                _ => {
+                    e.insert_soft_break();
+                }
+            }
+            let what = format!("{how} backwards={backwards}");
+            let n = e.document().block_count();
+            let t = n - 1;
+            assert!(e.document().blocks()[t].is_table(), "{what}: {:?}", kinds(&e));
+            assert_eq!(cells(&e, t), owned(A_TABLE), "{what}: the table took text in");
+            assert!(e.table_at_caret().is_none(), "{what}: the caret is in the table");
+            assert_eq!(texts(&e)[0], "ab", "{what}");
+            let between = texts(&e)[1..t].join("|");
+            let expected = match how {
+                "paste two blocks" => "X|Y",
+                "paste tab-separated text" => "X\tY",
+                "paste cells" => "X\u{1F}Y|",
+                "soft break" => "\n",
+                _ => "X",
+            };
+            assert_eq!(between, expected, "{what}: {:?}", kinds(&e));
+            sound(&e);
+            e.undo();
+            assert_eq!(e.document(), &doc, "{what}: undo");
+        }
+    }
+}
+
+#[test]
+fn text_over_a_selection_from_outside_never_goes_into_a_cell() {
+    // From a paragraph's start to the table's start: the paragraph goes
+    // and the text takes its place and its formatting.
+    let mut e = ed(vec![para("ab"), para("cd"), table(A_TABLE)]);
+    e.set_selection(Selection::new(p(1, 0), p(1, 2)));
+    e.toggle_bold();
+    e.set_selection(Selection::new(p(1, 0), p(2, 0)));
+    e.insert_text("X");
+    assert_eq!(texts(&e)[..2], ["ab", "X"]);
+    assert!(e.document().blocks()[1].attrs_at(0).unwrap().bold);
+    assert_eq!(cells(&e, 2), owned(A_TABLE));
+    assert_eq!(caret(&e), p(1, 1));
+    sound(&e);
+    // The same where nothing is above it.
+    let mut e = ed(vec![para("cd"), table(A_TABLE)]);
+    e.set_selection(Selection::new(p(1, 0), p(0, 0)));
+    e.insert_text("X");
+    assert_eq!(texts(&e)[0], "X");
+    assert_eq!(cells(&e, 1), owned(A_TABLE));
+    sound(&e);
+    // From a paragraph's start into the table's second row: the rows up
+    // to there are emptied, the text goes above the table.
+    let mut e = ed(vec![
+        para("cd"),
+        table(&[&["a1", "b1"], &["a2", "b2"], &["a3", "b3"]]),
+    ]);
+    let into = at(&e, 1, 1, 0, 1);
+    e.set_selection(Selection::new(p(0, 0), into));
+    e.paste(&Fragment::new(vec![para("X")]));
+    assert_eq!(texts(&e)[0], "X");
+    assert_eq!(cells(&e, 1), owned(&[&["", ""], &["", ""], &["a3", "b3"]]));
+    sound(&e);
+    // From after one table into the next: the second table's rows up to
+    // there are emptied, the text goes between the two.
+    let mut e = ed(vec![table(A_TABLE), table(A_TABLE)]);
+    let end = e.document().blocks()[0].len();
+    let into = at(&e, 1, 0, 1, 1);
+    e.set_selection(Selection::new(p(0, end), into));
+    e.insert_text("X");
+    assert_eq!(e.document().block_count(), 3);
+    assert_eq!(cells(&e, 0), owned(A_TABLE));
+    assert_eq!(texts(&e)[1], "X");
+    assert_eq!(cells(&e, 2), owned(&[&["", ""], &["a2", "b2"]]));
+    sound(&e);
+    // A picture right above the table, selected with the table's start.
+    let mut e = ed(vec![pic(), table(A_TABLE)]);
+    e.set_selection(Selection::new(p(0, 0), p(1, 0)));
+    e.paste_plain_text("X");
+    assert_eq!(texts(&e)[0], "X");
+    assert_eq!(cells(&e, 1), owned(A_TABLE));
+    sound(&e);
+    // A selection that starts in the table still puts the text in its
+    // first covered cell.
+    let mut e = ed(vec![table(A_TABLE), para("after")]);
+    e.set_selection(Selection::new(at(&e, 0, 1, 0, 1), p(1, 2)));
+    e.insert_text("X");
+    assert_eq!(cells(&e, 0), owned(&[&["a1", "b1"], &["X", ""]]));
+    assert_eq!(texts(&e)[1], "ter");
+    sound(&e);
+}
+
+#[test]
+fn enter_cut_delete_and_backspace_over_blocks_right_above_a_table() {
+    for backwards in [false, true] {
+        // Enter: the empty line it makes is the paragraph kept above the
+        // table, the caret in it.
+        let mut e = dividers_above_a_table(backwards);
+        e.insert_paragraph_break();
+        assert_eq!(texts(&e)[..2], ["ab", ""]);
+        assert_eq!(e.document().block_count(), 3);
+        assert_eq!(cells(&e, 2), owned(A_TABLE));
+        assert_eq!(caret(&e), p(1, 0));
+        sound(&e);
+        // Cut keeps the place too, so a paste of the cut puts back what it
+        // took and the table's cells stay as they were.
+        let mut e = dividers_above_a_table(backwards);
+        let f = e.cut();
+        assert_eq!(texts(&e)[..2], ["ab", ""]);
+        assert_eq!(caret(&e), p(1, 0));
+        e.paste(&f);
+        let t = e.document().block_count() - 1;
+        assert_eq!(cells(&e, t), owned(A_TABLE));
+        assert_eq!(texts(&e)[2], "cd");
+        assert!(e.document().blocks()[1].kind().is_void());
+        assert!(e.document().blocks()[3].kind().is_void());
+        sound(&e);
+        // Delete and Backspace leave no paragraph behind (3.4).
+        for backspace in [false, true] {
+            let mut e = dividers_above_a_table(backwards);
+            if backspace {
+                e.backspace();
+            } else {
+                e.delete_forward();
+            }
+            assert_eq!(e.document().block_count(), 2);
+            assert_eq!(texts(&e)[0], "ab");
+            assert_eq!(cells(&e, 1), owned(A_TABLE));
+            sound(&e);
+        }
+        let mut e = dividers_above_a_table(backwards);
+        e.delete_selection();
+        assert_eq!(e.document().block_count(), 2);
+        // The public entry point for an input method keeps it.
+        let mut e = dividers_above_a_table(backwards);
+        assert!(e.delete_selection_to_type());
+        assert_eq!(texts(&e)[..2], ["ab", ""]);
+        assert_eq!(caret(&e), p(1, 0));
+        sound(&e);
+    }
+}

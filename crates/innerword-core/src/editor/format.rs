@@ -327,9 +327,7 @@ impl EditorState {
         }
         let url = url.to_string();
         self.edit(EditKind::Other, |ed| {
-            if !ed.selection.is_collapsed() {
-                ed.delete_selection_impl();
-            }
+            ed.delete_selection_to_replace();
             let pos = ed.leave_void(ed.selection.head);
             let mut attrs = ed.insertion_attrs(pos);
             attrs.link = Some(url);

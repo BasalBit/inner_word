@@ -1281,6 +1281,12 @@ enum Allowed {
     /// A paste: as an edit, and the cells right of and below where it
     /// fills may change, and the table may grow.
     Paste,
+    /// Text typed or pasted over the selection, a line break, a link, or a
+    /// cut (`paste` says whether a paste): when the selection starts
+    /// outside every table, no cell takes anything in (review K1): the
+    /// cells the selection covers are emptied, every other cell keeps its
+    /// text, and no table changes its shape. Otherwise an edit or a paste.
+    Replace { paste: bool },
     /// Rows, columns or the table at `id` removed: its cells outside the
     /// rectangle keep their texts.
     Remove { id: BlockId, rect: CellRect },
@@ -1298,6 +1304,9 @@ struct Before {
     /// The table and cell that hold both ends of the selection, when one
     /// does: only there is a replacement text replaced as text.
     within: Option<(BlockId, Cell)>,
+    /// The selection is a range that starts outside every table: before
+    /// its first character, after its last, or in a block that is none.
+    from_outside: bool,
 }
 
 fn before(e: &EditorState) -> Before {
@@ -1341,20 +1350,13 @@ fn before(e: &EditorState) -> Before {
     } else {
         None
     };
-    // A range from outside that stops before a table (or removes whole
-    // blocks up to one) leaves the caret at its first cell, where a paste
-    // then goes (3.4).
-    let fill = fill.or_else(|| {
-        if sel.is_collapsed() {
-            return None;
-        }
-        let e = range.end;
-        [e.block, e.block + 1]
-            .into_iter()
-            .filter_map(|i| d.blocks().get(i))
-            .find(|b| b.is_table())
-            .map(|b| (b.id(), Cell::new(0, 0)))
-    });
+    let from_outside = !sel.is_collapsed() && {
+        let s = range.start;
+        let b = &d.blocks()[s.block];
+        let inside = b.is_table()
+            && (s.block == range.end.block || (s.offset > 0 && s.offset < b.len()));
+        !inside
+    };
     Before {
         grids: grids(d),
         covered,
@@ -1362,10 +1364,19 @@ fn before(e: &EditorState) -> Before {
         caret,
         fill,
         within,
+        from_outside,
     }
 }
 
 fn check_cells(e: &EditorState, was: &Before, allowed: &Allowed, what: &str) {
+    // Text over a selection from outside every table: nothing goes into a
+    // cell, so only what the selection covers of a table changes.
+    let strict = matches!(allowed, Allowed::Replace { .. }) && was.from_outside;
+    let allowed = match allowed {
+        Allowed::Replace { paste: true } => &Allowed::Paste,
+        Allowed::Replace { paste: false } => &Allowed::Edit,
+        other => other,
+    };
     let now = grids(e.document());
     let after_caret = e
         .table_at_caret()
@@ -1442,6 +1453,25 @@ fn check_cells(e: &EditorState, was: &Before, allowed: &Allowed, what: &str) {
                 assert_eq!(nonempty(new), nonempty(&kept), "{what}");
             }
             Allowed::Remove { .. } => assert_eq!(new, old, "{what}"),
+            Allowed::Replace { .. } => unreachable!("read as an edit or a paste above"),
+            Allowed::Edit | Allowed::Paste if strict => {
+                assert_eq!((new.len(), new[0].len()), (rows, columns), "{what}: shape");
+                let covered = was.covered.get(id);
+                for (r, row) in old.iter().enumerate() {
+                    for (c, text) in row.iter().enumerate() {
+                        let cell = Cell::new(r, c);
+                        let expected = if covered.is_some_and(|rect| rect.contains(cell)) {
+                            ""
+                        } else {
+                            text.as_str()
+                        };
+                        assert_eq!(
+                            new[r][c], expected,
+                            "{what}: cell {cell:?} took text in over a selection from outside"
+                        );
+                    }
+                }
+            }
             Allowed::Edit | Allowed::Paste => {
                 let paste = matches!(allowed, Allowed::Paste);
                 if paste {
@@ -1460,14 +1490,7 @@ fn check_cells(e: &EditorState, was: &Before, allowed: &Allowed, what: &str) {
                         let may = covered.is_some_and(|rect| rect.contains(cell))
                             || was.caret == Some((*id, cell))
                             || after_caret == Some((*id, cell))
-                            || (paste && fill.is_some_and(|f| r >= f.row && c >= f.column))
-                            // A paste whose deletion left the caret in this
-                            // table (a range from text above to its start
-                            // removes the text and stops before the table,
-                            // 3.4): it filled from there to the caret.
-                            || (paste
-                                && fill.is_none()
-                                && after_caret.is_some_and(|(t, c)| t == *id && r <= c.row));
+                            || (paste && fill.is_some_and(|f| r >= f.row && c >= f.column));
                         if !may {
                             assert_eq!(
                                 &new[r][c], text,
@@ -1558,15 +1581,15 @@ fn table_step(r: &mut Rng, e: &mut EditorState, clip: &mut Vec<Fragment>) -> (St
         5 | 6 => {
             let t = *r.pick(CELL_TEXT);
             e.insert_text(t);
-            (format!("type {t:?}"), Allowed::Edit)
+            (format!("type {t:?}"), Allowed::Replace { paste: false })
         }
         7 => {
             e.insert_paragraph_break();
-            ("enter".into(), Allowed::Edit)
+            ("enter".into(), Allowed::Replace { paste: false })
         }
         8 => {
             e.insert_soft_break();
-            ("soft break".into(), Allowed::Edit)
+            ("soft break".into(), Allowed::Replace { paste: false })
         }
         9 => {
             e.backspace();
@@ -1591,12 +1614,12 @@ fn table_step(r: &mut Rng, e: &mut EditorState, clip: &mut Vec<Fragment>) -> (St
         }
         13 => {
             e.cut();
-            ("cut".into(), Allowed::Edit)
+            ("cut".into(), Allowed::Replace { paste: false })
         }
         14 | 15 if !clip.is_empty() => {
             let f = r.pick(clip).clone();
             e.paste(&f);
-            ("paste".into(), Allowed::Paste)
+            ("paste".into(), Allowed::Replace { paste: true })
         }
         16 => {
             let rows = 1 + r.below(3);
@@ -1608,8 +1631,23 @@ fn table_step(r: &mut Rng, e: &mut EditorState, clip: &mut Vec<Fragment>) -> (St
                         .join("\t")
                 })
                 .collect();
-            e.paste_plain_text(&text.join("\n"));
-            ("paste tab-separated text".into(), Allowed::Paste)
+            match r.below(4) {
+                0 => {
+                    e.paste_plain_text("pasted words");
+                    ("paste plain text".into(), Allowed::Replace { paste: true })
+                }
+                1 => {
+                    e.insert_link("a link", "https://example.com");
+                    ("insert link".into(), Allowed::Replace { paste: false })
+                }
+                _ => {
+                    e.paste_plain_text(&text.join("\n"));
+                    (
+                        "paste tab-separated text".into(),
+                        Allowed::Replace { paste: true },
+                    )
+                }
+            }
         }
         17 => {
             let kind = random_kind(r);
@@ -1797,13 +1835,37 @@ fn random_edits_and_commands_keep_every_invariant_and_every_cells_text() {
                 check_cells(&e, &was, &allowed, &format!("seed {seed}: {log:?}"));
             }
             if what == SELECT_ABOVE_A_TABLE {
+                // A case change, or text in place of what is selected
+                // (review K1), over that selection.
                 let was = before(&e);
-                change_case(&mut r, &mut e);
-                log.push("change case".into());
+                let (what, allowed) = match r.below(6) {
+                    0 => {
+                        e.insert_text("typed");
+                        ("type over it", Allowed::Replace { paste: false })
+                    }
+                    1 if !clip.is_empty() => {
+                        let f = r.pick(&clip).clone();
+                        e.paste(&f);
+                        ("paste over it", Allowed::Replace { paste: true })
+                    }
+                    2 => {
+                        e.insert_paragraph_break();
+                        ("enter over it", Allowed::Replace { paste: false })
+                    }
+                    3 => {
+                        e.cut();
+                        ("cut it", Allowed::Replace { paste: false })
+                    }
+                    _ => {
+                        change_case(&mut r, &mut e);
+                        ("change case", Allowed::Case)
+                    }
+                };
+                log.push(what.into());
                 if let Err(err) = e.check_invariants() {
                     panic!("seed {seed}: after {log:?}: {err}");
                 }
-                check_cells(&e, &was, &Allowed::Case, &format!("seed {seed}: {log:?}"));
+                check_cells(&e, &was, &allowed, &format!("seed {seed}: {log:?}"));
             }
         }
         // Everything undone is the document it began as.

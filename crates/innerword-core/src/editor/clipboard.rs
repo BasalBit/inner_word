@@ -54,15 +54,22 @@ impl EditorState {
         self.doc.fragment(self.selection.range())
     }
 
-    /// Copies the selection and deletes it (one undo step). With the caret
-    /// on an image that is the image: its block is removed and the caret
-    /// goes where Backspace on it leaves it (the end of the block before).
+    /// Copies the selection and deletes it (one undo step), as typing over
+    /// it deletes it ([`EditorState::delete_selection_to_type`]): over
+    /// blocks right above a table an empty paragraph stays, so a paste of
+    /// the cut puts it back where it was and not into the table's first
+    /// cell. With the caret on an image that is the image: its block is
+    /// removed and the caret goes where Backspace on it leaves it (the end
+    /// of the block before).
     pub fn cut(&mut self) -> Fragment {
         let f = self.copy();
         if let Some((index, _)) = self.selected_image() {
             self.edit(EditKind::Other, |ed| ed.remove_void(index, Dir::Backward));
         } else {
-            self.delete_selection();
+            // A paste of the cut goes back where it came from: over blocks
+            // right above a table an empty paragraph stays there, so it
+            // never goes into the table's first cell.
+            self.delete_selection_to_type();
         }
         f
     }
@@ -97,7 +104,11 @@ impl EditorState {
     ///   runs out of a table) the selection is first deleted as typing
     ///   deletes it (the cells emptied, never removed), and the paste goes
     ///   where typing would: into the first covered cell when the
-    ///   selection starts in the table.
+    ///   selection starts in the table. Over a selection that starts
+    ///   outside every table it never goes into a cell: where deleting it
+    ///   would leave the caret in a table, an empty paragraph stays above
+    ///   the table and the paste goes there
+    ///   ([`EditorState::delete_selection_to_type`]).
     ///
     /// Comment anchors in the fragment are dropped. The caret ends after the
     /// pasted content.
@@ -106,9 +117,7 @@ impl EditorState {
     }
 
     pub(crate) fn paste_impl(&mut self, fragment: &Fragment) {
-        if !self.selection.is_collapsed() {
-            self.delete_selection_impl();
-        }
+        self.delete_selection_to_replace();
         let blocks = clean_fragment_blocks(fragment);
         if blocks.is_empty() {
             return;

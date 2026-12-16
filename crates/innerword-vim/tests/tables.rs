@@ -933,3 +933,25 @@ fn a_count_of_j_or_k_from_a_table_goes_on_by_lines_past_its_edge() {
         c("▦ |a‖b\np\n▦ c‖d", "d3j", "▦ |‖\n▦ ‖d"),
     ]);
 }
+
+#[test]
+fn colon_pu_puts_a_register_as_p_does_by_its_kind() {
+    run(&[
+        // Lines of a cell put in a cell: lines of the cell, below the
+        // caret's line (`!`: above), the caret on the last of them.
+        c("▦ |a↵b¦c", "yy:pu<CR>", "▦ a↵|a↵b¦c"),
+        c("▦ |a↵b¦c", "yy:pu!<CR>", "▦ |a↵a↵b¦c"),
+        c("▦ |a↵b¦c", "2yy:pu<CR>", "▦ a↵a↵|b↵b¦c"),
+        c("▦ |x¦c↵d", "yyw:pu<CR>", "▦ x¦c↵|x↵d"),
+        c("▦ |x¦c↵d", "yyw:.pu<CR>", "▦ x¦c↵|x↵d"),
+        c("▦ |a↵b¦c", "yy:pu<CR>u", "▦ |a↵b¦c"),
+        // Outside a table: whole blocks, one paragraph per line.
+        c("▦ |a↵b¦c\nz", "2yyG:pu<CR>", "▦ a↵b¦c\nz\na\n|b"),
+        c("▦ |a↵b¦c\nz", "2yyG:pu!<CR>", "▦ a↵b¦c\na\n|b\nz"),
+        // A line number names the table whole: below it, as paragraphs.
+        c("▦ |a↵b¦c\nz", "2yy:1pu<CR>", "▦ a↵b¦c\na\n|b\nz"),
+        // Whole blocks never go into a cell: below the table, `!` above.
+        c("|z\n▦ a¦b", "yyj:pu<CR>", "z\n▦ a¦b\n|z"),
+        c("|z\n▦ a¦b", "yyj:pu!<CR>", "z\n|z\n▦ a¦b"),
+    ]);
+}

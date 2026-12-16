@@ -805,8 +805,38 @@ impl Vim {
                     return;
                 };
                 self.leave_visual_quietly(cx);
+                // Lines of a cell put on a line of a cell (the caret's, or
+                // one a range counts from it or names by a mark) go in as
+                // lines of that cell, below it (`!`: above), as `p` and `P`
+                // put them (3.10); the caret on the last of them.
+                let doc = cx.ed.document();
+                let cell_line = match parsed.range {
+                    _ if !content.cell_lines => None,
+                    RangeSpec::None => Some(origin),
+                    RangeSpec::One(a) | RangeSpec::Two(_, a)
+                        if matches!(a.base, AddrBase::Current | AddrBase::Mark(_)) =>
+                    {
+                        ends.last().copied()
+                    }
+                    _ => None,
+                }
+                .filter(|p| buf::is_table(doc, p.block));
+                if let Some(p) = cell_line {
+                    self.hint_undo(cx, origin);
+                    cx.ed.set_caret(p);
+                    self.put_cell_lines(cx, &content, p, parsed.bang, 1, false);
+                    if let Some(last) = self.mark_position(cx, ']') {
+                        let doc = cx.ed.document();
+                        let target = buf::unit_first_non_blank(doc, buf::unit_at(doc, last));
+                        self.set_normal_caret(cx, target);
+                    }
+                    return;
+                }
                 self.hint_undo(cx, Position::new(at.saturating_sub(1), 0));
-                // Whatever the register holds goes in as whole lines.
+                // Whatever else the register holds goes in as whole lines,
+                // never into a cell (below or above a table); lines of a
+                // cell a paragraph each, as `p` puts them outside a table.
+                let content = super::operators::outside_a_table(&content);
                 let lines = content.fragment.blocks().len();
                 cx.ed.insert_blocks_at(at, &content.fragment);
                 let last = at + lines - 1;

@@ -381,7 +381,7 @@ fn remove_cell_lines(cx: &mut Cx, block: usize, start: usize, end: usize) -> Pos
 
 /// A register as it goes in outside a table: lines of a cell as a paragraph
 /// each (3.10), any other register as it is.
-fn outside_a_table(content: &RegisterContent) -> std::borrow::Cow<'_, RegisterContent> {
+pub(crate) fn outside_a_table(content: &RegisterContent) -> std::borrow::Cow<'_, RegisterContent> {
     if content.cell_lines {
         std::borrow::Cow::Owned(RegisterContent::linewise(paragraphs_of_lines(
             &content.fragment,
@@ -1312,7 +1312,7 @@ impl Vim {
     /// `p`, `P`, `gp`, `gP` of lines of a cell, with the caret in a cell:
     /// they go in as lines of the cell below (above) the current line, the
     /// text with its formatting.
-    fn put_cell_lines(
+    pub(crate) fn put_cell_lines(
         &mut self,
         cx: &mut Cx,
         content: &RegisterContent,

@@ -2000,6 +2000,17 @@ impl Lay<'_> {
         self.layout.scroll_y() + self.env().view_height()
     }
 
+    /// The rows of block `index` in the viewport, partly visible ones
+    /// included: a range for every block but a table, and for a table the
+    /// rows of the bands in view, which are not a range once a row of it
+    /// has more than one line (`docs/tables-design.md`, 4.9). What a
+    /// question "is this position on screen" asks of each block.
+    pub(crate) fn rows_in_view(&mut self, index: usize) -> Option<RowWindow> {
+        let (top, bottom) = (self.scroll_y(), self.view_bottom());
+        let placed = self.placed(index)?;
+        Some(placed.rows_between(top, bottom))
+    }
+
     /// The sheet (0-based) that content-space `y` is on; 0 in flow view.
     pub(crate) fn page_at(&self, y: Pixels) -> usize {
         let env = self.env();

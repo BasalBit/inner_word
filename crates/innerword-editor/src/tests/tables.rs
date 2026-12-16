@@ -737,6 +737,33 @@ fn the_viewport_paints_every_visible_line_of_a_tall_row(cx: &mut TestAppContext)
         for band in expected.chunks(3) {
             assert!(band.iter().all(|y| close(*y, band[0])), "{band:?}");
         }
+        // The range of what is on screen holds every line in view, of
+        // every column: from the first column's first line in view to the
+        // last column's last.
+        let range = editor.visible_range().expect("laid out");
+        let in_view = editor
+            .with_layout(|lay| {
+                let window = lay.rows_in_view(0).unwrap();
+                let rows = lay.placed(0).unwrap().layout.rows.clone();
+                window
+                    .iter()
+                    .map(|row| rows[row].range.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert_eq!(in_view.len(), expected.len());
+        for row in &in_view {
+            assert!(
+                range.start <= Position::new(0, row.start),
+                "{range:?} {row:?}"
+            );
+            assert!(Position::new(0, row.end) <= range.end, "{range:?} {row:?}");
+        }
+        assert_eq!(range.start, Position::new(0, in_view[0].start));
+        assert_eq!(range.end, Position::new(0, in_view[in_view.len() - 1].end));
+        let text = editor.document().blocks()[0].text();
+        assert!(text[in_view[0].clone()].starts_with("A "));
+        assert!(text[in_view[in_view.len() - 1].clone()].starts_with("C "));
     });
 }
 

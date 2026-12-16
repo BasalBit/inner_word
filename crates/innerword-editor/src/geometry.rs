@@ -290,7 +290,7 @@ impl Editor {
                 let placed = lay.placed(index)?;
                 let rows = &placed.layout.rows;
                 let offset = if placed.layout.table.is_some() {
-                    let window = placed.rows_between(top, bottom);
+                    let window = lay.rows_in_view(index)?;
                     let in_view = window.iter().filter_map(|row| rows.get(row));
                     if end {
                         in_view.map(|row| row.range.end).max()

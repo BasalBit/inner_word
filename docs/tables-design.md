@@ -2110,8 +2110,19 @@ anchoring selection is the rectangle; one more test than named.
   items, not GPUI's debug bounds: a frame of gpui 0.2.2 never forgets a debug selector
   once one was drawn.
 - The quick chat's capture keeps the flat text of the range beside the covered cells'
-  tab-separated rows (`Capture::in_document`), so the check that the text is still what
-  was captured compares like with like.
+  tab-separated rows (`Capture::in_document`), and its check that the text is still what
+  was captured compares both (`Capture::intact_range`): the covered cells, because a
+  rectangle drawn from its top right corner (or rows covered from outside the table) has
+  cells outside the byte range between its ends, and the flat text, because the offsets it
+  resolves to are the same cells only while nothing between them changed length. After
+  its Replace over cells the answer is selected from the first covered cell
+  (`first_covered_cell`), not from the range's start, which the paste moves.
+- Insert Table chosen while the keyboard is in the comment composer (a compact editor,
+  which lets it travel on) goes to the text, as from the library
+  (`table_command_came_this_far`). The other insert commands of the text (Divider and the
+  like) still do nothing there, as before tables.
+- The keymap table of CLAUDE.md changes four rows for the five retitled commands: Indent
+  and Outdent share the row of `tab` / `shift-tab`.
 - The state line has `table=[…]` after `images=…` and the selected image's `image=[…]`,
   so a test of the images' state line names it.
 - The acceptance run's numbers are in CLAUDE.md, "Tables": typing in the middle cell of a

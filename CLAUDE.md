@@ -2249,7 +2249,9 @@ every change; `serial.rs`, the stored form), `innerword-store` (schema 6),
   1,000 rows (`MAX_ROWS`; a file may bring more). "Insert table" makes three columns and
   three rows, a header row on, equal columns, the caret in the first cell; after a block
   of text it goes below it, in an empty paragraph it takes its place, and a paragraph
-  follows a table that would be the last block.
+  follows a table that would be the last block. Chosen while the keyboard is in the field
+  a comment is written in (which takes no table), it goes to the text, which takes the
+  keyboard, as from the library (`Workspace::table_command_came_this_far`).
 - **The caret in a table** is in a cell. `tab` / `shift-tab` go to the next / previous
   cell (`tab` in the last cell adds a row), `alt-up` / `alt-down` move the selection's rows,
   `cmd-enter` makes a paragraph below the table, the alignment keys align columns, `enter`
@@ -2318,8 +2320,12 @@ every change; `serial.rs`, the stored form), `innerword-store` (schema 6),
   quick chat's Replace Selection (`Replacement::Inline` and `state.paste`, never whole
   blocks: two paragraphs go into the cell joined by a line break, a table fills the grid).
   The quick chat over a rectangle is sent the covered cells as tab-separated rows
-  (`Capture::of_selection`). An answer that holds a table, applied outside one, brings a
-  table block in.
+  (`Capture::of_selection`), and its Replace Selection is offered only while every covered
+  cell is as it was sent, also the cells a rectangle drawn from its top right corner has
+  outside the byte range between its ends (`Capture::intact_range` compares the covered
+  cells and the flat text of the range); what it puts there is selected from the first
+  covered cell (`apply.rs`, `first_covered_cell`). An answer that holds a table, applied
+  outside one, brings a table block in.
 - **The version history** shows a table as its rows, one line each, the cells separated by
   " | " (`version_history::table_preview`).
 - **Spelling** checks each cell as a text of its own; **Vim** takes the lines of a table's
@@ -2341,20 +2347,21 @@ every change; `serial.rs`, the stored form), `innerword-store` (schema 6),
   ./target/release/inner-word
   ```
 - **What it costs** (release build, measured when tables were added, the script above: a
-  table of 1,000 rows and 5 columns, 20,000 words, in a new document): `table:1000x5` 77 ms.
-  **Typing in its middle cell**: a key reaches the picture in 9.4 ms at the median (11.7 ms
-  p95, 15.4 at most) against 7.5 ms (9.5, 13.2) in the paragraph before it, of which the
-  dispatch is 4.9 ms against 0.5 (the table is one block of 84,000 characters; the layout
-  shapes the edited cell only); the main thread kept
-  a 4 ms timer waiting 7.1 ms at most, and the spell checker's longest slice was 10.6 ms.
-  **A save**: 146,640 bytes of JSON, the whole save on the main thread 5.0 ms at the median
-  (`savecost:`), the autosave 0.03 ms on the main thread and 6 ms in the background.
-  **Print**: 101 pages, 10,500 rows (the header row drawn again on each of the later
-  sheets among them), 0 rows off, made in 0.16 s (`print:pdf:`). **A step of a border
-  drag**, measured as the same layout work from the keyboard (`Wider column` on `f5`,
-  `keycost:f5 f5 f5`): 48 ms of dispatch and 50 ms from the key to the picture at the
-  median, every cell laid out again at its new width; a drag over a table this large
-  follows the pointer in steps of about 50 ms.
+  table of 1,000 rows and 5 columns, 20,000 words, in a new document; two runs, the second
+  after the quick chat's fixes): `table:1000x5` 77 to 91 ms. **Typing in its middle
+  cell**: a key reaches the picture in 7.4 to 9.4 ms at the median (9.3 to 11.7 ms p95,
+  15 to 22 at most) against 5.8 to 7.5 ms (9.5 to 9.6 p95, 9.8 to 13.2 at most) in the
+  paragraph before it, of which the dispatch is 4.0 to 4.9 ms against 0.4 to 0.5 (the
+  table is one block of 84,000 characters; the layout shapes the edited cell only); the
+  main thread kept a 4 ms timer waiting 6.8 to 7.1 ms at most, and the spell checker's
+  longest slice was 5.7 to 10.6 ms. **A save**: 146,600 bytes of JSON, the whole save on
+  the main thread 4.8 to 5.0 ms at the median (`savecost:`), the autosave 0.03 to 0.04 ms
+  on the main thread and 6 to 10 ms in the background. **Print**: 101 pages, 10,500 rows
+  (the header row drawn again on each of the later sheets among them), 0 rows off, made in
+  0.16 s (`print:pdf:`). **A step of a border drag**, measured as the same layout work from
+  the keyboard (`Wider column` on `f5`, `keycost:f5 f5 f5`): 46 to 48 ms of dispatch and
+  46 to 50 ms from the key to the picture at the median, every cell laid out again at its
+  new width; a drag over a table this large follows the pointer in steps of about 50 ms.
 - **Not in this version**: merged cells; a table, a list, a heading, a quote, a code block,
   a divider or an image inside a cell; dragging a row or the table's outer edges; columns
   sized to their contents; widths from agents or from Markdown; a switch for the repeated

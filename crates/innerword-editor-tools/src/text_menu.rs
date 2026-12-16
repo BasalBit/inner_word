@@ -74,7 +74,7 @@ use crate::{
         Effect, FormatItem, Section, column_alignments, format_items, header_row_on,
         table_command_groups,
     },
-    insert_menu::takes_pictures,
+    insert_menu::{takes_pictures, takes_tables},
     menu::Mark,
     tools::{EditorTools, ToolKind, ToolsEvent},
 };
@@ -634,6 +634,7 @@ impl EditorTools {
             Row::action("Divider", editor::InsertDivider, cx).enabled(editable),
             Row::action("Page Break", editor::InsertPageBreak, cx).enabled(editable),
             Row::action("Image…", editor::InsertImage, cx).enabled(pictures),
+            Row::action("Table", editor::InsertTable, cx).enabled(takes_tables(editor)),
             Row::action("Today's Date", InsertDate, cx).enabled(editable),
             Row::action("Link", OpenLink, cx).enabled(editable),
         ]);

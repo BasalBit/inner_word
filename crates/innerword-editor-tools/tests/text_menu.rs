@@ -10,7 +10,7 @@ use gpui::{
 };
 use innerword_core::{
     Alignment, Block, BlockKind, CommentId, Document, Highlight, InlineAttrs, Position, Selection,
-    TextRange,
+    Table, TextRange,
 };
 use innerword_editor::{ContextMenuRequest, Editor};
 use innerword_editor_tools::{EditorTools, TEXT_COLORS, ToolKind};
@@ -265,7 +265,14 @@ fn a_right_click_where_nothing_is_selected(cx: &mut TestAppContext) {
     );
     assert_eq!(
         submenu_labels(&tools, "Insert", cx),
-        ["Divider", "Page Break", "Image…", "Today's Date", "Link"]
+        [
+            "Divider",
+            "Page Break",
+            "Image…",
+            "Table",
+            "Today's Date",
+            "Link"
+        ]
     );
     // An editor nobody gave a place for pictures takes none.
     assert!(item(&tools, "Insert > Image…", cx).is_disabled());
@@ -1218,5 +1225,73 @@ fn the_text_menu_in_a_cell_has_the_table_submenu(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-z");
     editor.read_with(cx, |editor, _| {
         assert!(editor.document().blocks()[1].kind().is_table());
+    });
+}
+
+// --- Tables in the text menu: Insert > Table, the marks (review R2-F2, R2-F3) --
+
+fn a_table_of_mixed_columns() -> Document {
+    let table = Table::new(3, true)
+        .with_align(1, Alignment::Center)
+        .with_align(2, Alignment::Right);
+    Document::from_blocks(vec![
+        Block::paragraph("Before the table"),
+        Block::table_with_cells(
+            table,
+            vec![
+                vec![
+                    Block::paragraph("A"),
+                    Block::paragraph("B"),
+                    Block::paragraph("C"),
+                ],
+                vec![
+                    Block::paragraph("a"),
+                    Block::paragraph("b"),
+                    Block::paragraph("c"),
+                ],
+            ],
+        ),
+        Block::paragraph("After"),
+    ])
+}
+
+#[gpui::test]
+fn the_insert_submenu_has_a_table_row_that_makes_a_table(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open_with_menus(paragraphs(&["One", "Two"]), cx);
+    right_click(&editor, 0, 1, cx);
+    assert!(!item(&tools, "Insert > Table", cx).is_disabled());
+    choose("Table", cx);
+    editor.read_with(cx, |editor, _| {
+        let kinds: Vec<bool> = editor
+            .document()
+            .blocks()
+            .iter()
+            .map(|block| block.kind().is_table())
+            .collect();
+        assert!(kinds.contains(&true), "{kinds:?}");
+    });
+}
+
+#[gpui::test]
+fn insert_table_from_the_menu_in_a_cell_goes_after_the_table(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open_with_menus(a_table_document(), cx);
+    let at = cell_bytes(&editor, 1, 1, 1, cx).start + 2;
+    right_click(&editor, 1, at, cx);
+    assert!(!item(&tools, "Insert > Table", cx).is_disabled());
+    choose("Table", cx);
+    editor.read_with(cx, |editor, _| {
+        let tables: Vec<usize> = editor
+            .document()
+            .blocks()
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| block.kind().is_table())
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(tables.len(), 2, "{tables:?}");
+        assert_eq!(tables[0], 1, "the first table stays where it was");
+        assert!(tables[1] > 1, "the new one goes after it: {tables:?}");
     });
 }

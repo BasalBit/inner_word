@@ -379,6 +379,65 @@ fn remove_cell_lines(cx: &mut Cx, block: usize, start: usize, end: usize) -> Pos
     doc.clamp_position(at)
 }
 
+/// Deletes the characterwise range `r` of a Visual selection (a range that
+/// does not go by pieces, `Vim::by_pieces`) and returns where the caret
+/// goes.
+///
+/// **A Visual selection selects characters**, so an end of it on a table's
+/// first character (the range's start at the table's offset 0) or on its
+/// last (the range's end at the table's length), the other end being in
+/// another block, is inside the table: the table keeps its shape and the
+/// rows the selection covers are emptied, as for an end anywhere else in it
+/// (3.5), and the caret goes to the first emptied cell when the selection
+/// starts there. The editor reads such a range otherwise (an end at offset
+/// 0 is before the table and one at its length after it, so the table
+/// would go whole: what Select All and a selection made with the pointer
+/// mean); that reading stays the editor's.
+fn delete_visual_chars(cx: &mut Cx, r: TextRange) -> Position {
+    let doc = cx.ed.document();
+    let (s, e) = (doc.clamp_position(r.start), doc.clamp_position(r.end));
+    let apart = s.block != e.block;
+    let start_inside = apart && buf::is_table(doc, s.block) && s.offset == 0;
+    let end_inside = apart && buf::is_table(doc, e.block) && e.offset >= buf::len_of(doc, e.block);
+    if !start_inside && !end_inside {
+        cx.ed.set_caret(s);
+        cx.ed.delete_range(r);
+        return cx.ed.selection().head;
+    }
+    // The last end first, so that the positions before it hold. A table
+    // whose every row is covered has every cell emptied: the rectangle
+    // from its first cell to its last.
+    let empty_cells = |cx: &mut Cx, block: usize| {
+        let len = buf::len_of(cx.ed.document(), block);
+        cx.ed.set_caret(Position::new(block, 0));
+        cx.ed.delete_range(TextRange::in_block(block, 0, len));
+    };
+    let mut end = e;
+    if end_inside {
+        empty_cells(cx, e.block);
+        // The rest of the range ends before the table.
+        end = Position::new(e.block, 0);
+    }
+    let mut start = s;
+    if start_inside {
+        empty_cells(cx, s.block);
+        // The rest of the range starts after the table.
+        start = Position::new(s.block + 1, 0);
+    }
+    let mut caret = s;
+    if start < end {
+        cx.ed.set_caret(start);
+        cx.ed.delete_range(TextRange::new(start, end));
+        caret = cx.ed.selection().head;
+    }
+    if start_inside {
+        caret = Position::new(s.block, 0);
+    }
+    let caret = cx.ed.document().clamp_position(caret);
+    cx.ed.set_caret(caret);
+    caret
+}
+
 /// Whether a characterwise put of `content` at `at` goes into a table as
 /// cells: a register of one table (pieces of several cells, or a rectangle)
 /// with the caret in a cell.
@@ -699,9 +758,7 @@ impl Vim {
                 if self.by_pieces(cx, *r) {
                     return self.delete_by_pieces(cx, *r);
                 }
-                cx.ed.set_caret(r.start);
-                cx.ed.delete_range(*r);
-                cx.ed.selection().head
+                delete_visual_chars(cx, *r)
             }
             Target::Lines(Lines::Blocks(range)) => {
                 // (Visual backspace fills `-` as well as register 1.)
@@ -1590,9 +1647,7 @@ impl Vim {
         let mut put_range: Option<(Position, Position)> = None;
         match &target {
             Target::Chars(r) => {
-                cx.ed.set_caret(r.start);
-                cx.ed.delete_range(*r);
-                let p = cx.ed.selection().head;
+                let p = delete_visual_chars(cx, *r);
                 if content.is_empty() {
                     // Nothing to put: the selection is just deleted.
                     self.set_normal_caret(cx, p);

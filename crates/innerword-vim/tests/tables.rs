@@ -1050,3 +1050,51 @@ fn a_put_over_a_visual_selection_loses_nothing_outside_it() {
     assert_eq!(s.buffer().replace('|', ""), "▦ x1¦2‖a1b¦2cd");
     s.check_invariants().unwrap();
 }
+
+// ----- a Visual selection selects characters (review R1-F4) -------------------------
+
+#[test]
+fn a_visual_selection_from_a_tables_first_character_or_to_its_last_keeps_the_table() {
+    run(&[
+        // From the table's first character into the text below: the
+        // character is selected, so the end is inside the table, whose
+        // rows are emptied, as from its second character.
+        c("x\n▦ |ab¦cd‖ef¦gh\nxy\nzw", "vjjd", "x\n▦ |¦‖¦\ny\nzw"),
+        c("x\n▦ a|b¦cd‖ef¦gh\nxy\nzw", "vjjd", "x\n▦ |¦‖¦\n\nzw"),
+        // From the text above to the table's last character.
+        c("x|y\n▦ ab¦cd‖ef¦gh\nzw", "v/h<CR>d", "|x\n▦ ¦‖¦\nzw"),
+        c("x|y\n▦ ab¦cd‖ef¦gh\nzw", "v/g<CR>d", "|x\n▦ ¦‖¦\nzw"),
+        // From the first character to the last of a table between text.
+        c("x\n▦ |ab¦cd\ny", "v/d<CR>d", "x\n▦ |¦\ny"),
+        // The same for a change and a put over the selection.
+        c(
+            "x\n▦ |ab¦cd‖ef¦gh\nxy\nzw",
+            "vjjcQ<Esc>",
+            "x\n▦ |Q¦‖¦\ny\nzw",
+        ),
+        c(
+            "x|y\n▦ ab¦cd‖ef¦gh\nzw",
+            "Gyiwggl",
+            "x|y\n▦ ab¦cd‖ef¦gh\nzw",
+        ),
+        c(
+            "x|y\n▦ ab¦cd‖ef¦gh\nzw",
+            "Gyiwgglv/h<CR>p",
+            "xz|w\n▦ ¦‖¦\nzw",
+        ),
+    ]);
+    // One undo step.
+    for (buffer, keys) in [
+        ("x\n▦ |ab¦cd‖ef¦gh\nxy\nzw", "vjjd"),
+        ("x|y\n▦ ab¦cd‖ef¦gh\nzw", "v/h<CR>d"),
+    ] {
+        let mut s = Session::new(buffer);
+        let before = s.text();
+        let depth = s.ed.undo_depth();
+        s.keys(keys);
+        assert_eq!(s.ed.undo_depth(), depth + 1, "{buffer:?} {keys:?}");
+        s.keys("u");
+        assert_eq!(s.text(), before, "{buffer:?} {keys:?} then u");
+        s.check_invariants().unwrap();
+    }
+}

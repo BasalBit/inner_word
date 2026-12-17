@@ -2129,11 +2129,57 @@ anchoring selection is the rectangle; one more test than named.
   table of 1,000 rows reaches the picture in 9.4 ms against 7.5 ms in a paragraph, its
   dispatch 4.9 ms against 0.5; a step of a border drag is about 50 ms on it.
 
+**After the checkers and the final review.** Three reviews of the whole feature (text
+lost or a table damaged, across core, Vim, agents, export and the store; the product rules;
+a scripted run of the real app) and the checkers' last findings changed these rules:
+- **Text that replaces a selection which starts outside a table never goes into a cell**
+  (3.4 and 3.6 for typing, every paste, Enter, Cut and an input method's composition;
+  `EditorState::delete_selection_to_type`). Where the deletion would leave the caret in a
+  table only because the blocks before it went whole (a divider to the divider right
+  above the table), an empty paragraph stays above the table and takes the text. Delete
+  and Backspace keep 3.4 and leave none. **Cut keeps that paragraph too**, so a cut
+  pasted back puts its blocks above it and never into the first cell. `replace_range`
+  goes block by block there, or changes nothing.
+- **A characterwise Vim operator over a cell edge takes only what it spans** (3.10): a
+  cell edge is a line end that is never joined, so `de` on a cell's last character takes
+  that character and the first word of the next cell, never the rest of either cell
+  (`Vim::delete_by_pieces`); the register holds those pieces. Before, the range went to
+  the editor whole and emptied every cell it reached.
+- **Vim's put adds text and never removes any** (3.10; `EditorState::paste_inserting`,
+  `Block::insert_cells`): a register of cells puts its first cell with text at the caret
+  and every later one at the start of the cell that lies from the caret's cell as it lay
+  from the first, the table growing to take them; `dep` puts back what `de` took. The
+  ordinary paste of copied cells still fills the grid, replacing (3.6).
+- **A Visual selection that selects a table's first or last character is inside the
+  table**: its rows are emptied and the table stays (the editor's rule, an end at the
+  table's very start counts as before it, is for Select All and the pointer).
+- `:j`, `dNj` / `dNk` and `:pu` in a table follow the lines of cells; `select_word_at`
+  stays in the position's cell.
+- Turn Into and Justify travel on when the blocks they could change are none but tables
+  (`EditorState::turn_into_meets_only_tables`), and the app says why
+  (`A_TABLE_IS_NOT_TURNED_INTO`, `A_TABLE_IS_NOT_JUSTIFIED`). Align Left, Centre and Right
+  chosen with the keyboard in the find bar or the comment composer act on the caret's
+  table. The status bar's menu checks a column alignment only when every covered column
+  has it, as the text menu does, and the text menu's Insert submenu has Table.
+- **Markdown** (2.4, 6.x): a header row with nothing in it is written with the mark
+  `<!-- header row -->` in its first cell (`EMPTY_HEADER_ROW_MARK`), which the importer
+  reads as that empty header row, so an agent that writes back what it read changes
+  nothing; an empty first line without the mark still means no header, and a rewrite
+  keeps an empty header row the agent wrote without the mark. A row with more cells than
+  its header widens the table (`ImportWarningKind::RaggedTable`), so no cell's text is
+  dropped. Cells quoted with `|` as the Markdown shows them are refused as across cells
+  (exit code 2) and marked by `find`, as with tabs. A rewrite that changes only a
+  column's alignment sets it in place, keeping the cells' comments.
+- The spell checker keeps the cache of every line of a table checked across several
+  slices; core's debug check of a table's runs walks them once.
+
 **Left open.**
-- A person opens the sample DOCX in Word and Pages (stage 2b).
-- The agent's tests that assume schema 5 were not run by stage 2c.
-- No release measurement of a large rewrite by an agent (stage 3b); core's `check_table`
-  is O(separators × runs) in the debug build.
-- A doc comment in `innerword-editor/src/spelling.rs:26` (stage 4b, not its crate).
+- A person opens the sample DOCX in Word and Pages (stage 2b; the review's exports are in
+  the session's scratch folder).
+- No release measurement of a large rewrite by an agent (stage 3b).
 - A border drag on a table of 1,000 rows follows the pointer in steps of about 50 ms
   (stage 5's acceptance run): every cell is laid out again at each step.
+- After an agent's rewrite that changes a table's columns, the caret keeps its byte
+  offset in the block, which can be another cell (the block was replaced).
+- A DOCX comment over a rectangle of cells marks only its first cell (the exporter's rule
+  of a thread's first range).

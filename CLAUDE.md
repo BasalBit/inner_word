@@ -28,7 +28,7 @@ names ("Working rules", "Saved names keep their old spelling").
 | `crates/innerword-board-web` | pure Rust, and the JavaScript of the bundle | Everything of Excalidraw: its sources and build (`web/`: `package.json` with exact versions, the lockfile, `build.mjs`, the glue in `src/glue/`, `UPGRADING.md`), the built folder **committed** (`dist/`: `index.html`, `export.html`, `assets/`, `fonts/`, `font-metrics.json`, `MANIFEST.json`, `BUILD-INFO.json`, `NOTICES.txt`; `-diff -text` in `.gitattributes`), and a small Rust library: where the bundle is (`Assets::find`: `Contents/Resources/Whiteboard` from an app bundle, else this crate's `dist/`; a build with `INNER_WORD_BUNDLED` set compiles no other path in), the files it serves by its manifest, the bridge's messages (`bridge`), the calls into the page (`calls`), the keys Excalidraw acts on (`keys::WHITEBOARD_KEYS`). Depends on nothing of ours; no cargo build and no test needs node or the network. |
 | `crates/innerword-web` | Rust without GPUI (WebKit, AppKit) | Everything that talks to WebKit: the view of an open page (`WebPage`, a `WKWebView` subclass above GPUI's view, served by a scheme handler `innerword-page://` from a `PageSource` with ranges and a CSP on every answer, a content rule list that blocks the network, WebRTC and media devices off, a link opened only by the reader; its callbacks go to the owner's `PageEvents`, which only post), the offscreen check (`check`, `check_blocking`: every HTML file loaded with the network blocked, every blocked request named, the text read with what is not shown), the PDF of a page (`print_offscreen`, `print_blocking`, `WebPage::print_to_pdf`), `available()` (macOS 12.3 and every class and selector it sends, the private switches of WebRTC among them). A whiteboard's view is a page's view with `ViewExtras` (`WebPage::new_with`): one script message handler (`Bridge`, `innerwordBoard`: the main frame of the view's own origin only, a string under a size cap, `PageEvents::message`, counted in `ViewStats`), no navigation after the first load (`one_document`; no `alert` toast), its own policy (`BOARD_CONTENT_SECURITY_POLICY`: no inline script, no eval; the export page's adds WebAssembly, `board_export_policy()` choosing `'wasm-unsafe-eval'` or, on a WebKit before 614, `'unsafe-eval'`), and no subframe at all (every subframe navigation of a view with the bridge is cancelled: the policy alone lets a `srcdoc` frame run a script of the view's own origin); calls into the page (`call_async`, `callAsyncJavaScript` in the page world), a view out of sight and still drawn (`park`), one script offscreen and its PDF (`run_script`, `run_script_blocking`: a whiteboard's export page). A page's view has no bridge. Builds and tests in `target-pure`; `tests/webkit.rs` is a program of its own (`harness = false`), with the real bundle's cases and the converter's cross-check (`innerword_board::add` against Excalidraw's own). |
 | `crates/innerword-print` | Rust without GPUI (CoreGraphics, CoreText, PDFKit, AppKit) | Printing, after the layout: what a printed page is as data (`Page`: rectangles, strokes, rows of text with the place of every glyph, single-line labels, pictures; points from the top left corner), the PDF writer (`PdfWriter`: CoreText's glyphs at the places the editor's layout names, in the fonts the layout asked for, found the way GPUI finds them and never by a PostScript name; `Report::rows_off` counts the rows whose glyphs CoreText spaces otherwise than the layout, pair of clusters by pair inside the row, which is how a wrong face shows), a PDF reader for tests and for looking (`PdfFile`: page count, page sizes, the text of a page, where a word stands, a page as pixels or as a PNG), and the macOS print operation (`run_sheet`: the print panel as a sheet on a window; `run_save_job`: the same operation into a file, no panel and no printer; `check_selectors`: every class and selector the two send, asked of the runtime; `PrintRequest::paper` and `Scaling::{Actual, DownToFit}`: a whiteboard's page put on the user's paper, turned and scaled down to fit). `PdfWriter::add_pdf_page` draws a page of another PDF in as a page of its own (`CGContextDrawPDFPage`: paths, text and its fonts, pictures kept), which is how a folder's PDF holds its whiteboards. Builds and tests in `target/` although it has no GPUI ("Working rules"). |
-| `crates/innerword-export` | pure Rust | Markdown, DOCX and plain-text exporters over `innerword-core`, and the Markdown importer (Markdown text to a document or a fragment). Pictures come from whoever exports (`ImageSource`, `ExportSource::with_images`): a DOCX embeds them, Markdown names them `![description](image:<id>)` or, for a file, links picture files that are returned beside the text (`export_package`, `MarkdownImages::Files`), plain text has the description. A table is a GitHub table in Markdown (both ways; widths are dropped when written and equal when read), a Word table in a DOCX with its widths and its header row repeated on every page (`w:tblHeader`), and tab-separated rows in plain text. The importer asks an `ImageResolver` which stored image each image of the Markdown is; `KnownImages` answers for the images a document already holds, with their width and alignment. |
+| `crates/innerword-export` | pure Rust | Markdown, DOCX and plain-text exporters over `innerword-core`, and the Markdown importer (Markdown text to a document or a fragment). Pictures come from whoever exports (`ImageSource`, `ExportSource::with_images`): a DOCX embeds them, Markdown names them `![description](image:<id>)` or, for a file, links picture files that are returned beside the text (`export_package`, `MarkdownImages::Files`), plain text has the description. A table is a GitHub table in Markdown (both ways; widths are dropped when written and equal when read; a header row with nothing in it carries the mark `<!-- header row -->`, `EMPTY_HEADER_ROW_MARK`; a row wider than its header widens the table, `ImportWarningKind::RaggedTable`), a Word table in a DOCX with its widths and its header row repeated on every page (`w:tblHeader`), and tab-separated rows in plain text. The importer asks an `ImageResolver` which stored image each image of the Markdown is; `KnownImages` answers for the images a document already holds, with their width and alignment. |
 | `crates/innerword-vim` | pure Rust | Vim emulation engine over `innerword-core`'s editing engine plus a small visual-layout trait. |
 | `crates/innerword-ui` | GPUI | Theme tokens (light/dark) and shared widgets (text field, picker, modal, context menu, tooltip, toasts, key hints, icons). |
 | `crates/innerword-editor` | GPUI | The rich text editor: `Editor` entity, custom element, layout (flow + page view), the zoom of the view, input, the print pass (`Editor::print_pass`, `src/print.rs`: the document as page view lays it out, whatever the window shows, handed out in slices as `innerword_print::Page`s; `PrintPass::new` is the same pass over a document no editor shows, `PrintPass::number_pages_from` numbers on from the documents before it in one PDF), images (`src/images.rs`: the picture of an image block decoded in the background at the size it is drawn, the outline and handles of the selected one, resize and move with the pointer, insert, paste, copy and drop; the bytes come through the `ImageProvider` an editor is given, `FakeImages` in tests), tables (`src/tables.rs`: the caret's table, `Editor::table_at_caret`, the fifteen commands, the drag of a column's border; `src/layout/table.rs`: a cell shaped on its own at its column's width, unchanged cells not shaped again; `layout/pages.rs`: a row moved to the next sheet whole, the header row drawn again at the top of every later sheet), and the seams the crates below plug into. No crate draws a GPUI path (`paint_path` makes the window hold a texture its own size and a 4x MSAA copy until the next resize, about 400 MB on a large Retina window): the tick of a to-do is a sprite (`src/tick.rs`). A caret, the editor's or a text field's, blinks only in the active window (`docs/gpui-notes.md`). |
@@ -1325,7 +1325,7 @@ Editor:
 | `cmd-opt-0`, `cmd-opt-1` … `cmd-opt-6` | Paragraph, heading 1–6 |
 | `cmd-shift-7` / `cmd-shift-8` / `cmd-shift-9` | Numbered list / bullet list / todo list |
 | `cmd-'` / `cmd-shift-'` | Quote / code block |
-| `tab` / `shift-tab`, `cmd-]` / `cmd-[` | Indent / outdent; in a table, `tab` / `shift-tab` go to the next / previous cell (`tab` in the last cell adds a row): "Indent or next cell", "Outdent or previous cell" |
+| `tab` / `shift-tab`, `cmd-]` / `cmd-[` | Indent / outdent; in a table, the same commands go to the next / previous cell (`tab` in the last cell adds a row): "Indent or next cell", "Outdent or previous cell" |
 | `alt-up` / `alt-down` | Move block up / down; in a table, the rows of the selection ("Move block or rows up" / "down") |
 | `shift-enter` / `cmd-enter` | Soft line break / page break; in a table, `enter` and `shift-enter` are a line break in the cell and `cmd-enter` makes a paragraph below the table ("Page break or paragraph below table") |
 | `cmd-shift-enter` | Toggle todo checked |
@@ -1509,8 +1509,9 @@ document"). Three crates: `innerword-keymap` knows what a change is,
   scripted run when tables were added, `keys:cmd-/; state` with and without
   `INNER_WORD_ASSISTANT_FAKE=ready` and the file of "Export…"; held by
   `the_list_and_the_file_count_the_commands_of_tables`). Tables added 15 rows and 15
-  entries, their fifteen commands "In the text"; the four keys that do something else in
-  a table keep their rows, retitled for both. Before tables: 443 rows and 425 entries,
+  entries, their fifteen commands "In the text"; the five commands whose keys do something
+  else in a table keep their rows, retitled for both (Indent, Outdent, the two moves of a
+  block, Page break); the alignment rows keep their titles. Before tables: 443 rows and 425 entries,
   412 without the assistant. The assistant's
   drawing added one row and one entry ("Draw answer (on the whiteboard, or as a new
   whiteboard)", `cmd-shift-d`, "In the
@@ -2256,15 +2257,25 @@ every change; `serial.rs`, the stored form), `innerword-store` (schema 6),
   cell (`tab` in the last cell adds a row), `alt-up` / `alt-down` move the selection's rows,
   `cmd-enter` makes a paragraph below the table, the alignment keys align columns, `enter`
   and `shift-enter` break the line in the cell: the commands that have those keys do the
-  table's thing in a table, decided from the selection when the key arrives, and their
-  titles say both ("Default keymap"). **No new default key.** Turn Into in a table changes
-  nothing and says "A table cannot be turned into another kind of block."
-  (`workspace::A_TABLE_IS_NOT_TURNED_INTO`).
+  table's thing in a table, decided from the selection when the key arrives. Five of them
+  are retitled for both ("Default keymap"); the alignment commands keep their titles, and
+  `enter` has none. **No new default key.** Turn Into in a table changes nothing and says
+  "A table cannot be turned into another kind of block."
+  (`workspace::A_TABLE_IS_NOT_TURNED_INTO`), and Justify "A table's columns align left,
+  centre or right; they cannot be justified." (`workspace::A_TABLE_IS_NOT_JUSTIFIED`): both
+  travel on from the text when the blocks they could change are none but tables
+  (`EditorState::turn_into_meets_only_tables`). Align Left, Centre and Right chosen with the
+  keyboard in the find bar or the comment composer act on the caret's table.
 - **Deleting never changes a table's shape.** `backspace` at a cell's start and `delete`
   at its end do nothing; a selection with an end in a table empties the cells it covers. A
   table goes by "Delete table" or by a selection that covers it from outside (an end at its
   very start counts as before it and one at its very end as after it), so Select All and
-  Delete empty a document that begins or ends with a table.
+  Delete empty a document that begins or ends with a table. **Text that replaces a
+  selection which starts outside a table never goes into a cell**: where the deletion would
+  leave the caret in the table only because the blocks before it went whole (from a divider
+  to the divider right above it), typing, a paste, Enter, Cut and an input method's
+  composition keep an empty paragraph above the table and put the text there
+  (`EditorState::delete_selection_to_type`); Delete and Backspace leave none.
 - **A selection across cells** with both ends in one table is the rectangle of cells
   between them, each cell whole; with one end outside it is the whole rows from the inside
   end's row to the table's edge. Formatting, comments, copy and clearing work cell by
@@ -2275,9 +2286,10 @@ every change; `serial.rs`, the stored form), `innerword-store` (schema 6),
 - **The fifteen commands** (palette category "Table"; "Default keymap" names them): Insert
   table, the four insertions of a row or a column, Delete row, column and table, Header
   row, Wider column, Narrower column, Equal column widths, Select table, Paragraph above
-  and below table. In the menu bar (Insert > Table, Format > Table), the text's menu (a
-  Table submenu, with Align Column), the format menu (`cmd-.`), the `/` menu (its row
-  Table; no `/` menu opens in a cell), the format bar over cells, and the status bar.
+  and below table. Insert table is in the palette, the menu bar's Insert > Table, the
+  text's menu (Insert > Table) and the `/` menu (its row Table; no `/` menu opens in a
+  cell); the fourteen others in Format > Table, the text's menu (a Table submenu, with Align
+  Column), the format menu (`cmd-.`), the format bar over cells and the status bar.
   **Outside a table** the fourteen that need one change nothing and say "Put the caret in
   a table first." (`workspace::PUT_THE_CARET_IN_A_TABLE`,
   `Workspace::table_command_came_this_far`), from the palette, the menu bar and with the
@@ -2287,7 +2299,8 @@ every change; `serial.rs`, the stored form), `innerword-store` (schema 6),
 - **The status bar item "Table"** is there while the caret is in a table: "Table, row 2 of
   5", or "Table, 2 × 3 cells" over a rectangle. A click or a right-click opens its menu
   (`MenuKind::Table`, `menu:table`): the commands of Format > Table with Header Row,
-  the column's alignment and Equal Column Widths checked as they are. The counts count the
+  the columns' alignment (checked only when every covered column has it, as in the text's
+  menu) and Equal Column Widths checked as they are. The counts count the
   cells a rectangle covers, never the ones between its ends that it leaves out.
 - **Column widths.** Equal until the writer sets them. Over an inner border of a table the
   pointer is the resize cursor; a drag trades width between the two columns beside the
@@ -2305,13 +2318,19 @@ every change; `serial.rs`, the stored form), `innerword-store` (schema 6),
   on one; a row taller than a sheet breaks between its lines. Paper is what page view
   shows; a DOCX repeats the header row with Word's own flag.
 - **Exports**: Markdown a GitHub table (`| --- |` with the alignment, `<br>` for a line
-  break in a cell, an empty first line for a table without a header row), DOCX a Word
+  break in a cell, an empty first line for a table without a header row, the mark
+  `<!-- header row -->` in the first cell of a header row with nothing in it, which the
+  importer reads as that row; a row wider than its header widens the table on import, with a
+  warning, so no cell's text is dropped), DOCX a Word
   table with its widths, plain text tab-separated rows, PDF the paper of Print. No
   separator of the block's text reaches a file, the clipboard, an agent or the assistant.
 - **Agents** read and write GitHub tables in Markdown ("Agents"): `edit` changes text inside
-  one cell and refuses a text that runs across cells, into a table or out of one (exit code
-  2; `find` marks such a place); a whole table given as Markdown changes its shape; a
-  rewrite edits a table cell by cell and keeps its widths while its columns stay. While the
+  one cell and refuses a text that runs across cells, into a table or out of one, quoted
+  with tabs as the plain text has it or with `|` as the Markdown has it (exit code 2; `find`
+  marks such a place); a whole table given as Markdown changes its shape; a rewrite edits a
+  table cell by cell, sets a changed column alignment in place and keeps its widths while
+  its columns stay; an agent that writes back what it read changes nothing, an empty header
+  row included. While the
   app is open an agent's table comes into the open document as any change does (one step
   of undo, the note's Undo).
 - **The assistant** reads tables as GitHub tables. An answer applied with the selection's
@@ -2330,7 +2349,12 @@ every change; `serial.rs`, the stored form), `innerword-store` (schema 6),
   " | " (`version_history::table_preview`).
 - **Spelling** checks each cell as a text of its own; **Vim** takes the lines of a table's
   cells as its line units (`dd` empties a cell's line and never removes a table; `:m` and
-  `:t` say Not in a table); **comments** over cells quote and anchor only the covered cells.
+  `:t` say Not in a table; `:j`, `dNj` and `:pu` follow the lines of cells), a
+  characterwise operator over a cell edge takes only what it spans (a cell edge is a line
+  end that is never joined, `Vim::delete_by_pieces`), a put adds text and never removes any
+  (`EditorState::paste_inserting`: `dep` puts back what `de` took), and a Visual selection
+  that selects a table's first or last character is inside it; **comments** over cells
+  quote and anchor only the covered cells.
 - **Scripted runs**: `table:<rows>x<columns>` inserts a table of that size below the
   caret's block, its cells filled with words ("Column 2", "Row 20, column 2"), the caret
   at the end of its middle cell, and says `table: inserted 1000x5 at block 1 in 77.3 ms,
@@ -2871,7 +2895,8 @@ Every feature is reachable with the mouse alone (product rule 1). How it fits to
   across cells selects the rectangle, a double click a word of a cell and a triple click
   its text; a drag of an inner border sets the widths ("Tables"); a right-click in a cell
   opens the text's menu with its Table submenu; the status bar's item "Table" opens the
-  table's menu; Insert > Table and Format > Table in the menu bar.
+  table's menu; Insert > Table and Format > Table in the menu bar, and Table in the
+  Insert submenu of the text's menu.
 - **An image** is everything with the pointer (the editor's `mouse.rs`, the tools'
   `text_menu.rs` and `image_description.rs`). A click on the picture selects it: an
   outline and four corner handles. A

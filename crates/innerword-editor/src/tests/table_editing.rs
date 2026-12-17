@@ -1181,6 +1181,63 @@ fn a_composition_over_covered_cells_clears_them_and_composes_in_the_first(cx: &m
 }
 
 #[gpui::test]
+fn a_composition_over_blocks_above_a_table_stays_out_of_its_cells(cx: &mut TestAppContext) {
+    setup(cx);
+    // From the first divider to the second: the deletion removes every
+    // block it touches, which would leave the caret in the table's first
+    // cell. A composition is typing: an empty paragraph stays above the
+    // table and takes it, as `EditorState::delete_selection_to_type` says.
+    let divider = || Block::new(BlockKind::Divider);
+    let cells = vec![
+        vec!["a1".to_string(), "b1".to_string()],
+        vec!["a2".to_string(), "b2".to_string()],
+    ];
+    let (editor, cx) = open(
+        flowing(vec![
+            p("ab"),
+            divider(),
+            p("cd"),
+            divider(),
+            table(true, &cells),
+        ]),
+        EditorConfig::full(),
+        cx,
+    );
+    let original = editor.read_with(cx, |editor, _| editor.document().clone());
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| state.set_selection(Selection::new(Position::new(1, 0), Position::new(3, 0))),
+            cx,
+        );
+    });
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_and_mark_text_in_range(None, "\u{304b}", None, window, cx);
+        editor.replace_text_in_range(None, "\u{82b1}", window, cx);
+    });
+    editor.read_with(cx, |editor, _| {
+        let blocks = editor.document().blocks();
+        assert_eq!(blocks.len(), 3, "ab, the kept paragraph, the table");
+        assert_eq!(blocks[0].text(), "ab");
+        assert_eq!(blocks[1].kind(), &BlockKind::Paragraph);
+        assert_eq!(blocks[1].text(), "\u{82b1}");
+        assert_eq!(
+            blocks[2].text(),
+            original.blocks()[4].text(),
+            "the cells are as they were"
+        );
+    });
+    // The deletion and the composition are one undo step.
+    cx.simulate_keystrokes("cmd-z");
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.document().blocks().len(), original.blocks().len());
+        assert_eq!(
+            editor.document().blocks()[4].text(),
+            original.blocks()[4].text()
+        );
+    });
+}
+
+#[gpui::test]
 fn a_refused_replacement_marks_nothing(cx: &mut TestAppContext) {
     setup(cx);
     let (editor, cx) = open(three_columns(), EditorConfig::full(), cx);

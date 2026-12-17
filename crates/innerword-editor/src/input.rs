@@ -338,11 +338,19 @@ impl EntityInputHandler for Editor {
         if self.marked.is_none() {
             // The whole composition is one undo step.
             self.state.begin_undo_group();
-            // A composition that starts over cells a selection covers as
-            // cells empties them first and composes in the first one, as
-            // typing does.
-            if range_utf16.is_none() && !self.state.covered_tables().is_empty() {
-                self.state.delete_selection();
+            // A composition that starts over a selection of several blocks,
+            // or over cells a selection covers as cells, deletes it first,
+            // as typing does: covered cells are emptied and it composes in
+            // the first one; a selection that starts outside a table never
+            // composes in a cell (an empty paragraph stays above the
+            // table, `EditorState::delete_selection_to_type`).
+            if range_utf16.is_none() {
+                let selection = self.state.selection().range();
+                if selection.start.block != selection.end.block
+                    || !self.state.covered_tables().is_empty()
+                {
+                    self.state.delete_selection_to_type();
+                }
             }
         }
         let index = self.input_block();

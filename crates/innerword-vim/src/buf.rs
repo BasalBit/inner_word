@@ -814,7 +814,11 @@ pub(crate) fn motion_pieces(doc: &Document, r: TextRange) -> Vec<(usize, Range<u
     let mut out = Vec::new();
     for b in s.block..=e.block {
         let from = if b == s.block { s.offset } else { 0 };
-        let to = if b == e.block { e.offset } else { len_of(doc, b) };
+        let to = if b == e.block {
+            e.offset
+        } else {
+            len_of(doc, b)
+        };
         if from >= to {
             continue;
         }

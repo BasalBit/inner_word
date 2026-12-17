@@ -606,7 +606,12 @@ mod tests {
             4.0,
         );
         at_least("ink on hover", theme.ink, theme.hover, 10.0);
-        at_least("ink on a table's header", theme.ink, theme.table_header, 10.0);
+        at_least(
+            "ink on a table's header",
+            theme.ink,
+            theme.table_header,
+            10.0,
+        );
         // Faint text carries information (counts, placeholders, page
         // numbers): readable, and still quieter than muted.
         for (surface_name, surface) in [

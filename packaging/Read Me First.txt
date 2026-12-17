@@ -224,6 +224,29 @@ kept version. If a picture's data is ever missing, its place in the text
 stays and says "Missing image"; nothing is dropped from the document.
 
 
+Tables
+------
+
+Insert > Table (also "Table" in the insert menu you get by typing "/", and
+"Insert table" in the command palette) puts a table of three columns and
+three rows into the text, with a header row. By default Tab and Shift-Tab go
+from cell to cell, Tab in the last cell adds a row, and Return starts a new
+line inside the cell. Format > Table, the right-click menu and the "Table"
+item at the bottom of the window (there while the caret is in a table) add
+and delete rows and columns, switch the header row on and off, make a column
+wider or narrower and delete the table; drag the line between two columns to
+change their widths. A table has up to 20 columns.
+
+On paper a row stays on one sheet when it fits, and the header row is
+repeated at the top of every sheet the table runs onto. A Word document
+holds a table as a Word table, Markdown as lines of cells between "|", and
+plain text as lines of cells separated by tabs. Agents read and write tables
+in that Markdown form.
+
+Once a document in your library holds a table, Inner Word 0.12 and earlier
+can no longer open the library.
+
+
 Fonts
 -----
 

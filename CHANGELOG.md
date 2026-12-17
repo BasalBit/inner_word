@@ -7,12 +7,71 @@ The Writer.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-17
+
+Tables in documents.
+
+### Added
+
+- Tables. A table is one block of the document, as wide as the text, with up to 20
+  columns (and up to 1,000 rows made in the app), a header row, and columns aligned left,
+  centre or right. Insert Table is in the palette, Insert > Table in the menu bar, the `/`
+  menu and the text's right-click menu (Insert > Table); it makes three columns and three
+  rows with the caret in the first cell.
+- In a table, `tab` and `shift-tab` go to the next and the previous cell (`tab` in the
+  last cell adds a row), `alt-up` and `alt-down` move rows, `cmd-enter` makes a paragraph
+  below the table, `enter` breaks the line inside a cell, and the alignment keys align the
+  columns. No key changed outside a table and no new default key was added: the five
+  commands whose keys do something else in a table say both in their names ("Indent or
+  next cell", "Outdent or previous cell", "Move block or rows up", "Move block or rows
+  down", "Page break or paragraph below table").
+- Fourteen commands for the table at the caret: Insert Row Above and Below, Insert Column
+  Left and Right, Delete Row, Delete Column, Delete Table, Header Row, Wider Column,
+  Narrower Column, Equal Column Widths, Select Table, and Paragraph Above and Below
+  Table. They are in Format > Table, the Table submenu of the right-click menu, the format
+  menu (`cmd-.`), the format bar over cells, the palette, and the menu of the status bar's
+  "Table, row 2 of 5", which is there while the caret is in a table.
+- Column widths: drag the border between two columns, or use Wider Column and Narrower
+  Column from the keyboard; Equal Column Widths goes back.
+- A selection across cells is a rectangle of cells: formatting, comments, copy and clearing
+  work cell by cell. Copied cells paste into other apps as tab-separated rows, and cells or
+  tab-separated text pasted into a cell fill the cells from there, the table growing to
+  take them. Deleting never changes a table's shape: a selection empties the cells it
+  covers, and Delete Table, or a selection that covers the whole table, removes it.
+- On paper a row is kept on one sheet when it fits, and the header row is repeated at the
+  top of every later sheet, in page view, in print and in the PDF export.
+- Exports: Markdown writes a GitHub table, DOCX a Word table with its column widths and
+  its header row repeated, plain text tab-separated rows, and a PDF the pages Print makes.
+- Spelling checks each cell, Vim mode moves through the lines of cells, a comment anchors
+  to the cells it covers, the version history shows a table as its rows, and the
+  assistant reads tables and can put an answer into cells.
+- Agents read and write tables as GitHub tables in Markdown. An `edit` stays inside one
+  cell: a text that runs across cells, or into or out of a table, is refused with exit
+  code 2, and `innerword find` marks such a place. A whole table given as Markdown changes
+  its shape; the column widths the writer set are kept while the number of columns stays.
+  The skill for agents explains tables, and the Agents panel offers to update an installed
+  skill.
+
 ### Changed
 
+- The library moves to a new format (schema 6) when a document of it first holds a table,
+  made in the app or by an agent. Inner Word 0.12 and earlier then refuse to open it; a
+  library without a table stays readable by 0.12.
+- The channel between the `innerword` tool and the open app is at version 5: the tool of
+  0.13 and an app of 0.12 or earlier (or the reverse) refuse each other's requests with
+  exit code 5 and change nothing. Update both together: the tool inside the app is always
+  the same version as the app, so an agent set up with the tool's path in the app keeps
+  working.
+- The list of keyboard shortcuts has 15 more rows, "In the text", and the shortcuts file 15
+  more entries.
 - The disk images are signed with the Developer ID of BasalBit GmbH and notarised by Apple,
   so macOS no longer blocks the first launch: it asks once whether to open an app
   downloaded from the internet. The two disk images of 0.12.1 on GitHub were replaced with
   signed ones on 2026-12-15 (the app inside is the same), with their SHA256SUMS.
+
+### Repository
+
+- The design of tables, with what was built, is in `docs/tables-design.md`.
 
 ## [0.12.1] - 2026-11-24
 
@@ -319,7 +378,8 @@ The first public release of Inner Word.
   comments, Vim mode, find and replace, the command palette, export to Markdown, DOCX and
   plain text, and an ad-hoc signed disk image.
 
-[Unreleased]: https://github.com/BasalBit/inner_word/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/BasalBit/inner_word/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/BasalBit/inner_word/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/BasalBit/inner_word/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/BasalBit/inner_word/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/BasalBit/inner_word/compare/v0.10.1...v0.11.0

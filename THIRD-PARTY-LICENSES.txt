@@ -1,5 +1,5 @@
 Third-party licenses of Inner Word
-Generated from Cargo.lock sha256 ca99c71438875d1bad4af6022e511c89a24984826505937f21c979800bad13cc
+Generated from Cargo.lock sha256 35ff020d54b4e65c2ec60517fb2cc3b123a8d3736831ac5aa6826262683ec61a
 by: scripts/bundle.sh --third-party-licenses (cargo about generate --locked --fail --workspace about.hbs, with about.toml)
 Do not edit by hand. scripts/bundle.sh refuses to bundle once Cargo.lock has changed.
 

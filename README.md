@@ -42,8 +42,8 @@ image instead, or follow "Read Me First.txt" on the old one to approve it once.
 ## What it does
 
 - **Rich text.** Headings, lists, to-do lists, quotes, code blocks, dividers, page breaks,
-  links, highlights, text colours and fonts. Markdown-style input rules, a format menu
-  (`cmd-.`), an insert menu (`/`) and a format bar over a mouse selection. No toolbar.
+  tables, links, highlights, text colours and fonts. Markdown-style input rules, a format
+  menu (`cmd-.`), an insert menu (`/`) and a format bar over a mouse selection. No toolbar.
 - **Two views.** A single column (flow view) and page view with real paper, margins and page
   numbers. A zoom that changes nothing in the document.
 - **A library.** Folders and documents, quick open, full-text search, a trash, version

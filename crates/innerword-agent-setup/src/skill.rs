@@ -512,9 +512,13 @@ mod tests {
             "the lines of `--new` become line breaks inside that cell and a tab a space, and the \
              cells beside it are never touched",
             "keep the rows and cells you leave as they are, with their colours and comments, while \
-             the table keeps its columns, their alignments and its header row (rows can come and \
-             go); a table whose columns, alignments or header row change is made anew, and \
+             the table keeps its columns and its header row (rows can come and go, and a column's \
+             alignment can change); a table whose columns or header row change is made anew, and \
              comments in it lose their place.",
+            "A header row with nothing in it reads `| <!-- header row --> |  |`: keep that mark and \
+             the row stays",
+            "cells quoted with `|` as the Markdown shows them are refused the same way",
+            "A row with more cells than the header line widens the table",
             "The widths the writer gave the columns are kept while the number of columns stays; \
              you cannot set them.",
             "across cells of a table)",

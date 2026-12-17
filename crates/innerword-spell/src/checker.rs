@@ -122,6 +122,14 @@ pub(crate) enum Tag {
     },
 }
 
+/// The result of checking one line of a table's text.
+#[derive(Clone)]
+pub(crate) struct CellResult {
+    /// The misspelled ranges, from the start of the line.
+    pub(crate) found: Vec<Range<usize>>,
+    pub(crate) tag: Option<Tag>,
+}
+
 /// A block whose check was interrupted by the end of a slice.
 pub(crate) struct Partial {
     pub(crate) block: BlockId,
@@ -130,6 +138,11 @@ pub(crate) struct Partial {
     pub(crate) at: usize,
     pub(crate) found: Vec<Range<usize>>,
     pub(crate) tag: Option<Tag>,
+    /// A table: the lines of this text that were asked about or taken
+    /// from the cache in the earlier slices, the next ones' `used` goes
+    /// on from here. Without them the block's cache would keep only the
+    /// lines of its last slice.
+    pub(crate) used: HashMap<String, CellResult>,
 }
 
 /// The result of the block the caret is typing in: one word is not shown
@@ -193,6 +206,10 @@ pub struct SpellChecker {
 
     // --- Languages, with automatic detection ---
     pub(crate) tags: HashMap<BlockId, Tag>,
+    /// What each line of a table's text (a cell, or a line of one) was last
+    /// found to hold, by the line's text: an edit in one cell asks the
+    /// service about that cell only. Forgotten with every result.
+    pub(crate) cells: HashMap<BlockId, HashMap<String, CellResult>>,
     /// How many blocks were identified as each language.
     pub(crate) detected: HashMap<Rc<str>, usize>,
     /// How many blocks the service marked words in without naming a
@@ -271,6 +288,7 @@ impl SpellChecker {
             selection_at_edit: None,
             last_view: None,
             tags: HashMap::new(),
+            cells: HashMap::new(),
             detected: HashMap::new(),
             unidentified: 0,
             fallback: None,

@@ -24,6 +24,7 @@ mod settings;
 mod shell;
 mod spelling;
 mod story;
+mod tables;
 mod units;
 mod versions;
 mod zoom;

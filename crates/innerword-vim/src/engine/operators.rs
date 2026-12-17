@@ -2,7 +2,9 @@
 
 use std::ops::Range;
 
-use innerword_core::{Block, BlockKind, Fragment, InlineAttrs, InlineStyle, Position, TextRange};
+use innerword_core::{
+    Block, BlockKind, Cell, Fragment, InlineAttrs, InlineStyle, Position, TextRange,
+};
 
 use crate::buf::{self, Lines};
 use crate::register::RegisterContent;
@@ -71,6 +73,216 @@ fn code_fragment(cx: &Cx, block: usize, range: Range<usize>) -> Fragment {
     ])
 }
 
+/// A fragment holding the hard lines `range` of one cell of the table
+/// `block`: one paragraph with their text and inline formatting, line
+/// breaks between the lines.
+fn cell_fragment(cx: &Cx, block: usize, range: Range<usize>) -> Fragment {
+    if range.is_empty() {
+        return Fragment::new(vec![Block::paragraph("")]);
+    }
+    cx.ed
+        .document()
+        .fragment(TextRange::in_block(block, range.start, range.end))
+}
+
+/// The rows `rows` of the table `block` as a table block of their own: its
+/// columns, alignments and (when the rows start with the first) header, with
+/// the cells' text and formatting.
+fn table_of_rows(cx: &Cx, block: usize, rows: Range<usize>, keep: &dyn Fn(Cell) -> bool) -> Block {
+    let blk = &cx.ed.document().blocks()[block];
+    let Some(table) = blk.as_table() else {
+        return blk.clone();
+    };
+    let table = table.clone().with_header(table.header() && rows.start == 0);
+    let grid: Vec<Vec<Block>> = rows
+        .map(|row| {
+            (0..table.columns())
+                .map(|column| {
+                    let cell = Cell::new(row, column);
+                    if keep(cell) {
+                        blk.cell_content(cell)
+                            .unwrap_or_else(|| Block::paragraph(""))
+                    } else {
+                        Block::paragraph("")
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    // (Whole rows keep every column, so the widths stay as they are, and the
+    // table's text size comes along, as in a copy of the same selection.)
+    Block::table_with_cells(table, grid).with_text_size(blk.text_size())
+}
+
+/// The register of a linewise range that touches a table, as a copy of the
+/// same selection would hold it (3.6): the rectangle of cells as a table, the
+/// whole blocks of a mixed range with the table's rows as a table of their
+/// own, in the document's order. Always whole blocks, never lines of a cell.
+fn table_lines_fragment(cx: &Cx, lines: &Lines) -> Fragment {
+    let doc = cx.ed.document();
+    match lines {
+        Lines::Cells {
+            block,
+            reading: Some((from, to)),
+            ..
+        } => {
+            // Cells in reading order over several rows: the rows as a
+            // table, with the cells that are not among them empty.
+            let keep = |c: Cell| *from <= c && c <= *to;
+            Fragment::new(vec![table_of_rows(cx, *block, from.row..to.row + 1, &keep)])
+        }
+        Lines::Cells { .. } => doc.fragment(TextRange::new(lines.start(doc), lines.end(doc))),
+        Lines::Mixed { blocks, tables } => {
+            let mut items: Vec<(usize, Option<&Range<usize>>)> =
+                blocks.clone().map(|b| (b, None)).collect();
+            items.extend(tables.iter().map(|(t, rows)| (*t, Some(rows))));
+            items.sort_by_key(|(b, _)| *b);
+            let blocks = items
+                .into_iter()
+                .map(|(b, rows)| match rows {
+                    Some(rows) => table_of_rows(cx, b, rows.clone(), &|_| true),
+                    None => doc.blocks()[b].clone(),
+                })
+                .collect();
+            Fragment::new(blocks)
+        }
+        _ => Fragment::default(),
+    }
+}
+
+/// The pieces `pieces` of cells of the table `block` (in reading order, each
+/// inside one cell) as a table of their own: the rows from the first
+/// piece's to the last's (in one row only the columns between them), each
+/// covered cell holding its piece with its formatting, the others empty.
+fn table_of_pieces(cx: &Cx, block: usize, pieces: &[Range<usize>]) -> Block {
+    let doc = cx.ed.document();
+    let blk = &doc.blocks()[block];
+    let (Some(table), Some(first), Some(last)) = (blk.as_table(), pieces.first(), pieces.last())
+    else {
+        return Block::paragraph("");
+    };
+    let cell_of = |p: &Range<usize>| blk.cell_at(p.start).map_or(Cell::new(0, 0), |(c, _)| c);
+    let (a, z) = (cell_of(first), cell_of(last));
+    let columns = if a.row == z.row {
+        a.column..z.column + 1
+    } else {
+        0..table.columns()
+    };
+    let content: Vec<(Cell, Block)> = pieces
+        .iter()
+        .map(|p| {
+            let piece = doc
+                .fragment(TextRange::in_block(block, p.start, p.end))
+                .blocks()
+                .first()
+                .cloned()
+                .unwrap_or_else(|| Block::paragraph(""));
+            (cell_of(p), piece)
+        })
+        .collect();
+    let grid: Vec<Vec<Block>> = (a.row..z.row + 1)
+        .map(|row| {
+            columns
+                .clone()
+                .map(|column| {
+                    content
+                        .iter()
+                        .find(|(c, _)| *c == Cell::new(row, column))
+                        .map_or_else(|| Block::paragraph(""), |(_, b)| b.clone())
+                })
+                .collect()
+        })
+        .collect();
+    let mut out = innerword_core::Table::new(columns.len(), table.header() && a.row == 0);
+    for (i, column) in columns.enumerate() {
+        out = out.with_align(i, table.align(column));
+    }
+    Block::table_with_cells(out, grid).with_text_size(blk.text_size())
+}
+
+/// The register of a characterwise range that crosses a cell edge (see
+/// [`Vim::delete_by_pieces`]): what it covers and nothing more. The covered
+/// pieces of a table's cells as a table of their own, the text of the other
+/// blocks at its ends, the blocks between them whole.
+fn pieces_fragment(cx: &Cx, r: TextRange) -> Fragment {
+    let doc = cx.ed.document();
+    let (s, e) = (doc.clamp_position(r.start), doc.clamp_position(r.end));
+    let mut blocks: Vec<Block> = Vec::new();
+    for b in s.block..=e.block {
+        let blk = &doc.blocks()[b];
+        let from = if b == s.block { s.offset } else { 0 };
+        let to = if b == e.block { e.offset } else { blk.len() };
+        if blk.kind().is_table() {
+            let pieces = blk.cell_pieces(from..to);
+            if !pieces.is_empty() {
+                blocks.push(table_of_pieces(cx, b, &pieces));
+            }
+        } else if b != s.block && b != e.block || (b == s.block && from == 0 && b != e.block) {
+            blocks.extend(doc.block_fragment(b..b + 1).blocks().iter().cloned());
+        } else if from < to {
+            blocks.extend(
+                doc.fragment(TextRange::in_block(b, from, to))
+                    .blocks()
+                    .iter()
+                    .cloned(),
+            );
+        } else if !blk.is_void() {
+            // An end with nothing of its block: the line break of a
+            // multi-line register.
+            blocks.push(Block::new(blk.kind().clone()));
+        }
+    }
+    Fragment::new(blocks)
+}
+
+/// Empties the cells of `lines` (a rectangle, or the covered rows of
+/// tables), last first, without a register, and returns where the first of
+/// them is once the whole blocks of a mixed range are gone: the caret of a
+/// delete and of a change.
+fn empty_table_lines(cx: &mut Cx, lines: &Lines) -> Position {
+    let doc = cx.ed.document();
+    let mut cells: Vec<(usize, Range<usize>)> = Vec::new();
+    let mut first = lines.start(doc);
+    match lines {
+        Lines::Cells {
+            block,
+            rect,
+            reading,
+        } => {
+            cells.extend(
+                buf::lines_cells(doc, *block, rect, reading)
+                    .into_iter()
+                    .map(|r| (*block, r)),
+            );
+        }
+        Lines::Mixed { tables, .. } => {
+            for (t, rows) in tables {
+                cells.extend(buf::row_cells(doc, *t, rows).into_iter().map(|r| (*t, r)));
+            }
+        }
+        _ => {}
+    }
+    cells.sort_by_key(|(b, r)| (*b, r.start));
+    for (b, r) in cells.iter().rev() {
+        if !r.is_empty() {
+            cx.ed.set_caret(Position::new(*b, r.start));
+            cx.ed.delete_range(TextRange::in_block(*b, r.start, r.end));
+        }
+    }
+    if let Lines::Mixed { blocks, .. } = lines
+        && !blocks.is_empty()
+    {
+        // The whole blocks go; what stood after them moves up.
+        delete_blocks(cx, blocks);
+        if first.block >= blocks.end {
+            first.block -= blocks.len();
+        } else if first.block >= blocks.start {
+            first = Position::new(blocks.start, 0);
+        }
+    }
+    cx.ed.document().clamp_position(first)
+}
+
 /// The pieces of `range` that one block selection each can cover exactly.
 ///
 /// A selection that ends at offset 0 of a block does not touch that block,
@@ -94,6 +306,178 @@ pub(crate) fn delete_blocks(cx: &mut Cx, range: &Range<usize>) {
     for piece in selectable_pieces(cx, range) {
         cx.ed.select_blocks(piece);
         cx.ed.delete_blocks();
+    }
+}
+
+/// The lines of a register of cell lines (one paragraph with line breaks)
+/// as a paragraph each, with their formatting: what they are outside a
+/// table.
+fn paragraphs_of_lines(fragment: &Fragment) -> Fragment {
+    let mut out: Vec<Block> = Vec::new();
+    for block in fragment.blocks() {
+        let mut line = Block::new(BlockKind::Paragraph);
+        for (_, text, attrs) in block.text_spans() {
+            let mut parts = text.split('\n');
+            if let Some(first) = parts.next() {
+                line = line.with_span(first, attrs.clone());
+            }
+            for part in parts {
+                out.push(std::mem::replace(
+                    &mut line,
+                    Block::new(BlockKind::Paragraph),
+                ));
+                line = line.with_span(part, attrs.clone());
+            }
+        }
+        out.push(line);
+    }
+    Fragment::new(out)
+}
+
+/// A register's lines as Insert mode's `ctrl-r` types them into a cell: one
+/// paragraph, its blocks joined by line breaks (a table's cells by spaces,
+/// a picture or a divider an empty line), formatting kept, and never a tab,
+/// which a paste into a table would read as cells to fill (3.6) and so
+/// write over the cells beside the caret.
+pub(crate) fn lines_for_a_cell(fragment: &Fragment) -> Fragment {
+    let mut line = Block::new(BlockKind::Paragraph);
+    for (i, block) in fragment.blocks().iter().enumerate() {
+        if i > 0 {
+            line = line.with_span("\n", InlineAttrs::default());
+        }
+        let flat = block.as_flat_paragraph();
+        for (_, text, attrs) in flat.text_spans() {
+            line = line.with_span(&text.replace('\t', " "), attrs.clone());
+        }
+    }
+    Fragment::new(vec![line])
+}
+
+/// Removes the hard lines `start..end` of one cell of the table `block`
+/// with one line break, as in a code block; a cell's only lines are
+/// emptied: a separator never goes. Returns the start of the line that
+/// takes their place.
+fn remove_cell_lines(cx: &mut Cx, block: usize, start: usize, end: usize) -> Position {
+    let bytes = buf::text_of(cx.ed.document(), block).as_bytes();
+    let next = bytes.get(end) == Some(&b'\n');
+    let previous = start > 0 && bytes[start - 1] == b'\n';
+    let (rs, re) = match (next, previous) {
+        (true, _) => (start, end + 1),
+        (false, true) => (start - 1, end),
+        (false, false) => (start, end),
+    };
+    cx.ed.set_caret(Position::new(block, start));
+    if rs < re {
+        cx.ed.delete_range(TextRange::in_block(block, rs, re));
+    }
+    let doc = cx.ed.document();
+    let at = if previous && !next {
+        Position::new(block, buf::line_start(doc, Position::new(block, start - 1)))
+    } else {
+        Position::new(block, start)
+    };
+    doc.clamp_position(at)
+}
+
+/// Deletes the characterwise range `r` of a Visual selection (a range that
+/// does not go by pieces, `Vim::by_pieces`) and returns where the caret
+/// goes.
+///
+/// **A Visual selection selects characters**, so an end of it on a table's
+/// first character (the range's start at the table's offset 0) or on its
+/// last (the range's end at the table's length), the other end being in
+/// another block, is inside the table: the table keeps its shape and the
+/// rows the selection covers are emptied, as for an end anywhere else in it
+/// (3.5), and the caret goes to the first emptied cell when the selection
+/// starts there. The editor reads such a range otherwise (an end at offset
+/// 0 is before the table and one at its length after it, so the table
+/// would go whole: what Select All and a selection made with the pointer
+/// mean); that reading stays the editor's.
+fn delete_visual_chars(cx: &mut Cx, r: TextRange) -> Position {
+    let doc = cx.ed.document();
+    let (s, e) = (doc.clamp_position(r.start), doc.clamp_position(r.end));
+    let apart = s.block != e.block;
+    let start_inside = apart && buf::is_table(doc, s.block) && s.offset == 0;
+    let end_inside = apart && buf::is_table(doc, e.block) && e.offset >= buf::len_of(doc, e.block);
+    if !start_inside && !end_inside {
+        cx.ed.set_caret(s);
+        cx.ed.delete_range(r);
+        return cx.ed.selection().head;
+    }
+    // The last end first, so that the positions before it hold. A table
+    // whose every row is covered has every cell emptied: the rectangle
+    // from its first cell to its last.
+    let empty_cells = |cx: &mut Cx, block: usize| {
+        let len = buf::len_of(cx.ed.document(), block);
+        cx.ed.set_caret(Position::new(block, 0));
+        cx.ed.delete_range(TextRange::in_block(block, 0, len));
+    };
+    let mut end = e;
+    if end_inside {
+        empty_cells(cx, e.block);
+        // The rest of the range ends before the table.
+        end = Position::new(e.block, 0);
+    }
+    let mut start = s;
+    if start_inside {
+        empty_cells(cx, s.block);
+        // The rest of the range starts after the table.
+        start = Position::new(s.block + 1, 0);
+    }
+    let mut caret = s;
+    if start < end {
+        cx.ed.set_caret(start);
+        cx.ed.delete_range(TextRange::new(start, end));
+        caret = cx.ed.selection().head;
+    }
+    if start_inside {
+        caret = Position::new(s.block, 0);
+    }
+    let caret = cx.ed.document().clamp_position(caret);
+    cx.ed.set_caret(caret);
+    caret
+}
+
+/// Whether a characterwise put of `content` at `at` goes into a table as
+/// cells: a register of one table (pieces of several cells, or a rectangle)
+/// with the caret in a cell.
+fn puts_cells(cx: &Cx, content: &RegisterContent, at: Position) -> bool {
+    let blocks = content.fragment.blocks();
+    !content.linewise
+        && blocks.len() == 1
+        && blocks[0].is_table()
+        && buf::is_table(cx.ed.document(), at.block)
+}
+
+/// Where `p` is in its cell of a table: the cell and the offset in it, which
+/// still name the place once a put has grown the table (its byte offsets
+/// move with every separator added before them).
+fn place_in_cell(cx: &Cx, p: Position) -> Option<(Cell, usize)> {
+    let b = &cx.ed.document().blocks()[p.block];
+    b.cell_at(p.offset).map(|(c, r)| (c, p.offset - r.start))
+}
+
+/// The position of a place `place_in_cell` gave, in the table as it is now.
+fn at_place(cx: &Cx, block: usize, place: Option<(Cell, usize)>, or: Position) -> Position {
+    let doc = cx.ed.document();
+    place
+        .and_then(|(cell, offset)| {
+            doc.blocks()[block]
+                .cell_range(cell)
+                .map(|r| Position::new(block, (r.start + offset).min(r.end)))
+        })
+        .unwrap_or(or)
+}
+
+/// A register as it goes in outside a table: lines of a cell as a paragraph
+/// each (3.10), any other register as it is.
+pub(crate) fn outside_a_table(content: &RegisterContent) -> std::borrow::Cow<'_, RegisterContent> {
+    if content.cell_lines {
+        std::borrow::Cow::Owned(RegisterContent::linewise(paragraphs_of_lines(
+            &content.fragment,
+        )))
+    } else {
+        std::borrow::Cow::Borrowed(content)
     }
 }
 
@@ -129,6 +513,9 @@ impl Vim {
     fn target_content(&self, cx: &Cx, target: &Target) -> RegisterContent {
         let doc = cx.ed.document();
         match target {
+            Target::Chars(r) if self.by_pieces(cx, *r) => {
+                RegisterContent::charwise(pieces_fragment(cx, *r))
+            }
             Target::Chars(r) => RegisterContent::charwise(doc.fragment(*r)),
             Target::Lines(Lines::Blocks(r)) => {
                 RegisterContent::linewise(doc.block_fragment(r.clone()))
@@ -136,7 +523,97 @@ impl Vim {
             Target::Lines(Lines::Code { block, start, end }) => {
                 RegisterContent::linewise(code_fragment(cx, *block, *start..*end))
             }
+            Target::Lines(Lines::Cell { block, start, end }) => {
+                RegisterContent::cell_lines(cell_fragment(cx, *block, *start..*end))
+            }
+            Target::Lines(l @ (Lines::Cells { .. } | Lines::Mixed { .. })) => {
+                RegisterContent::linewise(table_lines_fragment(cx, l))
+            }
         }
+    }
+
+    /// Whether the characterwise range `r` an operator acts on goes by the
+    /// pieces of the cells it covers: a range of a motion or of a text
+    /// object (not of a Visual selection, which is 3.5's rectangle of whole
+    /// cells) that crosses a cell edge. See [`Vim::delete_by_pieces`].
+    pub(crate) fn by_pieces(&self, cx: &Cx, r: TextRange) -> bool {
+        self.visual_repeat.is_none() && buf::crosses_a_cell_edge(cx.ed.document(), r)
+    }
+
+    /// Deletes the characterwise range `r` of a motion or a text object
+    /// that crosses a cell edge, and returns where the caret goes.
+    ///
+    /// **The rule: a cell edge is to a characterwise operator what the end
+    /// of a line is in Vim, except that it is never joined.** The operator
+    /// takes the text the motion spans and nothing else: in each cell the
+    /// covered piece (`Block::cell_pieces`), never the text of a cell before
+    /// the motion's start or after its end, never a separator, so the table
+    /// keeps its shape and every cell stays where it is (3.4). `de` on a
+    /// cell's last character deletes that character and the first word of
+    /// the next cell, as `de` at the end of a line in Vim deletes into the
+    /// next line; the two cells are not joined. Outside the table the range
+    /// deletes as text does and is never merged into the table: the text
+    /// after the start in the block where it starts (that block whole,
+    /// with its line break, when the range starts at its beginning), the
+    /// blocks between whole, the text before the end in the block where it
+    /// ends. A case change and `r` go over the same pieces
+    /// ([`buf::motion_pieces`]); a yank and the register of a delete hold
+    /// them ([`pieces_fragment`]). Everything is one undo step (one
+    /// command). A Visual selection is not a motion: it is the rectangle it
+    /// shows, and deletes through the editor (3.5).
+    ///
+    /// **A put of such a register adds text and never removes any** (`p`,
+    /// `P`, `gp`, a count, a put over a Visual selection, Insert mode's
+    /// `ctrl-r`: [`EditorState::paste_inserting`]). In a cell its first
+    /// piece goes in at the caret (`p` after the caret's character, `P`
+    /// before it), and every later piece at **the start** of the cell it
+    /// maps to, counted from the caret's cell by the register's own grid,
+    /// before what that cell holds; the table grows by rows and columns to
+    /// take them (past its limits, or left of its first column, the pieces
+    /// that come to one cell are joined with a space: nothing is dropped).
+    /// That is Vim's put of a characterwise register of several lines: the
+    /// first line joins the line at the caret, each later one begins a line,
+    /// and the rest of the caret's line follows the last. A cell is never
+    /// split or joined, so the rest of the caret's cell stays in it and each
+    /// later cell's own text follows what goes into it. So `dep` puts back
+    /// exactly what `de` took, every piece in the cell it came from (also
+    /// over rows: `d2e` then `P`). A register of a rectangle of whole cells
+    /// (a Visual yank) goes in the same way; a put over a Visual selection
+    /// first empties the selection, as Vim replaces it, and then goes in
+    /// from its first cell, the cells outside it keeping their text. A put
+    /// outside a table is a paste as before.
+    ///
+    /// [`EditorState::paste_inserting`]: innerword_core::EditorState::paste_inserting
+    fn delete_by_pieces(&mut self, cx: &mut Cx, r: TextRange) -> Position {
+        let doc = cx.ed.document();
+        let (s, e) = (doc.clamp_position(r.start), doc.clamp_position(r.end));
+        let pieces = buf::motion_pieces(doc, TextRange::new(s, e));
+        // The block where the range starts goes whole when the range takes
+        // all of it and its line break (it starts at its beginning and goes
+        // on into another block), unless it is a table.
+        let first_whole = s.block < e.block && s.offset == 0 && !buf::is_table(doc, s.block);
+        let whole = if first_whole { s.block } else { s.block + 1 }..e.block.max(s.block + 1);
+        // Last first, so every position before an edit still holds: the
+        // pieces of the end block, the whole blocks, then the start block.
+        for (b, p) in pieces.iter().rev().filter(|(b, _)| *b >= whole.end) {
+            cx.ed.set_caret(Position::new(*b, p.start));
+            cx.ed.delete_range(TextRange::in_block(*b, p.start, p.end));
+        }
+        if !whole.is_empty() {
+            delete_blocks(cx, &whole);
+        }
+        for (b, p) in pieces.iter().rev().filter(|(b, _)| *b < whole.start) {
+            cx.ed.set_caret(Position::new(*b, p.start));
+            cx.ed.delete_range(TextRange::in_block(*b, p.start, p.end));
+        }
+        let at = if first_whole {
+            Position::new(s.block, 0)
+        } else {
+            s
+        };
+        let at = cx.ed.document().clamp_position(at);
+        cx.ed.set_caret(at);
+        at
     }
 
     fn set_change_marks(&mut self, cx: &Cx, start: Position, end: Position) {
@@ -256,13 +733,7 @@ impl Vim {
                     .unwrap_or(r.start);
                 (r.start, last)
             }
-            Target::Lines(Lines::Blocks(r)) => (
-                Position::new(r.start, 0),
-                Position::new(r.end - 1, buf::len_of(doc, r.end - 1)),
-            ),
-            Target::Lines(Lines::Code { block, start, end }) => {
-                (Position::new(*block, *start), Position::new(*block, *end))
-            }
+            Target::Lines(l) => (l.start(doc), l.end(doc)),
         }
     }
 
@@ -279,13 +750,15 @@ impl Vim {
                 let doc = cx.ed.document();
                 let small = self.visual_big
                     || (r.start.block == r.end.block
-                        && !buf::text_of(doc, r.start.block)[r.start.offset..r.end.offset]
-                            .contains('\n'));
+                        && !buf::has_line_edge(
+                            &buf::text_of(doc, r.start.block)[r.start.offset..r.end.offset],
+                        ));
                 self.registers
                     .delete(info.register, content, small, info.big, cx.host);
-                cx.ed.set_caret(r.start);
-                cx.ed.delete_range(*r);
-                cx.ed.selection().head
+                if self.by_pieces(cx, *r) {
+                    return self.delete_by_pieces(cx, *r);
+                }
+                delete_visual_chars(cx, *r)
             }
             Target::Lines(Lines::Blocks(range)) => {
                 // (Visual backspace fills `-` as well as register 1.)
@@ -319,6 +792,21 @@ impl Vim {
                 let at = Position::new(*block, (*start).min(buf::len_of(doc, *block)));
                 Position::new(*block, buf::line_start(doc, at))
             }
+            Target::Lines(Lines::Cell { block, start, end }) => {
+                self.registers
+                    .delete(info.register, content, false, false, cx.host);
+                remove_cell_lines(cx, *block, *start, *end)
+            }
+            Target::Lines(l @ (Lines::Cells { .. } | Lines::Mixed { .. })) => {
+                self.registers.delete(
+                    info.register,
+                    content,
+                    self.visual_big,
+                    self.visual_big,
+                    cx.host,
+                );
+                empty_table_lines(cx, l)
+            }
         }
     }
 
@@ -331,7 +819,7 @@ impl Vim {
         // character, as typing over a selection does in the editor.
         let first = match target {
             Target::Chars(r) => r.start,
-            Target::Lines(l) => l.start(),
+            Target::Lines(l) => l.start(cx.ed.document()),
         };
         let carry = {
             let block = &cx.ed.document().blocks()[first.block];
@@ -353,7 +841,22 @@ impl Vim {
                     self.registers
                         .delete(info.register, content, true, false, cx.host);
                 }
-                let p = self.delete_target(cx, target, info);
+                // Text typed over a Visual selection that starts outside a
+                // table never goes into a cell, as typing over a selection
+                // in the editor (`EditorState::delete_selection_to_type`):
+                // where the deletion leaves the caret in a table, an empty
+                // line stays above it for the text. (A motion is no
+                // selection: over pieces of cells `c` is a line's change.)
+                let doc = cx.ed.document();
+                let from_outside = !self.by_pieces(cx, *r)
+                    && r.start.block != r.end.block
+                    && !buf::is_table(doc, r.start.block);
+                let mut p = self.delete_target(cx, target, info);
+                if from_outside && buf::is_table(cx.ed.document(), p.block) {
+                    let line = Fragment::new(vec![Block::new(BlockKind::Paragraph)]);
+                    cx.ed.insert_blocks_at(p.block, &line);
+                    p = Position::new(p.block, 0);
+                }
                 cx.ed.set_caret(p);
             }
             Target::Lines(Lines::Blocks(range)) => {
@@ -383,6 +886,22 @@ impl Vim {
                     }
                     cx.ed.set_caret(Position::new(first, 0));
                 }
+            }
+            Target::Lines(Lines::Cell { block, start, end }) => {
+                let content = self.target_content(cx, target);
+                self.registers
+                    .delete(info.register, content, false, false, cx.host);
+                cx.ed.set_caret(Position::new(*block, *start));
+                cx.ed
+                    .replace_range(TextRange::in_block(*block, *start, *end), "");
+                cx.ed.set_caret(Position::new(*block, *start));
+            }
+            Target::Lines(l @ (Lines::Cells { .. } | Lines::Mixed { .. })) => {
+                let content = self.target_content(cx, target);
+                self.registers
+                    .delete(info.register, content, false, false, cx.host);
+                let at = empty_table_lines(cx, l);
+                cx.ed.set_caret(at);
             }
             Target::Lines(Lines::Code { block, start, end }) => {
                 let content = self.target_content(cx, target);
@@ -429,8 +948,59 @@ impl Vim {
         }
     }
 
+    /// `>` and `<` on the hard lines `start..end` of a code block or of a
+    /// cell: leading spaces, line by line (an empty line stays empty).
+    fn shift_text_lines(
+        &mut self,
+        cx: &mut Cx,
+        block: usize,
+        start: usize,
+        end: usize,
+        right: bool,
+        times: usize,
+    ) {
+        let width = self.options.shift_width.max(1) * times;
+        let text = buf::text_of(cx.ed.document(), block).to_string();
+        // Line starts, last first, so earlier offsets stay valid.
+        let mut starts: Vec<usize> = vec![start];
+        starts.extend(
+            text[start..end]
+                .match_indices('\n')
+                .map(|(i, _)| start + i + 1),
+        );
+        cx.ed.set_caret(Position::new(block, start));
+        for ls in starts.into_iter().rev() {
+            let le = innerword_core::text::line_end(&text, ls);
+            if right {
+                if le > ls {
+                    let pad = " ".repeat(width);
+                    cx.ed
+                        .replace_range(TextRange::in_block(block, ls, ls), &pad);
+                }
+            } else {
+                let mut remove = 0;
+                let mut cols = 0;
+                for c in text[ls..le].chars() {
+                    if cols >= width {
+                        break;
+                    }
+                    match c {
+                        ' ' => cols += 1,
+                        '\t' => cols += self.options.shift_width.max(1),
+                        _ => break,
+                    }
+                    remove += c.len_utf8();
+                }
+                if remove > 0 {
+                    cx.ed
+                        .delete_range(TextRange::in_block(block, ls, ls + remove));
+                }
+            }
+        }
+    }
+
     /// `>` and `<`: block indent for blocks, leading spaces for the lines
-    /// of a code block.
+    /// of a code block or of a cell.
     pub(crate) fn shift_lines(&mut self, cx: &mut Cx, lines: &Lines, right: bool, times: usize) {
         let times = times.clamp(1, 64);
         let caret;
@@ -460,51 +1030,64 @@ impl Vim {
                     ));
                 }
             }
-            Lines::Code { block, start, end } => {
-                let width = self.options.shift_width.max(1) * times;
-                let text = buf::text_of(cx.ed.document(), *block).to_string();
-                // Line starts, last first, so earlier offsets stay valid.
-                let mut starts: Vec<usize> = vec![*start];
-                starts.extend(
-                    text[*start..*end]
-                        .match_indices('\n')
-                        .map(|(i, _)| *start + i + 1),
-                );
-                cx.ed.set_caret(Position::new(*block, *start));
-                for ls in starts.into_iter().rev() {
-                    let le = text[ls..].find('\n').map_or(text.len(), |i| ls + i);
-                    if right {
-                        if le > ls {
-                            let pad = " ".repeat(width);
-                            cx.ed
-                                .replace_range(TextRange::in_block(*block, ls, ls), &pad);
-                        }
-                    } else {
-                        let mut remove = 0;
-                        let mut cols = 0;
-                        for c in text[ls..le].chars() {
-                            if cols >= width {
-                                break;
-                            }
-                            match c {
-                                ' ' => cols += 1,
-                                '\t' => cols += self.options.shift_width.max(1),
-                                _ => break,
-                            }
-                            remove += c.len_utf8();
-                        }
-                        if remove > 0 {
-                            cx.ed
-                                .delete_range(TextRange::in_block(*block, ls, ls + remove));
-                        }
-                    }
-                }
+            Lines::Code { block, start, end } | Lines::Cell { block, start, end } => {
+                self.shift_text_lines(cx, *block, *start, *end, right, times);
                 let doc = cx.ed.document();
                 let o = buf::first_non_blank(doc, *block, *start);
                 caret = Position::new(
                     *block,
                     o.min(buf::line_end(doc, Position::new(*block, *start))),
                 );
+            }
+            Lines::Cells { .. } | Lines::Mixed { .. } => {
+                let doc = cx.ed.document();
+                let first = lines.start(doc);
+                // The whole blocks of a mixed range indent as blocks, the
+                // cells' lines get their leading spaces, cell by cell.
+                if let Lines::Mixed { blocks, .. } = lines {
+                    for piece in selectable_pieces(cx, blocks) {
+                        if piece.is_empty() {
+                            continue;
+                        }
+                        cx.ed.select_blocks(piece);
+                        for _ in 0..times {
+                            if right {
+                                cx.ed.indent();
+                            } else {
+                                cx.ed.outdent();
+                            }
+                        }
+                    }
+                }
+                let doc = cx.ed.document();
+                let mut cells: Vec<(usize, Range<usize>)> = Vec::new();
+                match lines {
+                    Lines::Cells {
+                        block,
+                        rect,
+                        reading,
+                    } => cells.extend(
+                        buf::lines_cells(doc, *block, rect, reading)
+                            .into_iter()
+                            .map(|r| (*block, r)),
+                    ),
+                    Lines::Mixed { tables, .. } => {
+                        for (t, rows) in tables {
+                            cells
+                                .extend(buf::row_cells(doc, *t, rows).into_iter().map(|r| (*t, r)));
+                        }
+                    }
+                    _ => {}
+                }
+                // (The rows' own blocks are the tables the whole blocks'
+                // indent above does not reach.)
+                cells.sort_by_key(|(b, r)| (*b, r.start));
+                for (b, r) in cells.into_iter().rev() {
+                    self.shift_text_lines(cx, b, r.start, r.end, right, times);
+                }
+                let doc = cx.ed.document();
+                let first = doc.clamp_position(first);
+                caret = buf::unit_first_non_blank(doc, buf::unit_at(doc, first));
             }
         }
         self.set_normal_caret(cx, caret);
@@ -513,43 +1096,18 @@ impl Vim {
     }
 
     /// Changes the case of the text in `target`, keeping the formatting of
-    /// every character.
+    /// every character. A table's cells go one at a time (a case change can
+    /// change the length: `ß` becomes `SS` in its own cell and never moves
+    /// text between cells).
     fn case_target(&mut self, cx: &mut Cx, target: &Target, mode: CaseMode) {
         let doc = cx.ed.document();
-        let mut parts: Vec<(usize, Range<usize>)> = Vec::new();
-        match target {
-            Target::Chars(r) => {
-                for b in r.start.block..=r.end.block {
-                    let from = if b == r.start.block {
-                        r.start.offset
-                    } else {
-                        0
-                    };
-                    let to = if b == r.end.block {
-                        r.end.offset
-                    } else {
-                        buf::len_of(doc, b)
-                    };
-                    if from < to {
-                        parts.push((b, from..to));
-                    }
-                }
-            }
-            Target::Lines(Lines::Blocks(range)) => {
-                for b in range.clone() {
-                    let len = buf::len_of(doc, b);
-                    if len > 0 {
-                        parts.push((b, 0..len));
-                    }
-                }
-            }
-            Target::Lines(Lines::Code { block, start, end }) => {
-                if start < end {
-                    parts.push((*block, *start..*end));
-                }
-            }
-        }
-        for (b, range) in parts {
+        let parts = match target {
+            Target::Chars(r) if self.by_pieces(cx, *r) => buf::motion_pieces(doc, *r),
+            Target::Chars(r) => buf::range_pieces(doc, *r),
+            Target::Lines(l) => buf::lines_pieces(doc, l),
+        };
+        // Last first: a change of length moves only what follows it.
+        for (b, range) in parts.into_iter().rev() {
             self.recase(cx, b, range, mode);
         }
     }
@@ -630,7 +1188,9 @@ impl Vim {
             }
             None => {
                 cx.ed.delete_range(range);
-                cx.ed.insert_paragraph_break();
+                // (In a cell a line break of the cell, also at the start of
+                // a table that opens the document.)
+                Self::break_line(cx);
                 let p = cx.ed.selection().head;
                 self.set_normal_caret(cx, p);
             }
@@ -642,33 +1202,13 @@ impl Vim {
     /// Visual `r{char}`: replaces every selected character.
     pub(crate) fn replace_in_target(&mut self, cx: &mut Cx, target: &Target, ch: char) {
         let doc = cx.ed.document();
-        let mut parts: Vec<(usize, Range<usize>)> = Vec::new();
-        match target {
-            Target::Chars(r) => {
-                for b in r.start.block..=r.end.block {
-                    let from = if b == r.start.block {
-                        r.start.offset
-                    } else {
-                        0
-                    };
-                    let to = if b == r.end.block {
-                        r.end.offset
-                    } else {
-                        buf::len_of(doc, b)
-                    };
-                    if from < to {
-                        parts.push((b, from..to));
-                    }
-                }
-            }
-            Target::Lines(Lines::Blocks(range)) => {
-                for b in range.clone() {
-                    parts.push((b, 0..buf::len_of(doc, b)));
-                }
-            }
-            Target::Lines(Lines::Code { block, start, end }) => parts.push((*block, *start..*end)),
-        }
-        for (b, range) in parts {
+        let parts = match target {
+            Target::Chars(r) if self.by_pieces(cx, *r) => buf::motion_pieces(doc, *r),
+            Target::Chars(r) => buf::range_pieces(doc, *r),
+            Target::Lines(l) => buf::lines_pieces(doc, l),
+        };
+        // Last first: a change of length moves only what follows it.
+        for (b, range) in parts.into_iter().rev() {
             let old = cx.ed.document().blocks()[b].text()[range.clone()].to_string();
             // One replacement character per grapheme; line breaks stay.
             let mut new = String::with_capacity(old.len());
@@ -735,17 +1275,27 @@ impl Vim {
                 let t = blk.text();
                 let le = buf::line_end(doc, caret);
                 // Where the line break is, and what follows it.
-                let (brk, next_start, next_block) = if blk.kind().is_code() && le < t.len() {
-                    (Position::new(b, le), le + 1, b)
-                } else if b + 1 < doc.block_count() {
-                    (Position::new(b, t.len()), 0, b + 1)
-                } else {
-                    break;
-                };
+                let own_lines = blk.kind().is_code() || blk.kind().is_table();
+                let (brk, next_start, next_block) =
+                    if own_lines && t.as_bytes().get(le) == Some(&b'\n') {
+                        (Position::new(b, le), le + 1, b)
+                    } else if blk.kind().is_table() {
+                        // A cell's last line: there is no line after it to join
+                        // (the cells are not lines of one paragraph).
+                        break;
+                    } else if b + 1 < doc.block_count() {
+                        (Position::new(b, t.len()), 0, b + 1)
+                    } else {
+                        break;
+                    };
                 let next = &doc.blocks()[next_block];
-                if next_block != b && (next.kind().is_image() || blk.kind().is_image()) {
-                    // An image is never joined away: what was joined so
-                    // far stays, and the rest of the count is dropped.
+                if next_block != b
+                    && (next.kind().is_image() || blk.kind().is_image() || next.kind().is_table())
+                {
+                    // An image is never joined away, and neither is a
+                    // table's first cell joined to the line above it: what
+                    // was joined so far stays, and the rest of the count is
+                    // dropped.
                     break;
                 }
                 if next_block != b && next.is_void() {
@@ -756,9 +1306,9 @@ impl Vim {
                     Step::DropBlock(b, Position::new(b, 0))
                 } else {
                     let nt = next.text();
-                    let next_le = nt[next_start..]
-                        .find('\n')
-                        .map_or(nt.len(), |i| next_start + i);
+                    // (Where the next line ends: never past a separator into
+                    // the next cell.)
+                    let next_le = innerword_core::text::line_end(nt, next_start);
                     let ws: usize = nt[next_start..next_le]
                         .chars()
                         .take_while(|c| c.is_whitespace())
@@ -794,7 +1344,19 @@ impl Vim {
                     caret = at;
                 }
                 Step::Replace(range, sep, at) => {
-                    cx.ed.replace_range(range, sep);
+                    if buf::is_table(cx.ed.document(), range.start.block) {
+                        // In a table a replacement that has the characters
+                        // of the old text keeps a line break facing a space
+                        // (the flat text of a case change shows one as the
+                        // other), so the break is deleted and the
+                        // separator inserted.
+                        cx.ed.replace_range(range, "");
+                        if !sep.is_empty() {
+                            cx.ed.replace_range(TextRange::new(at, at), sep);
+                        }
+                    } else {
+                        cx.ed.replace_range(range, sep);
+                    }
                     caret = at;
                 }
             }
@@ -873,6 +1435,71 @@ impl Vim {
             && cx.ed.document().blocks()[at.block].kind().is_code()
     }
 
+    /// `p`, `P`, `gp`, `gP` of lines of a cell, with the caret in a cell:
+    /// they go in as lines of the cell below (above) the current line, the
+    /// text with its formatting.
+    pub(crate) fn put_cell_lines(
+        &mut self,
+        cx: &mut Cx,
+        content: &RegisterContent,
+        origin: Position,
+        before: bool,
+        count: usize,
+        caret_after: bool,
+    ) {
+        let doc = cx.ed.document();
+        let block = origin.block;
+        let at = if before {
+            buf::line_start(doc, origin)
+        } else {
+            buf::line_end(doc, origin)
+        };
+        let first_line = if before { at } else { at + 1 };
+        let breaks = |cx: &mut Cx, at: usize| {
+            cx.ed
+                .replace_range(TextRange::in_block(block, at, at), "\n");
+        };
+        cx.ed.set_caret(Position::new(block, at));
+        for _ in 0..count {
+            if before {
+                // The lines, then the break that ends them: the old line
+                // stays where it was, after the new ones.
+                cx.ed.paste_inserting(&content.fragment);
+                let here = cx.ed.selection().head.offset;
+                breaks(cx, here);
+                cx.ed.set_caret(Position::new(block, here + 1));
+            } else {
+                let here = cx.ed.selection().head.offset;
+                breaks(cx, here);
+                cx.ed.set_caret(Position::new(block, here + 1));
+                cx.ed.paste_inserting(&content.fragment);
+            }
+        }
+        let doc = cx.ed.document();
+        // The put lines end where the paste left the caret (above: before
+        // the break that follows them).
+        let end = cx.ed.selection().head.offset - usize::from(before);
+        let end = end.min(buf::len_of(doc, block));
+        let caret = if caret_after {
+            // The line after the new ones; at the end of the cell the last
+            // line's last character, as at the end of the document.
+            let next = before || buf::text_of(doc, block).as_bytes().get(end) == Some(&b'\n');
+            Position::new(block, end + usize::from(next))
+        } else {
+            let first = Position::new(block, first_line);
+            let le = buf::line_end(doc, first);
+            Position::new(block, buf::first_non_blank(doc, block, first_line).min(le))
+        };
+        self.set_mark(cx, '[', Position::new(block, first_line));
+        self.set_mark(
+            cx,
+            ']',
+            Position::new(block, end.saturating_sub(1).max(first_line)),
+        );
+        self.set_mark(cx, '.', Position::new(block, first_line));
+        self.set_normal_caret(cx, caret);
+    }
+
     /// `p`, `P`, `gp`, `gP` in Normal mode.
     pub(crate) fn put(
         &mut self,
@@ -885,6 +1512,16 @@ impl Vim {
         let origin = cx.ed.selection().head;
         let count = count.clamp(1, MAX_REPEAT);
         cx.ed.set_caret(origin);
+        if content.cell_lines {
+            if buf::is_table(cx.ed.document(), origin.block) {
+                self.put_cell_lines(cx, content, origin, before, count, caret_after);
+                return;
+            }
+            // Outside a table the lines are whole blocks, a paragraph each.
+            let paragraphs = RegisterContent::linewise(paragraphs_of_lines(&content.fragment));
+            self.put(cx, &paragraphs, before, count, caret_after);
+            return;
+        }
         if content.linewise {
             if Self::puts_code_lines(cx, content, origin) {
                 let doc = cx.ed.document();
@@ -955,11 +1592,18 @@ impl Vim {
             buf::cell_end(doc, origin)
         };
         cx.ed.set_caret(at);
+        // Cells put into a table insert, every piece before the text of
+        // the cell it comes to (see `delete_by_pieces`): a put never
+        // removes text.
+        let into_cells = puts_cells(cx, content, at);
+        let place = place_in_cell(cx, at).filter(|_| into_cells);
         for _ in 0..count {
-            cx.ed.paste(&content.fragment);
+            cx.ed.paste_inserting(&content.fragment);
         }
+        let at = at_place(cx, at.block, place, at);
         let end = cx.ed.selection().head;
-        let multi = content.fragment.blocks().len() > 1;
+        // Pieces of several cells are several lines to Vim.
+        let multi = content.fragment.blocks().len() > 1 || into_cells;
         let doc = cx.ed.document();
         let caret = if caret_after {
             end
@@ -979,6 +1623,28 @@ impl Vim {
         self.set_normal_caret(cx, caret);
     }
 
+    /// Puts the whole blocks of `content` `count` times at block `index`
+    /// (beside a table, where they never go into a cell), the caret on the
+    /// first non-blank of the first of them. The first and the last
+    /// position put.
+    fn put_blocks_at(
+        &mut self,
+        cx: &mut Cx,
+        content: &RegisterContent,
+        index: usize,
+        count: usize,
+    ) -> (Position, Position) {
+        let n = content.fragment.blocks().len();
+        for _ in 0..count {
+            cx.ed.insert_blocks_at(index, &content.fragment);
+        }
+        let doc = cx.ed.document();
+        let last = (index + n * count).saturating_sub(1).max(index);
+        let caret = buf::unit_first_non_blank(doc, buf::unit_at(doc, Position::new(index, 0)));
+        self.set_normal_caret(cx, caret);
+        (Position::new(index, 0), Position::new(last, 0))
+    }
+
     /// `p` / `P` over a Visual selection: the selection is replaced by the
     /// register. With `keep` (`P`) the registers stay as they are;
     /// otherwise the replaced text goes to the unnamed register.
@@ -996,21 +1662,35 @@ impl Vim {
         let mut put_range: Option<(Position, Position)> = None;
         match &target {
             Target::Chars(r) => {
-                cx.ed.set_caret(r.start);
-                cx.ed.delete_range(*r);
-                let p = cx.ed.selection().head;
+                // Text put over a selection that starts outside a table
+                // never goes into a cell, as in `change_target`.
+                let from_outside = !content.linewise
+                    && !content.is_empty()
+                    && r.start.block != r.end.block
+                    && !buf::is_table(cx.ed.document(), r.start.block);
+                let mut p = delete_visual_chars(cx, *r);
+                if from_outside && buf::is_table(cx.ed.document(), p.block) {
+                    let line = Fragment::new(vec![Block::new(BlockKind::Paragraph)]);
+                    cx.ed.insert_blocks_at(p.block, &line);
+                    p = Position::new(p.block, 0);
+                }
                 if content.is_empty() {
                     // Nothing to put: the selection is just deleted.
                     self.set_normal_caret(cx, p);
                 } else if !content.linewise {
+                    // Cells go in without replacing the cells beside the
+                    // selection (see `delete_by_pieces`).
+                    let into_cells = puts_cells(cx, content, p);
+                    let place = place_in_cell(cx, p).filter(|_| into_cells);
                     for _ in 0..count {
-                        cx.ed.paste(&content.fragment);
+                        cx.ed.paste_inserting(&content.fragment);
                     }
+                    let p = at_place(cx, p.block, place, p);
                     let end = cx.ed.selection().head;
                     let doc = cx.ed.document();
                     let last = buf::prev_cell(doc, end).filter(|q| *q >= p).unwrap_or(p);
                     put_range = Some((p, last));
-                    let caret = if content.fragment.blocks().len() > 1 {
+                    let caret = if content.fragment.blocks().len() > 1 || into_cells {
                         // Vim leaves the caret at the start of a multi-line
                         // put.
                         p
@@ -1020,15 +1700,46 @@ impl Vim {
                             .unwrap_or(end)
                     };
                     self.set_normal_caret(cx, caret);
+                } else if buf::is_table(cx.ed.document(), p.block) && !content.cell_lines {
+                    // Whole blocks never go into a cell (3.10): the
+                    // selection is deleted and they go below the table, as
+                    // `p` puts them. (Pasted into the cell, a table or a
+                    // line with a tab would fill the cells beside it.)
+                    put_range = Some(self.put_blocks_at(cx, content, p.block + 1, count));
+                } else if buf::is_table(cx.ed.document(), p.block) {
+                    // Lines of a cell go between two line breaks, the halves
+                    // of the cell's line staying on theirs. (A paste of
+                    // empty blocks around them would lose the first break:
+                    // running text joins what is empty.) They are one
+                    // paragraph without a tab, so the paste is running text
+                    // in this cell and nothing else.
+                    let mut blocks: Vec<Block> = Vec::new();
+                    for _ in 0..count {
+                        blocks.extend(lines_for_a_cell(&content.fragment).blocks().iter().cloned());
+                    }
+                    cx.ed.set_caret(p);
+                    Self::break_line(cx);
+                    let first = cx.ed.selection().head;
+                    cx.ed.paste(&Fragment::new(blocks));
+                    let end = cx.ed.selection().head;
+                    Self::break_line(cx);
+                    let doc = cx.ed.document();
+                    let last = buf::prev_cell(doc, end)
+                        .filter(|q| *q >= first)
+                        .unwrap_or(first);
+                    put_range = Some((first, last));
+                    let c = buf::unit_first_non_blank(doc, buf::unit_at(doc, first));
+                    self.set_normal_caret(cx, c);
                 } else {
                     // Lines go between the two halves of the line, which is
                     // split where the selection was, as in Vim: an empty
                     // half stays as an empty line.
+                    let lines = outside_a_table(content);
                     let mut blocks: Vec<Block> = vec![Block::new(BlockKind::Paragraph)];
                     let mut n = 0;
                     for _ in 0..count {
-                        blocks.extend(content.fragment.blocks().iter().cloned());
-                        n += content.fragment.blocks().len();
+                        blocks.extend(lines.fragment.blocks().iter().cloned());
+                        n += lines.fragment.blocks().len();
                     }
                     blocks.push(Block::new(BlockKind::Paragraph));
                     cx.ed.paste(&Fragment::new(blocks));
@@ -1041,6 +1752,7 @@ impl Vim {
                 }
             }
             Target::Lines(Lines::Blocks(range)) => {
+                let content = outside_a_table(content);
                 let mut lines: Vec<Block> = Vec::new();
                 for _ in 0..count {
                     lines.extend(content.fragment.blocks().iter().cloned());
@@ -1073,6 +1785,61 @@ impl Vim {
                 let o = buf::first_non_blank(doc, *block, *start);
                 let le = buf::line_end(doc, Position::new(*block, *start));
                 self.set_normal_caret(cx, Position::new(*block, o.min(le)));
+            }
+            Target::Lines(Lines::Cell { block, start, end })
+                if content.linewise && !content.cell_lines =>
+            {
+                // Whole blocks never go into a cell (3.10): the lines go as
+                // `dd` takes them, the blocks below the table.
+                remove_cell_lines(cx, *block, *start, *end);
+                put_range = Some(self.put_blocks_at(cx, content, *block + 1, count));
+            }
+            Target::Lines(Lines::Cell { block, start, end }) => {
+                // The register's text goes in as lines of the cell.
+                let text = vec![content.text(); count].join("\n");
+                cx.ed.set_caret(Position::new(*block, *start));
+                cx.ed
+                    .replace_range(TextRange::in_block(*block, *start, *end), &text);
+                let doc = cx.ed.document();
+                let o = buf::first_non_blank(doc, *block, *start);
+                let le = buf::line_end(doc, Position::new(*block, *start));
+                self.set_normal_caret(cx, Position::new(*block, o.min(le)));
+            }
+            Target::Lines(l @ (Lines::Cells { .. } | Lines::Mixed { .. })) => {
+                // The cells are emptied (never removed) and what the
+                // register holds is pasted where typing would go; whole
+                // blocks never into a cell (3.10): below the table when the
+                // range started in it, else above it.
+                let started_in_table =
+                    buf::is_table(cx.ed.document(), l.start(cx.ed.document()).block);
+                let at = empty_table_lines(cx, l);
+                cx.ed.set_caret(at);
+                if content.linewise
+                    && !content.cell_lines
+                    && !content.is_empty()
+                    && buf::is_table(cx.ed.document(), at.block)
+                {
+                    let index = at.block + usize::from(started_in_table);
+                    put_range = Some(self.put_blocks_at(cx, content, index, count));
+                } else {
+                    let place = place_in_cell(cx, at);
+                    if !content.is_empty() {
+                        let lines;
+                        let fragment = if content.cell_lines {
+                            lines = lines_for_a_cell(&content.fragment);
+                            &lines
+                        } else {
+                            &content.fragment
+                        };
+                        for _ in 0..count {
+                            cx.ed.paste_inserting(fragment);
+                        }
+                    }
+                    let at = at_place(cx, at.block, place, at);
+                    let doc = cx.ed.document();
+                    let c = buf::clamp_normal(doc, doc.clamp_position(at));
+                    self.set_normal_caret(cx, c);
+                }
             }
         }
         let nothing_replaced = matches!(&target, Target::Chars(r) if r.is_empty());

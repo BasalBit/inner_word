@@ -234,14 +234,19 @@ pub fn replace_selection_from(
 /// [`insert_at_caret`].
 fn insert_fragment(state: &mut EditorState, fragment: &Fragment) -> bool {
     let start = state.selection().start();
-    let in_code = state
+    // Code takes the answer as plain text, as it takes a paste; a table
+    // takes it as it takes a paste too (`docs/tables-design.md`, 3.6 and
+    // 6.7): paragraphs into the cell joined by line breaks, a table filling
+    // the grid from the cell, covered cells emptied first and the answer in
+    // the first of them. Never as whole blocks, which in a cell would split
+    // nothing and land below the table.
+    let pasted_as_is = state
         .document()
         .block(start.block)
-        .is_some_and(|block| block.kind().is_code());
+        .is_some_and(|block| block.kind().is_code() || block.is_table());
     let running_text =
         fragment.is_inline() && matches!(fragment.blocks()[0].kind(), BlockKind::Paragraph);
-    if in_code {
-        // Code takes the answer as plain text, as it takes a paste.
+    if pasted_as_is {
         return state.paste(fragment);
     }
     if running_text {

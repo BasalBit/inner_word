@@ -214,16 +214,31 @@ pub fn segment_at(text: &str, offset: usize) -> Range<usize> {
     last
 }
 
-/// Start of the hard line (after the previous `\n`) containing `offset`.
-pub fn line_start(text: &str, offset: usize) -> usize {
-    let o = floor_char_boundary(text, offset);
-    text[..o].rfind('\n').map_or(0, |i| i + 1)
+/// Whether the byte `b` ends a hard line: a line break, or one of the two
+/// separators of a table's text (a cell edge is a line edge). All three
+/// are ASCII, so a byte equal to one is that character.
+fn ends_a_line(b: &u8) -> bool {
+    matches!(*b, b'\n' | 0x1E | 0x1F)
 }
 
-/// End of the hard line (the next `\n`, or the end) containing `offset`.
+/// Start of the hard line (after the previous `\n`, or in a table's text
+/// the start of the cell) containing `offset`.
+pub fn line_start(text: &str, offset: usize) -> usize {
+    let o = floor_char_boundary(text, offset);
+    text.as_bytes()[..o]
+        .iter()
+        .rposition(ends_a_line)
+        .map_or(0, |i| i + 1)
+}
+
+/// End of the hard line (the next `\n`, or in a table's text the end of
+/// the cell, or the end) containing `offset`.
 pub fn line_end(text: &str, offset: usize) -> usize {
     let o = floor_char_boundary(text, offset);
-    text[o..].find('\n').map_or(text.len(), |i| o + i)
+    text.as_bytes()[o..]
+        .iter()
+        .position(ends_a_line)
+        .map_or(text.len(), |i| o + i)
 }
 
 /// Normalises text coming from input or the clipboard: `"\r\n"`, `"\r"`,
@@ -284,8 +299,11 @@ pub(crate) enum CharClass {
     Punct,
 }
 
+/// The class of `c`. A separator of a table's text is `Space` (it is not
+/// White_Space, but a cell edge is where a word ends): smart quotes open
+/// after it, undo groups break there.
 pub(crate) fn char_class(c: char) -> CharClass {
-    if c.is_whitespace() {
+    if c.is_whitespace() || crate::table::is_separator(c) {
         CharClass::Space
     } else if c.is_alphanumeric() || c == '_' {
         CharClass::Word

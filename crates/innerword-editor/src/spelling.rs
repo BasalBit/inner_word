@@ -22,7 +22,13 @@
 //!     }
 //! });
 //!
-//! // What to check, cheaply, also in a book of 10,000 blocks:
+//! // What to check, cheaply, also in a book of 10,000 blocks.
+//! // `visible_range` only holds the positions on screen (in a table it
+//! // runs from the smallest start to the largest end of the rows in view,
+//! // so it can hold lines that are not shown): good for the stretch of
+//! // blocks to check first. A caller that decides whether to scroll, as
+//! // the next and previous misspelling do, asks `Editor::is_on_screen`
+//! // (docs/tables-design.md, 4.9).
 //! let visible = editor.visible_range().map(|range| range.start.block..range.end.block + 1);
 //! let next = editor.first_unchecked_spelling_block(visible)      // what is on screen first
 //!     .or_else(|| editor.first_unchecked_spelling_block(cursor..count)); // then the rest

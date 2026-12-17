@@ -185,4 +185,49 @@ pub enum EditorEvent {
     /// shows menus opens one at [`ContextMenuRequest::position`]. See
     /// [`ContextMenuRequest`] for everything the event carries.
     ContextMenuRequested(ContextMenuRequest),
+    /// A command of a table did nothing, or less than it was asked, for a
+    /// reason the writer should be told (`docs/tables-design.md`, 2.5 and
+    /// 3.7): whoever shows toasts says [`TableNotice::sentence`]. Emitted
+    /// after the command, when it changed nothing or, for a paste, after
+    /// the paste.
+    TableNotice(TableNotice),
+}
+
+/// Why a command of a table did nothing, or less than asked (see
+/// [`EditorEvent::TableNotice`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TableNotice {
+    /// A row could not be added: the table has
+    /// [`innerword_core::table::MAX_ROWS`] rows (`tab` in its last cell,
+    /// Insert Row).
+    TooManyRows,
+    /// A column could not be added: the table has
+    /// [`innerword_core::table::MAX_COLUMNS`] columns.
+    TooManyColumns,
+    /// Wider Column: the other columns are as narrow as a column can be
+    /// (or every column is covered).
+    CannotWiden,
+    /// Narrower Column: the column is as narrow as a column can be.
+    CannotNarrow,
+    /// A paste filled the table past its limits: what did not fit was
+    /// joined into its last row or column.
+    PasteJoined,
+}
+
+impl TableNotice {
+    /// What the writer is told.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            TableNotice::TooManyRows => "A table can have at most 1,000 rows.",
+            TableNotice::TooManyColumns => "A table can have at most 20 columns.",
+            TableNotice::CannotWiden => {
+                "The column cannot be wider: the other columns are as narrow as they can be."
+            }
+            TableNotice::CannotNarrow => "The column is as narrow as a column can be.",
+            TableNotice::PasteJoined => {
+                "The table has room for 1,000 rows and 20 columns: what did not fit was joined into its last row or column."
+            }
+        }
+    }
 }

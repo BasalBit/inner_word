@@ -150,6 +150,9 @@ struct KeptDraft {
     /// `Some` while the draft belongs to the document that is open and its
     /// target is still followed through edits.
     tracker: Option<RangeTracker>,
+    /// The pieces of text a new comment was for, as they were when the
+    /// draft was set aside (the cells of a table, or one range).
+    pieces: Vec<TextRange>,
     /// Whether the draft belongs to the document that is open now. Once
     /// that document was replaced, the fingerprint decides where the draft
     /// fits.
@@ -844,7 +847,7 @@ impl CommentsPanel {
                 *kind = DraftKind::New {
                     range: tracker.range(),
                 };
-                *text = quote(document, &[tracker.range()]);
+                *text = quote(document, &tracker.pieces());
                 *fingerprint = tracker.text().to_string();
             } else if let Some(current) = fingerprint_of(kind, document) {
                 *fingerprint = current;
@@ -1267,6 +1270,25 @@ fn fingerprint_of(kind: &DraftKind, document: &Document) -> Option<String> {
     }
 }
 
+/// [`fingerprint_of`] for a draft that was set aside: a new comment's text
+/// is that of its pieces (as [`RangeTracker::text`] has it).
+fn fingerprint_of_kept(kept: &KeptDraft, document: &Document) -> Option<String> {
+    if !matches!(kept.kind, DraftKind::New { .. }) {
+        return fingerprint_of(&kept.kind, document);
+    }
+    let mut texts = Vec::new();
+    for piece in &kept.pieces {
+        if piece.is_empty()
+            || !document.is_valid_position(piece.start)
+            || !document.is_valid_position(piece.end)
+        {
+            return None;
+        }
+        texts.push(document.text_in(*piece));
+    }
+    (!texts.is_empty()).then(|| texts.join("\n"))
+}
+
 impl CommentsPanel {
     /// Closes the composer without touching focus and sets its draft
     /// aside, unless nothing was written in it. `live`: the draft's
@@ -1282,7 +1304,13 @@ impl CommentsPanel {
         if text.trim().is_empty() || text == draft.original {
             return false;
         }
+        let pieces = match (&draft.tracker, &draft.kind) {
+            (Some(tracker), _) => tracker.pieces(),
+            (None, DraftKind::New { range }) => vec![*range],
+            _ => Vec::new(),
+        };
         self.kept.push(KeptDraft {
+            pieces,
             kind: draft.kind,
             quote: draft.quote,
             text,
@@ -1313,14 +1341,16 @@ impl CommentsPanel {
                 .is_none_or(|thread| self.is_listed(thread));
             listed
                 && (kept.live
-                    || fingerprint_of(&kept.kind, document).as_ref() == Some(&kept.fingerprint))
+                    || fingerprint_of_kept(kept, document).as_ref() == Some(&kept.fingerprint))
         };
         let Some(ix) = self.kept.iter().rposition(fits) else {
             return;
         };
         let tracker = match (self.kept[ix].tracker.take(), &self.kept[ix].kind) {
             (Some(tracker), _) => Some(tracker),
-            (None, DraftKind::New { range }) => Some(RangeTracker::new(document, *range)),
+            (None, DraftKind::New { .. }) => {
+                Some(RangeTracker::over(document, &self.kept[ix].pieces))
+            }
             _ => None,
         };
         let kept = self.kept.remove(ix);

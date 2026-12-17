@@ -8,7 +8,7 @@ use innerword_ui::theme::ActiveTheme;
 
 use super::{CommentsPanel, DRAFT_HIGHLIGHT_LAYER, Draft, DraftKind, fingerprint_of};
 use crate::{
-    threads::{quote, word_range_at},
+    threads::{anchoring_selection, quote, selection_pieces, word_range_at},
     track::RangeTracker,
 };
 
@@ -28,7 +28,7 @@ impl CommentsPanel {
         }
         let target = self.comment_target(cx);
         let retargeting = matches!(self.draft(), Some(DraftKind::New { .. }));
-        let Some((range, quote)) = target else {
+        let Some((pieces, quote)) = target else {
             if retargeting {
                 window.focus(&self.composer.focus_handle(cx));
             } else {
@@ -37,7 +37,7 @@ impl CommentsPanel {
             return;
         };
         if retargeting {
-            let tracker = RangeTracker::new(self.editor.read(cx).document(), range);
+            let tracker = RangeTracker::over(self.editor.read(cx).document(), &pieces);
             if let Some(draft) = &mut self.draft {
                 draft.kind = DraftKind::New {
                     range: tracker.range(),
@@ -51,24 +51,31 @@ impl CommentsPanel {
             cx.notify();
             return;
         }
-        self.open_draft(DraftKind::New { range }, quote, "", window, cx);
+        let range = hull(&pieces);
+        self.open_draft(DraftKind::New { range }, &pieces, quote, "", window, cx);
     }
 
     /// The text [`CommentsPanel::add_comment`] would anchor a comment to
-    /// right now, and its quote: the selection, or the word at a collapsed
-    /// caret. `None` when there is no text there.
-    fn comment_target(&self, cx: &App) -> Option<(TextRange, String)> {
+    /// right now, as pieces (one range, or the covered cells of a table),
+    /// and its quote: the selection, or the word at a collapsed caret.
+    /// `None` when there is no text there.
+    fn comment_target(&self, cx: &App) -> Option<(Vec<TextRange>, String)> {
         let editor = self.editor.read(cx);
         let document = editor.document();
         let selection = editor.selection();
-        let range = if selection.is_collapsed() {
+        let pieces = if selection.is_collapsed() {
             word_range_at(document, selection.head)
+                .filter(|range| !document.text_in(*range).trim().is_empty())
+                .into_iter()
+                .collect()
         } else {
-            Some(selection.range())
+            selection_pieces(editor.state())
         };
-        range
-            .filter(|range| !document.text_in(*range).trim().is_empty())
-            .map(|range| (range, quote(document, &[range])))
+        if pieces.is_empty() {
+            return None;
+        }
+        let quote = quote(document, &pieces);
+        Some((pieces, quote))
     }
 
     /// Whether [`CommentsPanel::add_comment`] would open (or re-aim) a
@@ -88,7 +95,14 @@ impl CommentsPanel {
             window.focus(&self.composer.focus_handle(cx));
             return;
         }
-        self.open_draft(DraftKind::Reply { thread }, String::new(), "", window, cx);
+        self.open_draft(
+            DraftKind::Reply { thread },
+            &[],
+            String::new(),
+            "",
+            window,
+            cx,
+        );
     }
 
     /// Opens the composer with the body of the active comment, or of the
@@ -115,12 +129,13 @@ impl CommentsPanel {
             window.focus(&self.composer.focus_handle(cx));
             return;
         }
-        self.open_draft(kind, String::new(), &body, window, cx);
+        self.open_draft(kind, &[], String::new(), &body, window, cx);
     }
 
     fn open_draft(
         &mut self,
         kind: DraftKind,
+        pieces: &[TextRange],
         quote: String,
         text: &str,
         window: &mut Window,
@@ -152,7 +167,10 @@ impl CommentsPanel {
         });
         let document = self.editor.read(cx).document();
         let tracker = match kind {
-            DraftKind::New { range } => Some(RangeTracker::new(document, range)),
+            DraftKind::New { range } if pieces.is_empty() => {
+                Some(RangeTracker::new(document, range))
+            }
+            DraftKind::New { .. } => Some(RangeTracker::over(document, pieces)),
             _ => None,
         };
         let fingerprint = match &tracker {
@@ -178,22 +196,35 @@ impl CommentsPanel {
     /// Marks the target of a new-comment draft in the text, or removes the
     /// mark when there is no such draft.
     pub(super) fn refresh_draft_highlight(&mut self, cx: &mut Context<Self>) {
-        let range = match self.draft() {
-            Some(DraftKind::New { range }) => Some(*range),
-            _ => None,
+        let pieces = match (
+            self.draft(),
+            self.draft.as_ref().and_then(|d| d.tracker.as_ref()),
+        ) {
+            (Some(DraftKind::New { .. }), Some(tracker)) => tracker.pieces(),
+            (Some(DraftKind::New { range }), None) => vec![*range],
+            _ => Vec::new(),
         };
-        let range = range.filter(|range| !range.is_empty() && self.visible);
+        let pieces: Vec<TextRange> = pieces
+            .into_iter()
+            .filter(|range| !range.is_empty())
+            .collect();
+        let pieces = Some(pieces).filter(|pieces| !pieces.is_empty() && self.visible);
         let color = cx.theme().colors.comment_active;
-        self.editor.update(cx, |editor, cx| match range {
-            Some(range) => {
+        self.editor.update(cx, |editor, cx| match pieces {
+            Some(pieces) => {
                 let document = editor.document();
-                let range = TextRange::new(
-                    document.clamp_position(range.start),
-                    document.clamp_position(range.end),
-                );
+                let pieces = pieces
+                    .into_iter()
+                    .map(|range| {
+                        TextRange::new(
+                            document.clamp_position(range.start),
+                            document.clamp_position(range.end),
+                        )
+                    })
+                    .collect();
                 editor.set_highlights(
                     DRAFT_HIGHLIGHT_LAYER,
-                    vec![range],
+                    pieces,
                     HighlightStyle::background(color),
                     cx,
                 );
@@ -236,12 +267,24 @@ impl CommentsPanel {
                     );
                     return;
                 }
+                // What the comment is anchored to: the followed pieces, as
+                // the selection that covers exactly them.
+                let target = self
+                    .draft
+                    .as_ref()
+                    .and_then(|draft| draft.tracker.as_ref())
+                    .and_then(|tracker| {
+                        anchoring_selection(self.editor.read(cx).document(), &tracker.pieces())
+                    });
                 let created = self.mutate(cx, |state| {
                     state.grouped(|state| {
                         // The thread is anchored to the selection; put the
                         // user's own selection back afterwards.
                         let selection: Selection = state.selection();
-                        state.select_range(range);
+                        match target {
+                            Some(target) => state.set_selection(target),
+                            None => state.select_range(range),
+                        }
                         let id = state.add_comment(body, &author, now);
                         state.set_selection(selection);
                         id
@@ -303,5 +346,14 @@ impl CommentsPanel {
             self.refresh_draft_highlight(cx);
             cx.notify();
         }
+    }
+}
+
+/// The range from the start of the first piece to the end of the last: what
+/// a draft reports as its target (`DraftKind::New`).
+pub(super) fn hull(pieces: &[TextRange]) -> TextRange {
+    match (pieces.first(), pieces.last()) {
+        (Some(first), Some(last)) => TextRange::new(first.start, last.end),
+        _ => TextRange::default(),
     }
 }

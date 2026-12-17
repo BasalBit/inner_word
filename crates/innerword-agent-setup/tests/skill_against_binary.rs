@@ -343,6 +343,100 @@ fn the_examples_of_pages_run_against_the_built_tool() {
     assert!(home.join("Desktop/page.pdf").is_file());
 }
 
+/// The examples of tables run against the built tool, as an agent runs them: through the
+/// shell, on a library, a home and a working directory that exist only for this test, with
+/// the table files the examples name beside them. Each one has to succeed, and the table is
+/// what the last of them said.
+#[test]
+fn the_examples_of_tables_run_against_the_built_tool() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let root = root.path().canonicalize().unwrap();
+    let (home, library, work, tmp) = (
+        root.join("home"),
+        root.join("library"),
+        root.join("work"),
+        root.join("tmp"),
+    );
+    for dir in [&home, &library, &work, &tmp] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(
+        work.join("prices.md"),
+        "| Item | Price |\n| --- | ---: |\n| Ink | 12 |\n| Quill | 7 |\n",
+    )
+    .unwrap();
+    std::fs::write(
+        work.join("prices-old.md"),
+        "| Item | Price |\n| --- | ---: |\n| Dye | 12 |\n| Quill | 7 |\n",
+    )
+    .unwrap();
+    std::fs::write(
+        work.join("prices-new.md"),
+        "| Item | Price | Stock |\n| --- | ---: | --- |\n| Dye | 12 | 4 |\n| Quill | 7 | 0 |\n",
+    )
+    .unwrap();
+    let run = |line: &str| {
+        let output = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(line)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .env("TMPDIR", &tmp)
+            .env("INNER_WORD_DATA_DIR", &library)
+            .current_dir(&work)
+            .output()
+            .expect("run the shell");
+        assert!(
+            output.status.success(),
+            "{line}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).expect("output is text")
+    };
+    let tool = format!("'{}'", writer().display());
+    // The examples name doc:12: eleven documents come first, and the twelfth is theirs.
+    for n in 1..=11 {
+        run(&format!("{tool} create \"Note {n}\" --content \"Note.\""));
+    }
+    run(&format!(
+        "{tool} create \"Prices\" --content \"# Prices\\n\\nIntro.\\n\""
+    ));
+    // The three lines of the paragraph on tables: they start with the one that appends
+    // the file of the table.
+    let all = example_lines();
+    let first = all
+        .iter()
+        .position(|line| line.contains("--file prices.md"))
+        .expect("the skill shows a table appended from a file");
+    let examples: Vec<&str> = all[first..first + 3].to_vec();
+    assert!(examples[2].contains("prices-new.md"), "{examples:?}");
+    for line in examples {
+        run(&line.replacen("innerword", &tool, 1));
+    }
+    let markdown = run(&format!("{tool} get doc:12"));
+    assert!(
+        markdown.contains(
+            "| Item | Price | Stock |\n| --- | ---: | --- |\n| Dye | 12 | 4 |\n| Quill | 7 | 0 |"
+        ),
+        "{markdown}"
+    );
+    let text = run(&format!("{tool} get doc:12 --format text"));
+    assert!(text.contains("Dye\t12\t4"), "{text:?}");
+    // What the skill says is refused is refused, with the exit code it names.
+    let output = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!("{tool} edit doc:12 --old 'Dye\t12' --new x"))
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &home)
+        .env("INNER_WORD_DATA_DIR", &library)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+}
+
 /// The bytes of a PNG file: `width` x `height` pixels in one colour, 8 bits a channel, its
 /// pixel data stored without compression (a real picture file, as the tool reads one with
 /// ImageIO, without a picture in the repository).

@@ -108,8 +108,8 @@ pub use import::{
     summarize_warnings,
 };
 pub use markdown::{
-    MarkdownComments, MarkdownHighlight, MarkdownImages, MarkdownOptions, MarkdownPageBreak,
-    to_markdown,
+    EMPTY_HEADER_ROW_MARK, MarkdownComments, MarkdownHighlight, MarkdownImages, MarkdownOptions,
+    MarkdownPageBreak, to_markdown,
 };
 pub use plain::{PlainTextLinks, PlainTextOptions, to_plain_text};
 pub use social::{SocialCount, SocialNetwork, social_length};

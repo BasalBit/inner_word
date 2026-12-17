@@ -63,13 +63,16 @@
 //! comes from the other file. Bytes whose hash is not their id are not believed in
 //! either file, and are written over with the right ones where those are found.
 //!
-//! The schema version of the database ([`SCHEMA_VERSION`]) is 5 since library items may be
-//! whiteboards (4: pages; 3: documents may hold images). Each step makes a version of the
+//! The schema version of the database ([`SCHEMA_VERSION`]) is 6 since a document may hold a
+//! table (5: library items may be whiteboards; 4: pages; 3: documents may hold images). Each step makes a version of the
 //! app or of the tool that does not know what it brought refuse the library
 //! ([`StoreError::SchemaTooNew`]) instead of reading an image as an empty paragraph, or a
 //! page's manifest as text, and saving that. An open migrates to [`OPEN_SCHEMA_VERSION`]
-//! (4) only: the step to 5 is taken by the first whiteboard ([`Store::create_board`]), so
-//! a library that holds none stays readable by a version that knows 4. `images.db` is at its own version 2 since it
+//! (4) only: the step to 5 is taken by the first whiteboard ([`Store::create_board`]) and
+//! the step to 6 by the first document content that holds a table
+//! ([`Store::create_document`], [`Store::save_document`]; never a page's or a whiteboard's
+//! content, which may hold the characters), so a library that holds none stays readable
+//! by a version that knows 4 or 5. `images.db` is at its own version 2 since it
 //! holds the files of pages; a file of version 1 is brought up by the first connection
 //! that writes to it, and read as it is (no files) by one that reads.
 //!

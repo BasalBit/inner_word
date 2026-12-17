@@ -260,6 +260,17 @@ impl EditorState {
         let t = &b.text;
         let o = pos.offset;
         let start = o - ch.len_utf8();
+        // Where the text the rules read begins: the block's start, or in a
+        // table the start of the caret's cell (a separator is one byte), so
+        // a quote at a cell's start opens and `--` there waits as it does
+        // at a block's start (design 3.3).
+        let home = if b.is_table() {
+            t[..start]
+                .rfind(crate::table::is_separator)
+                .map_or(0, |i| i + 1)
+        } else {
+            0
+        };
         // (range, replacement) pairs, later ranges first.
         let mut reps: Vec<(std::ops::Range<usize>, &str)> = Vec::new();
         match ch {
@@ -271,7 +282,7 @@ impl EditorState {
                 // of its own kind it closes, so typing `""` gives an empty
                 // pair of curly quotes.
                 let own_open = if ch == '"' { '\u{201C}' } else { '\u{2018}' };
-                let lead = t[..start].trim_end_matches(['*', '_', '~', '=', '`']);
+                let lead = t[home..start].trim_end_matches(['*', '_', '~', '=', '`']);
                 let opening = char_before(t, start) != Some(own_open)
                     && lead.chars().next_back().is_none_or(|c| {
                         c.is_whitespace()
@@ -288,7 +299,7 @@ impl EditorState {
             '-' => {
                 if t[..o].ends_with("--") {
                     let s = o - 2;
-                    if s > 0 && char_before(t, s) != Some('-') {
+                    if s > home && char_before(t, s) != Some('-') {
                         reps.push((s..o, "\u{2014}"));
                     }
                 }
@@ -298,9 +309,10 @@ impl EditorState {
             }
             _ => {}
         }
-        // Deferred em dash at the start of a block: "--" then any other char.
-        if ch != '-' && &t[..start] == "--" {
-            reps.push((0..2, "\u{2014}"));
+        // Deferred em dash at the start of a block or a cell: "--" then any
+        // other char.
+        if ch != '-' && &t[home..start] == "--" {
+            reps.push((home..home + 2, "\u{2014}"));
         }
         if reps.is_empty() {
             return false;

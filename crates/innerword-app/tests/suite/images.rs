@@ -1432,7 +1432,7 @@ fn the_menu_bar_has_insert_image_and_format_image(cx: &mut TestAppContext) {
             "Description…"
         ]
     );
-    // After "Align", before the sizes of the text.
+    // After "Align", before "Table" and the sizes of the text.
     let format: Vec<String> = all
         .iter()
         .find(|menu| menu.name == "Format")
@@ -1447,8 +1447,15 @@ fn the_menu_bar_has_insert_image_and_format_image(cx: &mut TestAppContext) {
         .collect();
     let align = format.iter().position(|item| item == "Align >").unwrap();
     assert_eq!(
-        format[align..align + 5],
-        ["Align >", "Image >", "-", "Larger Text", "Smaller Text"]
+        format[align..align + 6],
+        [
+            "Align >",
+            "Image >",
+            "Table >",
+            "-",
+            "Larger Text",
+            "Smaller Text"
+        ]
     );
     // Insert: Image… stands with the link and the comment.
     let insert: Vec<String> = all
@@ -1467,6 +1474,7 @@ fn the_menu_bar_has_insert_image_and_format_image(cx: &mut TestAppContext) {
         [
             "Divider",
             "Page Break",
+            "Table",
             "Line Break",
             "Today's Date",
             "-",
@@ -2495,7 +2503,7 @@ fn a_scripted_run_inserts_and_selects_images_and_its_state_says_what_is_there(
     let_pictures_arrive(cx);
     caret_on(&workspace, 2, cx);
     let line = state(cx);
-    assert!(line.contains(" images=2 vim="), "{line}");
+    assert!(line.contains(" images=2 table=[none] vim="), "{line}");
     assert!(!line.contains("image=["), "{line}");
 
     caret_on(&workspace, 1, cx);
@@ -2504,7 +2512,7 @@ fn a_scripted_run_inserts_and_selects_images_and_its_state_says_what_is_there(
     assert!(
         line.contains(
             " images=2 image=[block=1 width=50% natural=400x300@72 align=center ready \
-             alt=\"The harbour at dusk\"] vim="
+             alt=\"The harbour at dusk\"] table=[none] vim="
         ),
         "{line}"
     );

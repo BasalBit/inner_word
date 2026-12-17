@@ -85,6 +85,12 @@ pub struct Occurrence {
     /// the text. Naming the image as it reads in Markdown makes it part of the match.
     #[serde(default)]
     pub across_image: bool,
+    /// Whether it touches a table and is not inside one cell of it (across cells, from
+    /// text into a cell, from a cell out to text, or around a table): an edit refuses it,
+    /// because it would move text between cells. Quote text within one cell, or give the
+    /// whole table as Markdown. A whole table named as Markdown is not marked.
+    #[serde(default)]
+    pub across_cells: bool,
     /// In a whiteboard: the element the text is on, as `reads (arrow label)`, `title
     /// (text)` or `backend (frame name)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

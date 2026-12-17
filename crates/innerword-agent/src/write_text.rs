@@ -225,10 +225,9 @@ impl Library {
         Ok(FindResults {
             document: index.document_summary(&session.store, &loaded.meta),
             count: matches.ranges.len(),
-            occurrences: matching::occurrences(
+            occurrences: matching::occurrences_of(
                 &loaded.document,
-                &matches.ranges,
-                matches.matched_as,
+                &matches,
                 request.limit.unwrap_or(DEFAULT_FIND_LIMIT),
             ),
             matched_as: matches.matched_as,
@@ -448,6 +447,15 @@ pub(crate) fn edit(session: &mut Session<'_>, request: &EditRequest) -> Result<C
     {
         return Err(Error::invalid(matching::ACROSS_AN_IMAGE));
     }
+    // A table is cells of text: replacing a match that runs across cells, into a table
+    // or out of one would move text between cells (or put text into the table from
+    // outside) and empty the cells it covers. Only a match inside one cell is an edit of
+    // that cell, and a whole table named as Markdown is replaced as a table.
+    for range in &ranges {
+        if let Some(touch) = matching::touches_a_table(before, range, matches.whole_table) {
+            return Err(Error::invalid(touch.sentence()));
+        }
+    }
     let mut images = Images::new(&request.images, session.dry_run)?;
     let mut ed = EditorState::new(before.clone());
     let mut warnings: Vec<String> = Vec::new();
@@ -471,6 +479,7 @@ pub(crate) fn edit(session: &mut Session<'_>, request: &EditRequest) -> Result<C
             &request.new_text,
             request.literal,
             exact,
+            matching::is_a_whole_table(before, range, matches.whole_table),
             before.settings(),
             &mut reader,
         )? {

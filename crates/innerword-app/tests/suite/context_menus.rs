@@ -1035,6 +1035,7 @@ fn a_right_click_on_an_image_opens_its_menu(cx: &mut TestAppContext) {
             "Divider",
             "Page Break",
             "Image…",
+            "Table",
             "Today's Date",
             "Link"
         ]

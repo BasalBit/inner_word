@@ -3,6 +3,7 @@
 use crate::block::{Block, BlockId};
 use crate::document::Document;
 use crate::position::TextRange;
+use crate::table::CellRect;
 use crate::text;
 
 /// A piece of rich text for the clipboard: a list of (possibly partial)
@@ -68,21 +69,25 @@ impl Fragment {
         self.blocks.iter().all(|b| b.is_empty() && !b.is_void())
     }
 
-    /// Plain text: blocks joined by `\n`; void blocks become empty lines.
+    /// Plain text: blocks joined by `\n`; void blocks become empty lines, a
+    /// table its flat text ([`Block::flat_text`]: tab-separated rows, which
+    /// a spreadsheet reads as cells).
     pub fn to_plain_text(&self) -> String {
         let mut out = String::new();
         for (i, b) in self.blocks.iter().enumerate() {
             if i > 0 {
                 out.push('\n');
             }
-            out.push_str(b.text());
+            out.push_str(&b.flat_text());
         }
         out
     }
 
-    /// Whether the fragment is a single non-void block (pasted inline).
+    /// Whether the fragment is a single block that does not stand apart
+    /// (pasted inline as running text). A void block and a table never
+    /// are ([`BlockKind::stands_apart`](crate::BlockKind::stands_apart)).
     pub fn is_inline(&self) -> bool {
-        self.blocks.len() == 1 && !self.blocks[0].is_void()
+        self.blocks.len() == 1 && !self.blocks[0].kind.stands_apart()
     }
 
     /// The fragment as a standalone document (fresh ids, default settings),
@@ -128,15 +133,58 @@ impl Document {
         }
         let mut blocks = Vec::new();
         if s.block == e.block {
-            blocks.push(self.blocks[s.block].slice(s.offset..e.offset));
+            let b = &self.blocks[s.block];
+            blocks.extend(match (b.cell_at(s.offset), b.cell_at(e.offset)) {
+                (Some((a, _)), Some((z, _))) if a != z => b.sub_table(&CellRect::spanning(a, z)),
+                _ => Some(b.slice(s.offset..e.offset)),
+            });
         } else {
             let first = &self.blocks[s.block];
-            blocks.push(first.slice(s.offset..first.len()));
+            if first.kind.is_table() {
+                // Its start at the table's very end (or at the one position
+                // of an empty one-cell table) is after it; at offset 0
+                // before it, so the table is copied whole; inside it, the
+                // rows from there to the table's end.
+                if s.offset < first.len() {
+                    let row = first.cell_at(s.offset).map_or(0, |(c, _)| c.row);
+                    let from = if s.offset == 0 { 0 } else { row };
+                    blocks.extend(first.sub_table(&CellRect {
+                        rows: from..first.row_count(),
+                        columns: 0..first.column_count(),
+                    }));
+                }
+            } else {
+                blocks.push(first.slice(s.offset..first.len()));
+            }
             for b in &self.blocks[s.block + 1..e.block] {
-                blocks.push(b.slice(0..b.len()));
+                if b.kind.stands_apart() {
+                    let mut whole = b.clone();
+                    whole.id = BlockId::UNASSIGNED;
+                    blocks.push(whole);
+                } else {
+                    blocks.push(b.slice(0..b.len()));
+                }
             }
             let last = &self.blocks[e.block];
-            blocks.push(last.slice(0..e.offset));
+            if last.kind.is_table() {
+                // Its end at offset 0 is before the table; at its very end
+                // after it, so the table is copied whole; inside it, the
+                // rows from the table's start to there.
+                if e.offset > 0 {
+                    let row = last.cell_at(e.offset).map_or(0, |(c, _)| c.row);
+                    let to = if e.offset == last.len() {
+                        last.row_count()
+                    } else {
+                        row + 1
+                    };
+                    blocks.extend(last.sub_table(&CellRect {
+                        rows: 0..to,
+                        columns: 0..last.column_count(),
+                    }));
+                }
+            } else {
+                blocks.push(last.slice(0..e.offset));
+            }
         }
         for b in &mut blocks {
             b.strip_comments();

@@ -10,7 +10,7 @@ use gpui::{
 };
 use innerword_core::{
     Alignment, Block, BlockKind, CommentId, Document, Highlight, InlineAttrs, Position, Selection,
-    TextRange,
+    Table, TextRange,
 };
 use innerword_editor::{ContextMenuRequest, Editor};
 use innerword_editor_tools::{EditorTools, TEXT_COLORS, ToolKind};
@@ -265,7 +265,14 @@ fn a_right_click_where_nothing_is_selected(cx: &mut TestAppContext) {
     );
     assert_eq!(
         submenu_labels(&tools, "Insert", cx),
-        ["Divider", "Page Break", "Image…", "Today's Date", "Link"]
+        [
+            "Divider",
+            "Page Break",
+            "Image…",
+            "Table",
+            "Today's Date",
+            "Link"
+        ]
     );
     // An editor nobody gave a place for pictures takes none.
     assert!(item(&tools, "Insert > Image…", cx).is_disabled());
@@ -1109,4 +1116,229 @@ fn the_menu_and_the_other_tools(cx: &mut TestAppContext) {
     assert_eq!(active(&tools, cx), Some(ToolKind::Find));
     assert!(!tools.read_with(cx, |tools, _| tools.text_menu_open()));
     assert!(!cx.update(|window, cx| ContextMenu::is_open(window, cx)));
+}
+
+// --- Tables ----------------------------------------------------------------
+
+fn a_table_document() -> Document {
+    Document::from_blocks(vec![
+        Block::paragraph("Before the table"),
+        grid(&[&["Name", "Role"], &["Ada", "Maker"]], true),
+        Block::paragraph("After"),
+    ])
+}
+
+fn table_rows(tools: &Entity<EditorTools>, cx: &mut VisualTestContext) -> Vec<ContextMenuItem> {
+    item(tools, "Table", cx)
+        .submenu_items()
+        .expect("a submenu")
+        .to_vec()
+}
+
+#[gpui::test]
+fn the_text_menu_in_a_cell_has_the_table_submenu(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open_with_menus(a_table_document(), cx);
+
+    // Outside a table there is no such submenu.
+    right_click(&editor, 0, 3, cx);
+    assert!(!labels(&tools, cx).contains(&"Table".to_string()));
+    cx.simulate_keystrokes("escape");
+
+    // In a cell: the Table submenu follows Insert, a table is not turned
+    // into another kind and its columns are aligned from the submenu.
+    let at = cell_bytes(&editor, 1, 1, 1, cx).start + 2;
+    right_click(&editor, 1, at, cx);
+    let root = labels(&tools, cx);
+    let insert = root.iter().position(|label| label == "Insert").unwrap();
+    assert_eq!(root[insert + 1], "Table", "{root:?}");
+    assert!(!root.contains(&"Turn Into".to_string()), "{root:?}");
+    assert!(!root.contains(&"Align".to_string()), "{root:?}");
+    assert!(root.contains(&"Text Size".to_string()), "{root:?}");
+    let rows = table_rows(&tools, cx)
+        .iter()
+        .filter(|row| !row.is_separator())
+        .map(|row| row.title().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        [
+            "Insert Row Above",
+            "Insert Row Below",
+            "Insert Column Left",
+            "Insert Column Right",
+            "Delete Row",
+            "Delete Column",
+            "Delete Table",
+            "Header Row",
+            "Align Column",
+            "Left",
+            "Centre",
+            "Right",
+            "Wider Column",
+            "Narrower Column",
+            "Equal Column Widths",
+            "Select Table",
+            "Paragraph Above Table",
+            "Paragraph Below Table",
+        ]
+    );
+    // The paragraph rows of void blocks are not here: Enter is a line
+    // break in a cell.
+    assert!(!submenu_labels(&tools, "Insert", cx).contains(&"Paragraph Above".to_string()));
+    // Header Row is on, the column is aligned left.
+    assert_eq!(
+        item(&tools, "Table > Header Row", cx).is_checked(),
+        Some(true)
+    );
+    assert_eq!(item(&tools, "Table > Left", cx).is_checked(), Some(true));
+    assert_eq!(item(&tools, "Table > Centre", cx).is_checked(), Some(false));
+
+    // A row of the submenu does what its command does, in one undo step.
+    choose("Insert Row Below", cx);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.document().blocks()[1].row_count(), 3);
+    });
+    right_click(&editor, 1, at, cx);
+    choose("Centre", cx);
+    editor.read_with(cx, |editor, _| {
+        let table = editor.document().blocks()[1].as_table().unwrap().clone();
+        assert_eq!(table.align(1), Alignment::Center);
+        assert_eq!(table.align(0), Alignment::Left);
+    });
+    right_click(&editor, 1, at, cx);
+    assert_eq!(item(&tools, "Table > Centre", cx).is_checked(), Some(true));
+    assert_eq!(item(&tools, "Table > Left", cx).is_checked(), Some(false));
+    choose("Header Row", cx);
+    editor.read_with(cx, |editor, _| {
+        assert!(!editor.document().blocks()[1].as_table().unwrap().header());
+    });
+    right_click(&editor, 1, at, cx);
+    assert_eq!(
+        item(&tools, "Table > Header Row", cx).is_checked(),
+        Some(false)
+    );
+    choose("Delete Table", cx);
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.document().block_count(), 2);
+    });
+    cx.simulate_keystrokes("cmd-z");
+    editor.read_with(cx, |editor, _| {
+        assert!(editor.document().blocks()[1].kind().is_table());
+    });
+}
+
+// --- Tables in the text menu: Insert > Table, the marks (review R2-F2, R2-F3) --
+
+fn a_table_of_mixed_columns() -> Document {
+    let table = Table::new(3, true)
+        .with_align(1, Alignment::Center)
+        .with_align(2, Alignment::Right);
+    Document::from_blocks(vec![
+        Block::paragraph("Before the table"),
+        Block::table_with_cells(
+            table,
+            vec![
+                vec![
+                    Block::paragraph("A"),
+                    Block::paragraph("B"),
+                    Block::paragraph("C"),
+                ],
+                vec![
+                    Block::paragraph("a"),
+                    Block::paragraph("b"),
+                    Block::paragraph("c"),
+                ],
+            ],
+        ),
+        Block::paragraph("After"),
+    ])
+}
+
+#[gpui::test]
+fn the_insert_submenu_has_a_table_row_that_makes_a_table(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open_with_menus(paragraphs(&["One", "Two"]), cx);
+    right_click(&editor, 0, 1, cx);
+    assert!(!item(&tools, "Insert > Table", cx).is_disabled());
+    choose("Table", cx);
+    editor.read_with(cx, |editor, _| {
+        let kinds: Vec<bool> = editor
+            .document()
+            .blocks()
+            .iter()
+            .map(|block| block.kind().is_table())
+            .collect();
+        assert!(kinds.contains(&true), "{kinds:?}");
+    });
+}
+
+#[gpui::test]
+fn insert_table_from_the_menu_in_a_cell_goes_after_the_table(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open_with_menus(a_table_document(), cx);
+    let at = cell_bytes(&editor, 1, 1, 1, cx).start + 2;
+    right_click(&editor, 1, at, cx);
+    assert!(!item(&tools, "Insert > Table", cx).is_disabled());
+    choose("Table", cx);
+    editor.read_with(cx, |editor, _| {
+        let tables: Vec<usize> = editor
+            .document()
+            .blocks()
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| block.kind().is_table())
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(tables.len(), 2, "{tables:?}");
+        assert_eq!(tables[0], 1, "the first table stays where it was");
+        assert!(tables[1] > 1, "the new one goes after it: {tables:?}");
+    });
+}
+
+#[gpui::test]
+fn the_table_rows_check_an_alignment_only_when_every_covered_column_has_it(
+    cx: &mut TestAppContext,
+) {
+    setup(cx);
+    let (tools, editor, cx) = open_with_menus(a_table_of_mixed_columns(), cx);
+    let a = cell_bytes(&editor, 1, 0, 0, cx).start;
+    let c = cell_bytes(&editor, 1, 1, 2, cx).start;
+    // The rectangle over all three columns: left, centre and right mixed.
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| state.set_selection(Selection::new(Position::new(1, a), Position::new(1, c))),
+            cx,
+        );
+    });
+    cx.simulate_keystrokes("ctrl-enter");
+    for label in ["Table > Left", "Table > Centre", "Table > Right"] {
+        assert_eq!(item(&tools, label, cx).is_checked(), Some(false), "{label}");
+    }
+    // Equal column widths: checked while no widths are set.
+    assert_eq!(
+        item(&tools, "Table > Equal Column Widths", cx).is_checked(),
+        Some(true)
+    );
+    cx.simulate_keystrokes("escape");
+
+    // Over one column the alignment of that column.
+    editor.update(cx, |editor, cx| {
+        editor.edit(
+            |state| state.set_selection(Selection::new(Position::new(1, a), Position::new(1, a))),
+            cx,
+        );
+    });
+    cx.simulate_keystrokes("ctrl-enter");
+    assert_eq!(item(&tools, "Table > Left", cx).is_checked(), Some(true));
+    cx.simulate_keystrokes("escape");
+
+    // Widths set: Equal Column Widths is not checked.
+    cx.simulate_keystrokes("ctrl-enter");
+    choose("Wider Column", cx);
+    cx.simulate_keystrokes("ctrl-enter");
+    assert_eq!(
+        item(&tools, "Table > Equal Column Widths", cx).is_checked(),
+        Some(false)
+    );
 }

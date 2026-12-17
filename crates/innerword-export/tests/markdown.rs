@@ -7,13 +7,14 @@ use std::collections::BTreeMap;
 
 use innerword_core::{
     Alignment, Block, BlockKind, Document, EditorState, Highlight, Image, ImageId, ImageWidth,
-    InlineAttrs, InlineStyle, Position, Rgb, Selection,
+    InlineAttrs, InlineStyle, Position, Rgb, Selection, Table,
+    table::{CELL_END, ROW_END},
 };
 use innerword_export::{
-    ExportAsset, ExportFormat, ExportOptions, ExportSource, ImageData, ImageFileFormat,
-    ImageSource, MarkdownComments, MarkdownHighlight, MarkdownImages, MarkdownOptions,
-    MarkdownPageBreak, PartTitles, export, export_package, images_dir_name, to_markdown,
-    to_plain_text,
+    EMPTY_HEADER_ROW_MARK, ExportAsset, ExportFormat, ExportOptions, ExportSource, ImageData,
+    ImageFileFormat, ImageSource, MarkdownComments, MarkdownHighlight, MarkdownImages,
+    MarkdownOptions, MarkdownPageBreak, PartTitles, PlainTextOptions, export, export_package,
+    images_dir_name, to_markdown, to_plain_text,
 };
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
@@ -129,6 +130,14 @@ enum Kind {
     /// An image alone in its paragraph, with its destination. Its text is
     /// the alternative text.
     Image(String),
+    /// A table: each column's alignment as `l`, `c` or `r`, and whether the
+    /// first row is a header. Its text is the cells' text with a cell
+    /// separator between two cells of a row and a row separator between two
+    /// rows.
+    Table {
+        aligns: String,
+        header: bool,
+    },
 }
 
 /// One block of the document in reading order: its kind, how many list
@@ -203,6 +212,15 @@ fn parse(markdown: &str) -> Vec<Line> {
 
     let mut in_footnote = false;
     let mut in_image = false;
+    // The table being read: its line, where its head row ends in the text,
+    // and whether the next cell is the first of its row.
+    let mut table: Option<usize> = None;
+    let mut head_end = 0usize;
+    // The head row of the table being read, and whether it held the mark
+    // of an empty header row.
+    let mut in_head = false;
+    let mut head_marked = false;
+    let mut first_cell = true;
     for event in Parser::new_ext(markdown, parser_options()) {
         // Footnote definitions hold comments, not document text.
         match event {
@@ -315,6 +333,64 @@ fn parse(markdown: &str) -> Vec<Line> {
                     lines[i].kind = Kind::Todo(done);
                 }
             }
+            Event::Start(Tag::Table(aligns)) => {
+                let aligns: String = aligns
+                    .iter()
+                    .map(|a| match a {
+                        pulldown_cmark::Alignment::Center => 'c',
+                        pulldown_cmark::Alignment::Right => 'r',
+                        _ => 'l',
+                    })
+                    .collect();
+                table = Some(start(
+                    &mut lines,
+                    Kind::Table {
+                        aligns,
+                        header: true,
+                    },
+                ));
+                cur = None;
+            }
+            Event::Start(Tag::TableHead) => {
+                first_cell = true;
+                in_head = true;
+                head_marked = false;
+            }
+            Event::End(TagEnd::TableHead) => {
+                head_end = lines[table.expect("a table")].text.len();
+                in_head = false;
+            }
+            Event::Start(Tag::TableRow) => {
+                first_cell = true;
+                lines[table.expect("a table")]
+                    .text
+                    .push((ROW_END, Style::default()));
+            }
+            Event::End(TagEnd::TableRow) => {}
+            Event::Start(Tag::TableCell) => {
+                let line = table.expect("a table");
+                if !first_cell {
+                    lines[line].text.push((CELL_END, Style::default()));
+                }
+                first_cell = false;
+                cur = Some(line);
+            }
+            Event::End(TagEnd::TableCell) => cur = None,
+            Event::End(TagEnd::Table) => {
+                // A head row with nothing in it says: no header, and is not
+                // a row (unless it has the mark that says it is one).
+                let line = &mut lines[table.take().expect("a table")];
+                let empty =
+                    !head_marked && line.text[..head_end].iter().all(|(c, _)| *c == CELL_END);
+                if empty {
+                    let from = (head_end + 1).min(line.text.len());
+                    line.text.drain(..from);
+                    if let Kind::Table { header, .. } = &mut line.kind {
+                        *header = false;
+                    }
+                }
+                cur = None;
+            }
             Event::Start(Tag::Strong) => bold += 1,
             Event::End(TagEnd::Strong) => bold -= 1,
             Event::Start(Tag::Emphasis) => italic += 1,
@@ -352,6 +428,12 @@ fn parse(markdown: &str) -> Vec<Line> {
                 "</code>" => html_code -= 1,
                 "<del>" => strike += 1,
                 "</del>" => strike -= 1,
+                // A line break in a table cell.
+                "<br>" => {
+                    let i = cur.unwrap_or_else(|| panic!("<br> outside a cell in:\n{markdown}"));
+                    lines[i].text.push(('\n', Style::default()));
+                }
+                t if in_head && t == EMPTY_HEADER_ROW_MARK => head_marked = true,
                 t if t.starts_with("<span ") || t == "</span>" || t.starts_with("<!--") => {}
                 other => panic!("unexpected inline HTML {other:?} in:\n{markdown}"),
             },
@@ -465,6 +547,69 @@ fn block_text(block: &Block, options: &MarkdownOptions, heading: bool) -> Vec<(c
     out
 }
 
+/// What a parser finds of a table: its cells' text between separators. A
+/// header row with nothing in it is no header and no row, unless it has
+/// [`EMPTY_HEADER_ROW_MARK`], which the exporter writes into a header row
+/// whose cells are all empty.
+fn expected_table(block: &Block, table: &Table, options: &MarkdownOptions, depth: usize) -> Line {
+    let mut rows: Vec<Vec<Vec<(char, Style)>>> = Vec::new();
+    for (cell, _) in block.cells() {
+        if cell.column == 0 {
+            rows.push(Vec::new());
+        }
+        let content = block.cell_content(cell).expect("a cell");
+        rows.last_mut()
+            .expect("a row")
+            .push(block_text(&content, options, false));
+    }
+    let header = table.header();
+    if header && rows[0].iter().all(Vec::is_empty) {
+        // A header of white space is written as its no-break spaces, one
+        // at least in a cell that has any.
+        let texts: Vec<String> = block
+            .cells()
+            .filter(|(cell, _)| cell.row == 0)
+            .map(|(cell, _)| block.cell_content(cell).expect("a cell").text().to_string())
+            .collect();
+        // A header row with nothing in it at all is written with the mark
+        // that says it is one, and stays.
+        if !texts.iter().all(String::is_empty) {
+            for (cell, text) in rows[0].iter_mut().zip(&texts) {
+                let spaces = text.chars().filter(|c| *c == '\u{a0}').count();
+                if !text.is_empty() {
+                    *cell = vec![('\u{a0}', Style::default()); spaces.max(1)];
+                }
+            }
+        }
+    }
+    let mut text: Vec<(char, Style)> = Vec::new();
+    for (r, row) in rows.into_iter().enumerate() {
+        if r > 0 {
+            text.push((ROW_END, Style::default()));
+        }
+        for (c, cell) in row.into_iter().enumerate() {
+            if c > 0 {
+                text.push((CELL_END, Style::default()));
+            }
+            text.extend(cell);
+        }
+    }
+    let aligns = table
+        .aligns()
+        .iter()
+        .map(|a| match a {
+            Alignment::Center => 'c',
+            Alignment::Right => 'r',
+            _ => 'l',
+        })
+        .collect();
+    Line {
+        kind: Kind::Table { aligns, header },
+        depth,
+        text,
+    }
+}
+
 fn expected(doc: &Document, options: &MarkdownOptions) -> Vec<Line> {
     let ordinals = doc.numbered_ordinals(0..doc.block_count());
     let mut stack: Vec<u8> = Vec::new();
@@ -508,7 +653,13 @@ fn expected(doc: &Document, options: &MarkdownOptions) -> Vec<Line> {
             // A reference to the stored image: no test that compares with
             // this writes picture files.
             BlockKind::Image(image) => Kind::Image(format!("image:{}", image.id)),
+            // (Read cell by cell below.)
+            BlockKind::Table(_) => Kind::Para,
         };
+        if let BlockKind::Table(table) = block.kind() {
+            lines.push(expected_table(block, table, options, depth));
+            continue;
+        }
         let text = match block.kind() {
             BlockKind::CodeBlock { .. } => {
                 let mut t = block.text().to_string();
@@ -599,6 +750,35 @@ fn round_trip_with(doc: &Document, options: &MarkdownOptions) -> String {
 #[track_caller]
 fn round_trip(blocks: Vec<Block>) -> String {
     round_trip_with(&Document::from_blocks(blocks), &MarkdownOptions::default())
+}
+
+// ----- tables -----------------------------------------------------------------------------
+
+/// A table of `rows` of cells with the alignments `aligns` (`l`, `c`, `r`).
+fn table_of(rows: Vec<Vec<Block>>, aligns: &str, header: bool) -> Block {
+    let mut table = Table::new(aligns.len(), header);
+    for (i, a) in aligns.chars().enumerate() {
+        table = table.with_align(
+            i,
+            match a {
+                'c' => Alignment::Center,
+                'r' => Alignment::Right,
+                _ => Alignment::Left,
+            },
+        );
+    }
+    Block::table_with_cells(table, rows)
+}
+
+/// A table of plain cells.
+fn grid(rows: &[&[&str]], aligns: &str, header: bool) -> Block {
+    table_of(
+        rows.iter()
+            .map(|row| row.iter().map(|text| Block::paragraph(text)).collect())
+            .collect(),
+        aligns,
+        header,
+    )
 }
 
 // ----- exact output: blocks ---------------------------------------------------------------
@@ -3027,6 +3207,7 @@ fn dump_case(seed: u64, doc: &Document, options: &MarkdownOptions, markdown: &st
             Kind::Rule => "rule".to_string(),
             Kind::Html(_) => "html".to_string(),
             Kind::Image(destination) => format!("image:{destination}"),
+            Kind::Table { aligns, header } => format!("table:{aligns}:{}", u8::from(*header)),
         };
         let text: String = line.text.iter().map(|(c, _)| *c).collect();
         let hex: String = text.bytes().map(|b| format!("{b:02x}")).collect();
@@ -3234,3 +3415,219 @@ fn footnote_comments_keep_their_text() {
 // ----- import: the corpus and the round trips with the importer ---------------------------
 
 mod import;
+
+// ----- tables -----------------------------------------------------------------------------
+
+#[test]
+fn an_empty_table_is_exported_and_never_taken_for_a_blank_line() {
+    // Markdown: a table of one empty cell is a table, not a blank line (a
+    // header row with nothing in it has the mark that says it is one).
+    let one = Block::table(1, 1, true);
+    assert_eq!(md(vec![one.clone()]), "| <!-- header row --> |\n| --- |\n");
+    assert_eq!(
+        md(vec![
+            Block::paragraph("a"),
+            Block::table(1, 1, false),
+            Block::paragraph("b")
+        ]),
+        "a\n\n|  |\n| --- |\n|  |\n\nb\n"
+    );
+    assert_eq!(
+        md(vec![Block::table(2, 3, false)]),
+        "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n"
+    );
+    // The same as a parser reads it.
+    round_trip(vec![Block::table(2, 2, false)]);
+    round_trip(vec![Block::table(3, 1, true)]);
+    round_trip(vec![
+        Block::paragraph("a"),
+        Block::table(1, 1, false),
+        Block::paragraph("b"),
+    ]);
+    // Plain text: a table of empty cells is its tabs and line breaks.
+    let plain = |blocks: Vec<Block>| {
+        let doc = Document::from_blocks(blocks);
+        to_plain_text(&ExportSource::from(&doc), &Default::default())
+    };
+    assert_eq!(
+        plain(vec![
+            Block::paragraph("a"),
+            Block::table(2, 2, false),
+            Block::paragraph("b")
+        ]),
+        "a\n\n\t\n\t\n\nb\n"
+    );
+    // A table of one empty cell has no text to write, and it is no blank
+    // line either: it adds nothing between two paragraphs, where an empty
+    // paragraph adds a line.
+    assert_eq!(
+        plain(vec![
+            Block::paragraph("a"),
+            Block::table(1, 1, false),
+            Block::paragraph("b")
+        ]),
+        "a\n\nb\n"
+    );
+    assert_eq!(
+        plain(vec![
+            Block::paragraph("a"),
+            Block::paragraph(""),
+            Block::paragraph("b")
+        ]),
+        "a\n\n\nb\n"
+    );
+    // A table is a block of the document that is not blank: it is the
+    // first text of a collection part's title check and an empty line is not.
+    let doc = Document::from_blocks(vec![Block::table(2, 2, false)]);
+    assert_eq!(
+        to_plain_text(&ExportSource::from(&doc), &Default::default()),
+        "\t\n\t\n"
+    );
+}
+
+#[test]
+fn the_plain_text_export_of_a_table_is_its_flat_text() {
+    let linked = InlineAttrs {
+        link: Some("https://example.com".to_string()),
+        ..plain()
+    };
+    let table = table_of(
+        vec![
+            vec![
+                Block::paragraph("Item"),
+                Block::paragraph("Price"),
+                Block::paragraph("Note"),
+            ],
+            vec![
+                p(&[("Ink", bold()), ("\nblack", plain())]),
+                p(&[("12", linked)]),
+                Block::paragraph(""),
+            ],
+        ],
+        "lrc",
+        true,
+    );
+    let doc = Document::from_blocks(vec![table.clone()]);
+    let flat = "Item\tPrice\tNote\nInk black\t12\t";
+    assert_eq!(doc.plain_text(), flat);
+    assert_eq!(table.flat_text(), flat);
+    // Character for character, whatever the options do to text.
+    for options in [PlainTextOptions::default(), PlainTextOptions::social()] {
+        assert_eq!(
+            to_plain_text(&ExportSource::from(&doc), &options),
+            format!("{flat}\n")
+        );
+    }
+    // Among other blocks: set apart by blank lines, the table's own text
+    // untouched (no trimmed edge, no list, no quote).
+    let doc = Document::from_blocks(vec![
+        Block::paragraph("Intro"),
+        table,
+        Block::with_text(BlockKind::BulletItem, "after"),
+    ]);
+    assert_eq!(
+        to_plain_text(&ExportSource::from(&doc), &Default::default()),
+        format!("Intro\n\n{flat}\n\n• after\n")
+    );
+    // The text agents read, and the text an edit matches, is the same one.
+    let fragment = doc.to_fragment();
+    assert_eq!(fragment.to_plain_text(), doc.plain_text());
+}
+
+#[test]
+fn a_table_comment_is_written_inside_its_cell() {
+    let mut ed = EditorState::new(Document::from_blocks(vec![
+        grid(&[&["Item", "Price"], &["Ink", "12"]], "lr", true),
+        Block::paragraph("After"),
+    ]));
+    // "Ink" is bytes 11..14 of the table's text.
+    ed.set_selection(Selection::new(Position::new(0, 11), Position::new(0, 14)));
+    ed.add_comment("Check | the ink", "Ada", 1).unwrap();
+    let doc = ed.into_document();
+    let html = MarkdownOptions {
+        comments: MarkdownComments::HtmlComments,
+        ..Default::default()
+    };
+    let out = to_markdown(&ExportSource::from(&doc), &html);
+    assert_eq!(
+        out,
+        "| Item | Price |\n| --- | ---: |\n| Ink<!-- Ada: Check \\| the ink --> | 12 |\n\nAfter\n"
+    );
+    assert_eq!(parse(&out), expected(&doc, &html));
+    let notes = MarkdownOptions {
+        comments: MarkdownComments::Footnotes,
+        ..Default::default()
+    };
+    let out = to_markdown(&ExportSource::from(&doc), &notes);
+    assert_eq!(
+        out,
+        "| Item | Price |\n| --- | ---: |\n| Ink[^1] | 12 |\n\nAfter\n\n[^1]: **Ada:** Check | the ink\n"
+    );
+    assert_eq!(parse(&out), expected(&doc, &notes));
+}
+
+#[test]
+fn random_tables_round_trip() {
+    for seed in 1..=seeds(3000) {
+        let mut rng = Rng(seed.wrapping_mul(0xA24B_AED4_963E_E407) | 1);
+        let rows = 1 + rng.below(4);
+        let columns = 1 + rng.below(4);
+        let aligns: String = (0..columns)
+            .map(|_| ["l", "c", "r"][rng.below(3)])
+            .collect();
+        let grid: Vec<Vec<Block>> = (0..rows)
+            .map(|_| {
+                (0..columns)
+                    .map(|_| {
+                        let mut cell = Block::new(BlockKind::Paragraph);
+                        for _ in 0..rng.below(4) {
+                            // Now and then a link whose text is its own
+                            // address (an autolink), with a pipe or not.
+                            if rng.chance(10) {
+                                let url = rng.pick(&[
+                                    "https://example.com/a|b",
+                                    "mailto:a|b@example.com",
+                                    "https://example.com/x",
+                                    "https://fonts.example/css?family=A|B+C",
+                                ]);
+                                cell = cell.with_span(
+                                    url,
+                                    InlineAttrs {
+                                        link: Some(url.to_string()),
+                                        ..InlineAttrs::default()
+                                    },
+                                );
+                                continue;
+                            }
+                            let n = 1 + rng.below(4);
+                            let text = random_text(&mut rng, n);
+                            let attrs = random_attrs(&mut rng);
+                            cell = cell.with_span(&text, attrs);
+                        }
+                        cell
+                    })
+                    .collect()
+            })
+            .collect();
+        let header = rng.chance(60);
+        let doc = Document::from_blocks(vec![
+            Block::paragraph("before"),
+            table_of(grid, &aligns, header),
+            Block::paragraph("after"),
+        ]);
+        let options = match seed % 3 {
+            0 => MarkdownOptions::strict(),
+            1 => MarkdownOptions {
+                colors: true,
+                fonts: true,
+                ..Default::default()
+            },
+            _ => MarkdownOptions::default(),
+        };
+        let result = std::panic::catch_unwind(|| round_trip_with(&doc, &options));
+        if let Err(e) = result {
+            eprintln!("seed {seed} failed");
+            std::panic::resume_unwind(e);
+        }
+    }
+}

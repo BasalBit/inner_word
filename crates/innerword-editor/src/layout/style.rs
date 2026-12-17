@@ -33,6 +33,14 @@ pub(crate) const QUOTE_GUTTER: f32 = 20.;
 pub(crate) const CODE_PADDING: f32 = 14.;
 /// Vertical inner padding of a code block.
 const CODE_PADDING_V: f32 = 10.;
+/// Room left and right of the text of a table's cell, in points.
+pub(crate) const TABLE_PAD_X: f32 = 6.;
+/// Room above and below the text of a table's cell, in points.
+pub(crate) const TABLE_PAD_Y: f32 = 4.;
+/// The room of the double rule under a table's header row: from its first
+/// hairline to its second, which is the line between the header and the
+/// row after it.
+pub(crate) const TABLE_HEADER_RULE: f32 = 3.;
 /// Line height ratio of compact editors.
 const COMPACT_LINE_HEIGHT: f32 = 1.45;
 /// The narrowest a picture is drawn, in points (less in a column that is

@@ -470,7 +470,14 @@ impl Editor {
                     }],
                     cx,
                 ),
-                None => self.user_edit(|state| state.paste(&fragment), cx) == Some(true),
+                None => {
+                    let joins = self.paste_overflows(&fragment);
+                    let pasted = self.user_edit(|state| state.paste(&fragment), cx) == Some(true);
+                    if pasted && joins {
+                        self.table_notice(crate::events::TableNotice::PasteJoined, cx);
+                    }
+                    pasted
+                }
             };
             self.touch_images(pasted, &images, cx);
             return;
@@ -521,7 +528,7 @@ impl Editor {
         }
 
         if let Some(text) = item.and_then(|item| item.text()) {
-            self.user_edit(|state| state.paste_plain_text(&text), cx);
+            self.paste_plain_text(&text, cx);
         }
     }
 

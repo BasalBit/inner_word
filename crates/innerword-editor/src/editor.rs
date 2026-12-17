@@ -167,6 +167,9 @@ pub struct Editor {
     /// coordinates, with the block they belong to: where a press starts a
     /// resize.
     pub(crate) image_handles: Option<(BlockId, [Bounds<Pixels>; 4])>,
+    /// The inner borders of tables the last frame drew, in window
+    /// coordinates: where a press starts the drag of a column's border.
+    pub(crate) border_zones: Vec<crate::tables::BorderZone>,
     /// Files are dragged over the editor: the boundary between blocks
     /// they would be dropped at (the index of the block after it).
     pub(crate) file_drop: Option<usize>,
@@ -223,6 +226,10 @@ pub struct Editor {
     /// The sheets of the last frame, in window coordinates.
     #[cfg(test)]
     pub(crate) painted_sheets: Vec<gpui::Bounds<Pixels>>,
+    /// Everything the last frame painted behind the text (rules, panels,
+    /// tints, a table's grid), in window coordinates.
+    #[cfg(test)]
+    pub(crate) painted_back: Vec<gpui::Bounds<Pixels>>,
     /// What the last frame painted for each image block on screen.
     #[cfg(test)]
     pub(crate) painted_images: Vec<crate::element::PaintedImage>,
@@ -236,6 +243,10 @@ pub struct Editor {
     /// What the chip beside a handle said in the last frame.
     #[cfg(test)]
     pub(crate) painted_chip: Option<String>,
+    /// The cursor requests of the last frame, in the order they were made
+    /// (the last one that holds a point wins there).
+    #[cfg(test)]
+    pub(crate) painted_cursors: Vec<(gpui::Bounds<Pixels>, gpui::CursorStyle)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -303,7 +314,7 @@ impl Editor {
                 this.blink_task = None;
                 this.blink_on = true;
                 this.end_composition();
-                this.cancel_image_drag(cx);
+                this.cancel_pointer_drag(cx);
                 this.drag = None;
                 this.drag_scroll = None;
                 this.drag_scrolling = false;
@@ -426,6 +437,7 @@ impl Editor {
             ticks: TickSprites::default(),
             document_serial: 0,
             image_handles: None,
+            border_zones: Vec::new(),
             file_drop: None,
             drag_escape: None,
             link_hover: false,
@@ -458,6 +470,8 @@ impl Editor {
             #[cfg(test)]
             painted_sheets: Vec::new(),
             #[cfg(test)]
+            painted_back: Vec::new(),
+            #[cfg(test)]
             painted_images: Vec::new(),
             #[cfg(test)]
             painted_ticks: Vec::new(),
@@ -465,6 +479,8 @@ impl Editor {
             painted_drop_line: None,
             #[cfg(test)]
             painted_chip: None,
+            #[cfg(test)]
+            painted_cursors: Vec::new(),
             _subscriptions: subscriptions,
         };
         // A long document: its words are counted in the background.
@@ -610,6 +626,7 @@ impl Editor {
         self.drag_scrolling = false;
         self.checkbox_hits.clear();
         self.image_handles = None;
+        self.border_zones.clear();
         self.file_drop = None;
         // Pictures on their way into the old document do not arrive in
         // this one. (The decoded pictures stay: an image is named by its
@@ -826,6 +843,12 @@ impl Editor {
             // Spelling marks move with the text of the changed blocks.
             if let Some(splice) = change.blocks {
                 self.spelling.apply_change(self.state.document(), splice);
+            }
+            // A border that is dragged holds its table as it was at the
+            // press: a change that removed the table or changed its
+            // columns ends the drag.
+            if change.blocks.is_some() {
+                self.check_column_resize(cx);
             }
             if change.blocks.is_some() && !self.in_ime_edit {
                 // An edit from elsewhere during a composition: the marked

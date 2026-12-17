@@ -12,12 +12,25 @@ use crate::host::VimHost;
 /// A linewise register holds whole blocks (kind, alignment, indent and
 /// inline formatting included), so `ddp` moves a heading as a heading. A
 /// characterwise register holds the copied part of each block it spans.
+///
+/// A table has lines of its own, the lines of its cells, so there are
+/// three kinds of register and each is put one way (`docs/tables-design.md`,
+/// 3.10): *lines of a cell* (a linewise register with [`cell_lines`]
+/// set: one paragraph holding the lines), *whole blocks* (any other
+/// linewise register) and *characterwise*.
+///
+/// [`cell_lines`]: RegisterContent::cell_lines
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegisterContent {
     /// The content. Comment anchors never travel in fragments.
     pub fragment: Fragment,
     /// Whole lines (`yy`, `dd`, Visual Line) rather than a run of text.
     pub linewise: bool,
+    /// The lines are lines of one cell of a table: the fragment is one
+    /// paragraph holding them, joined by line breaks. Put in a cell they go
+    /// in as lines of the cell; anywhere else they are one paragraph per
+    /// line. Only a linewise register has it.
+    pub cell_lines: bool,
 }
 
 impl RegisterContent {
@@ -26,6 +39,7 @@ impl RegisterContent {
         RegisterContent {
             fragment,
             linewise: false,
+            cell_lines: false,
         }
     }
 
@@ -34,6 +48,17 @@ impl RegisterContent {
         RegisterContent {
             fragment,
             linewise: true,
+            cell_lines: false,
+        }
+    }
+
+    /// A linewise register of lines of one cell of a table: `fragment` is
+    /// one paragraph holding them.
+    pub fn cell_lines(fragment: Fragment) -> RegisterContent {
+        RegisterContent {
+            fragment,
+            linewise: true,
+            cell_lines: true,
         }
     }
 
@@ -80,18 +105,36 @@ impl RegisterContent {
     }
 
     /// Appends `other` (an upper-case register name). Two characterwise
-    /// parts are joined inline; as soon as either part is linewise the
-    /// result is linewise and the parts stay separate lines.
+    /// parts are joined inline, but never a block that stands apart (a
+    /// void block, a table): a yanked table's cells never run together
+    /// and no separator reaches a paragraph. As soon as either part is
+    /// linewise the result is linewise and the parts stay separate lines;
+    /// two parts that are both lines of a cell stay lines of a cell, their
+    /// lines joined by a line break into the one paragraph, and any other
+    /// pair makes whole blocks.
     pub(crate) fn append(&mut self, other: &RegisterContent) {
         let mut blocks: Vec<Block> = self.fragment.blocks().to_vec();
         let add = other.fragment.blocks();
+        if self.cell_lines
+            && other.cell_lines
+            && let ([own], [more]) = (blocks.as_slice(), add)
+        {
+            let mut joined = own.clone().with_span("\n", Default::default());
+            for (_, text, attrs) in more.text_spans() {
+                joined = joined.with_span(text, attrs.clone());
+            }
+            self.fragment = Fragment::new(vec![joined]);
+            return;
+        }
         if self.linewise || other.linewise || blocks.is_empty() || add.is_empty() {
+            // (Appended to nothing, the lines of a cell stay lines of a cell.)
+            self.cell_lines = blocks.is_empty() && other.cell_lines;
             blocks.extend(add.iter().cloned());
             self.linewise = self.linewise || other.linewise;
         } else {
             let last = blocks.pop().expect("non-empty");
             let first = &add[0];
-            if last.is_void() || first.is_void() {
+            if last.kind().stands_apart() || first.kind().stands_apart() {
                 blocks.push(last);
                 blocks.push(first.clone());
             } else {

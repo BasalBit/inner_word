@@ -422,3 +422,138 @@ fn the_buttons_of_the_popover_say_what_they_do(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
 }
+
+#[gpui::test]
+fn a_link_over_cells_links_each_cells_text(cx: &mut TestAppContext) {
+    setup(cx);
+    let (tools, editor, cx) = open(
+        Document::from_blocks(vec![
+            Block::paragraph("Before"),
+            grid(
+                &[
+                    &["https://one.example", "Docs"],
+                    &["Manual", "https://two.example"],
+                ],
+                false,
+            ),
+            Block::paragraph("After"),
+        ]),
+        cx,
+    );
+    let link_in = |editor: &gpui::Entity<innerword_editor::Editor>,
+                   row: usize,
+                   column: usize,
+                   cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            let block = &editor.document().blocks()[1];
+            let cell = block
+                .cell_range(innerword_core::Cell::new(row, column))
+                .unwrap();
+            let links: Vec<Option<String>> = cell
+                .clone()
+                .map(|offset| block.attrs_at(offset).and_then(|attrs| attrs.link.clone()))
+                .collect();
+            // The separator after the cell is never linked.
+            let after = block
+                .attrs_at(cell.end)
+                .and_then(|attrs| attrs.link.clone());
+            (links, after)
+        })
+    };
+
+    // A selection inside one cell is as it was: its text is prefilled when
+    // it is an address.
+    let one = cell_bytes(&editor, 1, 0, 0, cx);
+    select(&editor, TextRange::in_block(1, one.start, one.end), cx);
+    cx.simulate_keystrokes("cmd-k");
+    assert_eq!(active(&tools, cx), Some(ToolKind::Link));
+    assert_eq!(field(&tools, cx).as_deref(), Some("https://one.example"));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(active(&tools, cx), None);
+
+    // Over all four cells nothing is prefilled: the text of the cells is
+    // not one text.
+    let (first, last) = (
+        cell_bytes(&editor, 1, 0, 0, cx).start,
+        cell_bytes(&editor, 1, 1, 1, cx).end,
+    );
+    select(&editor, TextRange::in_block(1, first, last), cx);
+    cx.simulate_keystrokes("cmd-k");
+    assert_eq!(active(&tools, cx), Some(ToolKind::Link));
+    assert_eq!(field(&tools, cx).as_deref(), Some(""));
+    cx.simulate_input("example.org/all");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(active(&tools, cx), None);
+
+    let url = "https://example.org/all";
+    for (row, column, length) in [(0, 0, 19), (0, 1, 4), (1, 0, 6), (1, 1, 19)] {
+        let (links, after) = link_in(&editor, row, column, cx);
+        assert_eq!(links.len(), length);
+        assert!(
+            links.iter().all(|link| link.as_deref() == Some(url)),
+            "cell {row},{column} is linked whole: {links:?}"
+        );
+        if (row, column) != (1, 1) {
+            assert_eq!(after, None, "the separator after {row},{column} is not");
+        }
+    }
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.document().blocks()[1].row_count(), 2);
+        assert_eq!(editor.document().blocks()[1].column_count(), 2);
+    });
+
+    // One undo step takes every link out again.
+    cx.simulate_keystrokes("cmd-z");
+    for (row, column) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let (links, _) = link_in(&editor, row, column, cx);
+        assert!(links.iter().all(Option::is_none), "{row},{column}");
+    }
+
+    // Two cells of one column: the same, and the cells beside stay as
+    // they are.
+    let (first, last) = (
+        cell_bytes(&editor, 1, 0, 1, cx).start,
+        cell_bytes(&editor, 1, 1, 1, cx).end,
+    );
+    select(&editor, TextRange::in_block(1, first, last), cx);
+    cx.simulate_keystrokes("cmd-k");
+    cx.simulate_input("example.net");
+    cx.simulate_keystrokes("enter");
+    for (row, column, linked) in [(0, 1, true), (1, 1, true), (0, 0, false), (1, 0, false)] {
+        let (links, _) = link_in(&editor, row, column, cx);
+        assert_eq!(
+            links.iter().all(Option::is_some),
+            linked,
+            "cell {row},{column}"
+        );
+        assert_eq!(links.iter().any(Option::is_some), linked);
+    }
+
+    // The link popover's remove button takes them out of every covered cell.
+    select(&editor, TextRange::in_block(1, first, last), cx);
+    cx.simulate_keystrokes("cmd-shift-k");
+    for (row, column) in [(0, 1), (1, 1)] {
+        let (links, _) = link_in(&editor, row, column, cx);
+        assert!(links.iter().all(Option::is_none), "{row},{column}");
+    }
+}
+
+#[gpui::test]
+fn the_link_popover_prefills_nothing_over_cells_even_with_one_of_them_empty(
+    cx: &mut TestAppContext,
+) {
+    setup(cx);
+    let (tools, editor, cx) = open(
+        Document::from_blocks(vec![grid(&[&["https://one.example", ""]], false)]),
+        cx,
+    );
+    // The text of the two cells reads as one address with a tab after it.
+    let (first, last) = (
+        cell_bytes(&editor, 0, 0, 0, cx).start,
+        cell_bytes(&editor, 0, 0, 1, cx).end,
+    );
+    select(&editor, TextRange::in_block(0, first, last), cx);
+    cx.simulate_keystrokes("cmd-k");
+    assert_eq!(active(&tools, cx), Some(ToolKind::Link));
+    assert_eq!(field(&tools, cx).as_deref(), Some(""));
+}

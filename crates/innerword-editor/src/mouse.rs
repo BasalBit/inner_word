@@ -55,11 +55,16 @@
 //! The image is held by the id of its block. A change from elsewhere that
 //! is taken over in the middle of a drag (`Editor::adopt_document`) either
 //! still has the block, and the drag goes on, or not, and it ends.
+//!
+//! **A column's border** of a table is dragged the same way (a preview, a
+//! chip, `escape`, one undo step at the release): `crate::tables`.
 
 use std::{ops::Range, time::Duration};
 
 use gpui::{Context, MouseDownEvent, MouseMoveEvent, Pixels, Point, Window, point, px};
-use innerword_core::{Alignment, BlockId, Image, ImageWidth, Position, Selection, TextRange, text};
+use innerword_core::{
+    Alignment, BlockId, Document, Image, ImageWidth, Position, Selection, TextRange, text,
+};
 
 use crate::{
     editor::Editor,
@@ -68,6 +73,7 @@ use crate::{
     intercept::{InterceptPriority, KeyDisposition},
     layout::style::MIN_IMAGE_WIDTH,
     scroll::{Autoscroll, PendingScroll},
+    tables::ColumnResize,
 };
 
 /// How often a drag outside the viewport scrolls.
@@ -130,6 +136,9 @@ pub(crate) enum Drag {
     /// Not a selection: a picture was pressed, and is dragged once the
     /// pointer has moved far enough.
     MoveImage(ImageMove),
+    /// Not a selection: the border between two columns of a table is
+    /// being dragged (`crate::tables`).
+    ResizeColumn(ColumnResize),
 }
 
 impl Editor {
@@ -199,6 +208,17 @@ impl Editor {
             return;
         }
 
+        // The border between two columns of a table: the pointer trades
+        // width between them. Not with shift (that extends the selection)
+        // and not for a double click.
+        if !event.modifiers.shift
+            && event.click_count <= 1
+            && let Some(zone) = self.border_zone_at(event.position)
+            && self.start_column_resize(zone, event.position, cx)
+        {
+            return;
+        }
+
         // A picture: its image is selected (the caret goes onto its
         // block; shift extends the selection to it as to any place), and
         // dragging it on moves the block. However often it is clicked.
@@ -263,11 +283,20 @@ impl Editor {
         } else {
             Autoscroll::Fit
         };
+        // A double click selects the word, a triple click the paragraph,
+        // which in a table is the cell: never a separator, so never a
+        // second cell.
+        let document = self.state.document();
+        let word = word_at(document, position);
+        let paragraph = paragraph_at(document, position);
+        let in_a_table = document
+            .block(position.block)
+            .is_some_and(|block| block.is_table());
         self.edit_with(
             autoscroll,
             |state| match clicks {
-                2 => state.select_word_at(position),
-                3 => state.select_block(position.block),
+                2 => state.set_selection(Selection::new(word.start, word.end)),
+                3 => state.set_selection(Selection::new(paragraph.start, paragraph.end)),
                 _ if extend => state.set_selection(Selection::new(anchor, position)),
                 _ => state.set_caret(position),
             },
@@ -279,6 +308,9 @@ impl Editor {
             upstream && !matches!(clicks, 2 | 3) && self.state.selection().head == position;
         self.drag = Some(match clicks {
             2 => Drag::Words(self.state.selection().range()),
+            // A cell is not a block: a triple click in one goes on by
+            // words, which selects the rectangle once it leaves the cell.
+            3 if in_a_table => Drag::Words(self.state.selection().range()),
             3 => Drag::Blocks(position.block..position.block + 1),
             _ => Drag::Characters,
         });
@@ -335,23 +367,40 @@ impl Editor {
 
         let selection = self.state.selection();
         let range = selection.range();
+        // In a table whose cells the selection covers, what is selected
+        // is the rectangle, not the bytes between its ends: a cell between
+        // them that the rectangle leaves out is not inside.
+        let covered = self.state.covered_tables();
+        let in_covered_cells = |at: Position| {
+            let (_, rect) = covered.iter().find(|(index, _)| *index == at.block)?;
+            let block = self.state.document().block(at.block)?;
+            Some(
+                block
+                    .cell_at(at.offset)
+                    .is_some_and(|(cell, _)| rect.contains(cell)),
+            )
+        };
         let inside = !selection.is_collapsed()
             && match under {
-                Some(under) => range.start <= under && under < range.end,
+                Some(under) => {
+                    in_covered_cells(under).unwrap_or(range.start <= under && under < range.end)
+                }
                 // Not on a character (a margin, the end of a row, between
                 // two blocks): inside when the selection runs past it on
                 // both sides.
-                None => range.start < position && position < range.end,
+                None => in_covered_cells(position)
+                    .unwrap_or(range.start < position && position < range.end),
             };
         if !inside {
             // The word under the pointer, or just the caret.
             let word = under.and_then(|under| {
-                let block = self.state.document().block(under.block)?;
-                let segment = text::segment_at(block.text(), under.offset);
-                block.text()[segment.clone()]
+                let document = self.state.document();
+                let block = document.block(under.block)?;
+                let word = word_at(document, under);
+                block.text()[word.start.offset..word.end.offset]
                     .chars()
                     .any(|c| c.is_alphanumeric())
-                    .then(|| TextRange::in_block(under.block, segment.start, segment.end))
+                    .then_some(word)
             });
             self.edit_with(
                 Autoscroll::None,
@@ -455,7 +504,10 @@ impl Editor {
         self.extend_drag(cx);
         // A handle is not followed out of the viewport: the width only
         // goes sideways.
-        if !matches!(self.drag, Some(Drag::ResizeImage(_)) | None) {
+        if !matches!(
+            self.drag,
+            Some(Drag::ResizeImage(_)) | Some(Drag::ResizeColumn(_)) | None
+        ) {
             self.update_drag_scroll(cx);
         }
     }
@@ -503,6 +555,7 @@ impl Editor {
             match drag {
                 Some(Drag::ResizeImage(resize)) => self.finish_image_resize(resize, cx),
                 Some(Drag::MoveImage(moving)) => self.finish_image_move(moving, cx),
+                Some(Drag::ResizeColumn(resize)) => self.finish_column_resize(resize, cx),
                 _ => {}
             }
             if self.scrollbar.drag.take().is_some() {
@@ -565,6 +618,7 @@ impl Editor {
         match self.drag {
             Some(Drag::ResizeImage(_)) => return self.resize_image_to_pointer(cx),
             Some(Drag::MoveImage(_)) => return self.move_image_to_pointer(cx),
+            Some(Drag::ResizeColumn(_)) => return self.resize_column_to_pointer(cx),
             _ => {}
         }
         let (Some(drag), Some(viewport)) = (self.drag.clone(), self.viewport_bounds()) else {
@@ -586,13 +640,7 @@ impl Editor {
         let selection = match drag {
             Drag::Characters => Selection::new(self.state.selection().anchor, position),
             Drag::Words(origin) => {
-                let word =
-                    document
-                        .block(position.block)
-                        .map_or(TextRange::empty(position), |block| {
-                            let range = text::segment_at(block.text(), position.offset);
-                            TextRange::in_block(position.block, range.start, range.end)
-                        });
+                let word = word_at(document, position);
                 if position < origin.start {
                     Selection::new(origin.end, word.start)
                 } else {
@@ -612,7 +660,7 @@ impl Editor {
                 }
             }
             // Handled above: they select nothing.
-            Drag::ResizeImage(_) | Drag::MoveImage(_) => return,
+            Drag::ResizeImage(_) | Drag::MoveImage(_) | Drag::ResizeColumn(_) => return,
         };
         if selection != self.state.selection() {
             self.edit_with(Autoscroll::None, |state| state.set_selection(selection), cx);
@@ -754,9 +802,9 @@ impl Editor {
             .then_some(position.block)
     }
 
-    /// `escape` ends the drag of an image for as long as one lasts (see
-    /// the module documentation).
-    fn watch_escape(&mut self, cx: &mut Context<Self>) {
+    /// `escape` ends the drag of an image or of a column's border for as
+    /// long as one lasts (see the module documentation).
+    pub(crate) fn watch_escape(&mut self, cx: &mut Context<Self>) {
         let editor = cx.weak_entity();
         self.drag_escape = Some(
             self.interceptors
@@ -765,19 +813,20 @@ impl Editor {
                         return KeyDisposition::Pass;
                     }
                     editor
-                        .update(cx, |editor, cx| editor.cancel_image_drag(cx))
+                        .update(cx, |editor, cx| editor.cancel_pointer_drag(cx))
                         .ok();
                     KeyDisposition::Consumed
                 }),
         );
     }
 
-    /// Ends the drag of an image without changing anything: the picture
-    /// is as wide as it was and where it was.
-    pub(crate) fn cancel_image_drag(&mut self, cx: &mut Context<Self>) {
+    /// Ends the drag of an image, or of a column's border, without
+    /// changing anything: the picture is as wide as it was and where it
+    /// was, the table's columns as wide as they were.
+    pub(crate) fn cancel_pointer_drag(&mut self, cx: &mut Context<Self>) {
         if !matches!(
             self.drag,
-            Some(Drag::ResizeImage(_)) | Some(Drag::MoveImage(_))
+            Some(Drag::ResizeImage(_)) | Some(Drag::MoveImage(_)) | Some(Drag::ResizeColumn(_))
         ) {
             return;
         }
@@ -785,9 +834,10 @@ impl Editor {
         self.drag_escape = None;
         self.drag_scroll = None;
         self.drag_scrolling = false;
-        self.layout
-            .borrow_mut()
-            .set_image_preview(None, self.state.document());
+        let mut layout = self.layout.borrow_mut();
+        layout.set_image_preview(None, self.state.document());
+        layout.set_table_preview(None, self.state.document());
+        drop(layout);
         cx.notify();
     }
 
@@ -870,7 +920,7 @@ impl Editor {
             .and_then(|block| block.as_image());
         let Some(image) = image else {
             // The block is gone (a change from elsewhere).
-            return self.cancel_image_drag(cx);
+            return self.cancel_pointer_drag(cx);
         };
         let sideways = (self.last_mouse.x - resize.pressed_x) / self.view_zoom();
         // Away from the picture is wider: to the right for the handles on
@@ -928,7 +978,7 @@ impl Editor {
             return;
         };
         let Some(from) = self.block_index(moving.block) else {
-            return self.cancel_image_drag(cx);
+            return self.cancel_pointer_drag(cx);
         };
         if !moving.started {
             let (dx, dy) = (
@@ -974,6 +1024,36 @@ impl Editor {
             self.state.break_undo_group();
         }
         cx.notify();
+    }
+}
+
+/// What a double click at `position` selects: the word, run of spaces
+/// or punctuation mark there (the last one at the end of a text). In a
+/// table it is looked for in the position's cell alone, so it never takes
+/// a separator and never reaches a second cell; in an empty cell it is
+/// the cell's one position.
+pub(crate) fn word_at(document: &Document, position: Position) -> TextRange {
+    let Some(block) = document.block(position.block) else {
+        return TextRange::empty(position);
+    };
+    let (start, text) = match block.cell_at(position.offset) {
+        Some((_, cell)) => (cell.start, &block.text()[cell]),
+        None => (0, block.text()),
+    };
+    let offset = position.offset.saturating_sub(start).min(text.len());
+    let segment = text::segment_at(text, offset);
+    TextRange::in_block(position.block, start + segment.start, start + segment.end)
+}
+
+/// What a triple click at `position` selects: the text of its block, or
+/// in a table the text of its cell (a cell is the paragraph there).
+pub(crate) fn paragraph_at(document: &Document, position: Position) -> TextRange {
+    match document
+        .block(position.block)
+        .and_then(|block| block.cell_at(position.offset))
+    {
+        Some((_, cell)) => TextRange::in_block(position.block, cell.start, cell.end),
+        None => document.block_range(position.block),
     }
 }
 

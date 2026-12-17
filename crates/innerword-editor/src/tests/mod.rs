@@ -26,6 +26,11 @@
 //! - `zoom`: the zoom of the two views: the same lines and pages at every
 //!   zoom, everything that is drawn at or found from a position, keeping
 //!   the place, sideways scrolling.
+//! - `tables`: tables laid out in their cells, placed on sheets row by
+//!   row with the header row again on later sheets, painted and printed.
+//! - `table_editing`: working in a table: the caret between cells, the
+//!   pointer, the selection of cells, the drag of a column's border, the
+//!   input method's document, what is on screen, the commands and keys.
 
 mod editing;
 mod images;
@@ -39,5 +44,7 @@ mod rebinding;
 mod seams;
 mod slice;
 mod spelling;
+mod table_editing;
+mod tables;
 mod vim_seams;
 mod zoom;

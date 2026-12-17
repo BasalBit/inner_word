@@ -18,7 +18,7 @@ pub(crate) const APPLICATION_ID: i32 = 0x5752_4954;
 
 /// The newest schema version this build understands. A library is taken to it lazily:
 /// opening one brings it to [`OPEN_SCHEMA_VERSION`] only, and the step to 5 is taken by
-/// the first whiteboard made in it ([`crate::Store::create_board`]), so that a library in
+/// the first whiteboard and the step to 6 by the first table made in it ([`crate::Store::create_board`]), so that a library in
 /// which nobody made a whiteboard stays readable by a version that knows schema 4.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -26,7 +26,13 @@ pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 /// above it are taken by the operation that first needs them, inside its own transaction.
 pub const OPEN_SCHEMA_VERSION: i64 = 4;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
+
+/// The schema a library takes with its first whiteboard.
+pub(crate) const BOARD_SCHEMA_VERSION: i64 = 5;
+
+/// The schema a library takes with its first document that holds a table.
+pub(crate) const TABLE_SCHEMA_VERSION: i64 = 6;
 
 const V1: &str = r#"
 CREATE TABLE folders (
@@ -159,9 +165,20 @@ CREATE INDEX documents_by_source_url ON documents(source_url)
 /// refuses the library ([`StoreError::SchemaTooNew`]) instead of failing on a row of an
 /// unknown kind, or treating a whiteboard as a text and saving over it.
 ///
-/// It is taken lazily, by [`take_steps_above_open`] in the transaction of the first
+/// It is taken lazily, by [`take_steps_up_to`] in the transaction of the first
 /// whiteboard ([`crate::Store::create_board`]), never by an open.
 const V5: &str = r#"
+SELECT 1;
+"#;
+
+/// The step to 6 changes nothing in this file. It exists so that a version that does not
+/// know tables (0.12) refuses the library ([`StoreError::SchemaTooNew`]) instead of
+/// reading a table of a document as a paragraph and saving that.
+///
+/// It is taken lazily, by [`take_steps_up_to`] in the transaction of the first write of
+/// document content that holds a table ([`crate::Store::create_document`],
+/// [`crate::Store::save_document`]), never by an open and never for a page or a whiteboard.
+const V6: &str = r#"
 SELECT 1;
 "#;
 
@@ -233,18 +250,40 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
     migrate_to(conn, OPEN_SCHEMA_VERSION)
 }
 
+/// Whether stored document content holds a table: the token `"type":"table"` of a block
+/// of that kind (white space around the colon is allowed). A text that contains those
+/// characters is stored escaped (`\"type\":\"table\"`) and is not taken for it. The one
+/// helper that `create_document` and `save_document` call; nothing that writes a page or
+/// a whiteboard does.
+pub(crate) fn content_holds_a_table(content: &str) -> bool {
+    const KEY: &str = "\"type\"";
+    let mut from = 0;
+    while let Some(at) = content[from..].find(KEY) {
+        let rest = content[from + at + KEY.len()..].trim_start();
+        if let Some(rest) = rest.strip_prefix(':') {
+            if rest.trim_start().starts_with("\"table\"") {
+                return true;
+            }
+        }
+        from += at + KEY.len();
+    }
+    false
+}
+
 /// Inside the caller's transaction: takes the database from the version it is at (at
-/// least [`OPEN_SCHEMA_VERSION`], what an open left) to [`SCHEMA_VERSION`], running the
+/// least [`OPEN_SCHEMA_VERSION`], what an open left) to `target`, running the
 /// steps it has not seen yet. Nothing is committed here: when the caller's transaction
 /// is rolled back, the steps and the version go with it. Called by the operation that
-/// first writes what a later step announces (a whiteboard: [`crate::Store::create_board`]).
-pub(crate) fn take_steps_above_open(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+/// first writes what a later step announces (a whiteboard takes the library to 5 and no
+/// further, a table to 6). A database already at or above `target` is left as it is.
+pub(crate) fn take_steps_up_to(tx: &rusqlite::Transaction<'_>, target: i64) -> Result<()> {
     let current: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if current >= SCHEMA_VERSION {
+    if current >= target {
         return Ok(());
     }
     let from = usize::try_from(current).unwrap_or(0);
-    for (index, step) in MIGRATIONS.iter().enumerate().skip(from) {
+    let count = usize::try_from(target).unwrap_or(0);
+    for (index, step) in MIGRATIONS.iter().enumerate().take(count).skip(from) {
         tx.execute_batch(step)?;
         tx.pragma_update(None, "user_version", index as i64 + 1)?;
     }
@@ -317,7 +356,7 @@ mod tests {
             .unwrap();
         assert_eq!(version, OPEN_SCHEMA_VERSION);
         assert_eq!(OPEN_SCHEMA_VERSION, 4);
-        assert_eq!(SCHEMA_VERSION, 5);
+        assert_eq!(SCHEMA_VERSION, 6);
         let (title, words): (String, i64) = conn
             .query_row("SELECT title, word_count FROM documents", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -498,7 +537,7 @@ mod tests {
         migrate(&mut conn).unwrap();
         assert_eq!(inspect(&conn).unwrap().user_version, OPEN_SCHEMA_VERSION);
         let tx = conn.transaction().unwrap();
-        take_steps_above_open(&tx).unwrap();
+        take_steps_up_to(&tx, BOARD_SCHEMA_VERSION).unwrap();
         tx.commit().unwrap();
         assert_eq!(inspect(&conn).unwrap().user_version, 5);
         migrate(&mut conn).unwrap();
@@ -525,11 +564,11 @@ mod tests {
         let mut conn = version_4();
         let before = everything(&conn);
         let tx = conn.transaction().unwrap();
-        take_steps_above_open(&tx).unwrap();
+        take_steps_up_to(&tx, BOARD_SCHEMA_VERSION).unwrap();
         drop(tx);
         assert_eq!(inspect(&conn).unwrap().user_version, 4);
         let tx = conn.transaction().unwrap();
-        take_steps_above_open(&tx).unwrap();
+        take_steps_up_to(&tx, BOARD_SCHEMA_VERSION).unwrap();
         tx.commit().unwrap();
         assert_eq!(inspect(&conn).unwrap().user_version, 5);
         assert_eq!(everything(&conn), before);
@@ -542,7 +581,7 @@ mod tests {
         let mut conn = version_4();
         assert!(inspect_as(&conn, 4).is_ok());
         let tx = conn.transaction().unwrap();
-        take_steps_above_open(&tx).unwrap();
+        take_steps_up_to(&tx, BOARD_SCHEMA_VERSION).unwrap();
         tx.commit().unwrap();
         match inspect_as(&conn, 4) {
             Err(StoreError::SchemaTooNew { found, supported }) => {
@@ -554,6 +593,46 @@ mod tests {
             ),
         }
         assert_eq!(inspect(&conn).unwrap().user_version, 5);
+    }
+
+    /// What step 6 is for: a build whose newest schema is 5 (0.12) refuses a library that
+    /// holds a table, and this one opens it. A whiteboard stops at 5.
+    #[test]
+    fn a_version_that_knows_5_refuses_a_library_at_6() {
+        let mut conn = version_4();
+        let tx = conn.transaction().unwrap();
+        take_steps_up_to(&tx, BOARD_SCHEMA_VERSION).unwrap();
+        tx.commit().unwrap();
+        assert!(inspect_as(&conn, 5).is_ok());
+        let tx = conn.transaction().unwrap();
+        take_steps_up_to(&tx, TABLE_SCHEMA_VERSION).unwrap();
+        tx.commit().unwrap();
+        match inspect_as(&conn, 5) {
+            Err(StoreError::SchemaTooNew { found, supported }) => {
+                assert_eq!((found, supported), (6, 5));
+            }
+            other => panic!(
+                "expected SchemaTooNew, got {:?}",
+                other.map(|h| h.user_version)
+            ),
+        }
+        assert_eq!(inspect(&conn).unwrap().user_version, 6);
+    }
+
+    #[test]
+    fn the_token_is_found_only_as_a_block_of_that_kind() {
+        assert!(content_holds_a_table(
+            r#"{"blocks":[{"type":"table","rows":[]}]}"#
+        ));
+        assert!(content_holds_a_table(r#"{"type" : "table"}"#));
+        assert!(!content_holds_a_table(
+            r#"{"type":"paragraph","text":"a table"}"#
+        ));
+        // A text that holds the characters is stored escaped.
+        assert!(!content_holds_a_table(
+            r#"{"type":"paragraph","text":"\"type\":\"table\""}"#
+        ));
+        assert!(!content_holds_a_table(r#"{"type":"tablet"}"#));
     }
 
     /// The listings must be answered from the index alone: a plan that visits the table
@@ -597,7 +676,7 @@ mod tests {
         let at_4 = plan(&conn, &sql);
         assert!(at_4.contains("COVERING INDEX documents_meta"), "{at_4}");
         let tx = conn.transaction().unwrap();
-        take_steps_above_open(&tx).unwrap();
+        take_steps_up_to(&tx, BOARD_SCHEMA_VERSION).unwrap();
         tx.commit().unwrap();
         assert_eq!(inspect(&conn).unwrap().user_version, 5);
         let at_5 = plan(&conn, &sql);

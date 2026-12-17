@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use innerword_core::{Position, SearchOptions, TextRange};
+use innerword_core::{Document, Position, SearchOptions, TextRange};
 
 use crate::buf::{self, Lines};
 use crate::effect::{CommandLine, Effect, HostRequest, SearchPattern};
@@ -14,6 +14,77 @@ use crate::textobj::Target;
 use super::motions::Motion;
 use super::operators::OpInfo;
 use super::{Base, Cx, Operator, Vim};
+
+/// What `:m` and `:t` say of a range that starts or ends in a table: the
+/// lines of a table are the lines of its cells, and no block command can
+/// move or copy one. (A range from outside to outside moves the table as a
+/// block.)
+const NOT_IN_A_TABLE: &str =
+    "Not in a table: the lines of a table cannot be moved or copied, only the whole table";
+
+/// The line `n` lines on from the place `p` (back when `n` is negative), as
+/// an ex address's offset and a count count: in a table a line is a line of
+/// a cell, in reading order, as `dd` counts them (3.10); any other block is
+/// one line. Clamped to the document. Past a table's edge the step lands on
+/// the next block's start, or on the end of the block before, so a table
+/// entered from below is entered at its last line.
+fn ex_step(doc: &Document, p: Position, n: isize) -> Position {
+    let mut p = doc.clamp_position(p);
+    let last = doc.block_count() - 1;
+    for _ in 0..n.unsigned_abs() {
+        let here = buf::unit_at(doc, p);
+        let next = if n > 0 {
+            if let Some(u) = buf::is_table(doc, p.block)
+                .then(|| buf::unit_next(doc, here))
+                .flatten()
+                .filter(|u| u.block == p.block)
+            {
+                Some(u.start_pos())
+            } else if p.block < last {
+                Some(Position::new(p.block + 1, 0))
+            } else {
+                None
+            }
+        } else if let Some(u) = buf::is_table(doc, p.block)
+            .then(|| buf::unit_prev(doc, here))
+            .flatten()
+            .filter(|u| u.block == p.block)
+        {
+            Some(u.start_pos())
+        } else if p.block > 0 {
+            Some(Position::new(p.block - 1, buf::len_of(doc, p.block - 1)))
+        } else {
+            None
+        };
+        match next {
+            Some(q) => p = q,
+            None => break,
+        }
+    }
+    p
+}
+
+/// The blocks and the places of a range with a count (`:d3`): `n` lines
+/// starting with the last line of the range, counted as [`ex_step`] counts.
+/// Where the range names that line by its place (the caret, a mark) the
+/// count starts there; where it names a whole block (a line number, which
+/// names a table whole), at that block's start, and goes on from its end.
+fn counted_range(
+    doc: &Document,
+    r: Range<usize>,
+    ends: &[Position],
+    count: Option<usize>,
+) -> (Range<usize>, Vec<Position>) {
+    let Some(n) = count else {
+        return (r, ends.to_vec());
+    };
+    let last = r.end - 1;
+    let place = ends.iter().copied().filter(|p| p.block == last).max();
+    let from = place.unwrap_or(Position::new(last, 0));
+    let from_end = place.unwrap_or(Position::new(last, buf::len_of(doc, last)));
+    let to = ex_step(doc, from_end, n.max(1) as isize - 1);
+    (from.block..to.block + 1, vec![from, to])
+}
 
 /// What the command line is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,12 +421,14 @@ impl Vim {
     fn resolve_addr(&mut self, cx: &Cx, a: Addr) -> Option<usize> {
         let doc = cx.ed.document();
         let last = doc.block_count() - 1;
+        // A place (the caret, a mark) counts its offset in lines as
+        // `ex_step` does, a table's cell by cell; a line number in blocks.
         let base = match a.base {
             AddrBase::Number(n) => n.saturating_sub(1).min(last) as isize,
-            AddrBase::Current => self.cursor(cx).block as isize,
+            AddrBase::Current => return Some(ex_step(doc, self.cursor(cx), a.offset).block),
             AddrBase::Last => last as isize,
             AddrBase::Mark(m) => match self.mark_position(cx, m) {
-                Some(p) => p.block as isize,
+                Some(p) => return Some(ex_step(doc, p, a.offset).block),
                 None => {
                     self.error("E20: Mark not set");
                     return None;
@@ -414,6 +487,29 @@ impl Vim {
         })
     }
 
+    /// The places the ends of a range name, where they name a place and not
+    /// only a line: the caret (no range, or `.`) and a mark (`'<` and `'>`
+    /// of a Visual selection among them), each moved by its offset as
+    /// [`ex_step`] counts (`.+1`). In a table a line is the line of a cell,
+    /// so the range's ends need them; a line number names none.
+    fn range_ends(&self, cx: &Cx, r: RangeSpec, origin: Position) -> Vec<Position> {
+        let doc = cx.ed.document();
+        let at = |a: Addr| {
+            let base = match a.base {
+                AddrBase::Current => Some(origin),
+                AddrBase::Mark(m) => self.mark_position(cx, m),
+                _ => None,
+            }?;
+            Some(ex_step(doc, base, a.offset))
+        };
+        match r {
+            RangeSpec::None => vec![origin],
+            RangeSpec::All => Vec::new(),
+            RangeSpec::One(a) => at(a).into_iter().collect(),
+            RangeSpec::Two(a, b) => at(a).into_iter().chain(at(b)).collect(),
+        }
+    }
+
     /// Runs one ex command line.
     pub(crate) fn run_ex(&mut self, line: &str, cx: &mut Cx) {
         let trimmed = line.trim();
@@ -448,15 +544,17 @@ impl Vim {
         let cur = self.cursor(cx).block;
         let here = cur..cur + 1;
         let origin = self.cursor(cx);
-        // A count takes that many lines, starting with the last of the
-        // range.
-        let counted = |r: Range<usize>, blocks: usize| match parsed.count {
-            Some(n) => {
-                let first = r.end - 1;
-                first..(first + n.max(1)).min(blocks)
-            }
-            None => r,
-        };
+        let ends = self.range_ends(cx, parsed.range, origin);
+        // A range made by counting lines (a count, an offset) is what it
+        // counted: in a table the cells in reading order, as `3dd` takes
+        // them, not the rectangle a Visual selection is.
+        let offset = |a: &Addr| a.offset != 0;
+        let walked = parsed.count.is_some()
+            || match parsed.range {
+                RangeSpec::One(a) => offset(&a),
+                RangeSpec::Two(a, b) => offset(&a) || offset(&b),
+                _ => false,
+            };
         let info = |register: Option<char>| OpInfo {
             register,
             big: false,
@@ -470,8 +568,14 @@ impl Vim {
                     return;
                 };
                 let doc = cx.ed.document();
-                let target =
-                    buf::unit_first_non_blank(doc, buf::unit_at(doc, Position::new(r.end - 1, 0)));
+                // (A place in a table, `.+2`, is the line of its cell.)
+                let place = ends
+                    .iter()
+                    .copied()
+                    .filter(|p| p.block == r.end - 1 && buf::is_table(doc, p.block))
+                    .max()
+                    .unwrap_or(Position::new(r.end - 1, 0));
+                let target = buf::unit_first_non_blank(doc, buf::unit_at(doc, place));
                 self.push_jump(cx, origin);
                 self.leave_visual_quietly(cx);
                 self.set_normal_caret(cx, target);
@@ -509,24 +613,26 @@ impl Vim {
                 } else {
                     Operator::Yank
                 };
-                let r = counted(r, cx.ed.document().block_count());
+                let (r, ends) = counted_range(cx.ed.document(), r, &ends, parsed.count);
                 self.leave_visual_quietly(cx);
                 // Vim goes to the first line of the range before deleting.
                 let doc = cx.ed.document();
                 let first =
                     buf::unit_first_non_blank(doc, buf::unit_at(doc, Position::new(r.start, 0)));
                 self.hint_undo(cx, first);
-                self.apply_operator(cx, op, Target::Lines(Lines::Blocks(r)), info(register));
+                let lines = Self::ex_lines(cx, r, &ends, walked);
+                self.apply_operator(cx, op, Target::Lines(lines), info(register));
             }
             ExCommand::ShiftRight(n) | ExCommand::ShiftLeft(n) => {
                 let Some(r) = self.resolve_range(cx, parsed.range, here) else {
                     return;
                 };
                 let right = matches!(parsed.command, ExCommand::ShiftRight(_));
-                let r = counted(r, cx.ed.document().block_count());
+                let (r, ends) = counted_range(cx.ed.document(), r, &ends, parsed.count);
                 self.leave_visual_quietly(cx);
                 self.hint_undo(cx, origin);
-                self.shift_lines(cx, &Lines::Blocks(r), right, n.max(1));
+                let lines = Self::ex_lines(cx, r, &ends, walked);
+                self.shift_lines(cx, &lines, right, n.max(1));
             }
             ExCommand::Join => {
                 let Some(r) = self.resolve_range(cx, parsed.range, here) else {
@@ -534,14 +640,47 @@ impl Vim {
                 };
                 self.leave_visual_quietly(cx);
                 // `:j N` joins N lines starting with the last of the range.
-                let (first, count) = match parsed.count {
-                    Some(n) => (r.end - 1, n.max(2)),
-                    None => (r.start, r.len().max(2)),
+                // In a table the lines are its cells' lines, addressed as
+                // `:d` addresses them: the caret's line, a line counted from
+                // it, or the lines of a range that names the table whole
+                // (from its first line).
+                let doc = cx.ed.document();
+                let (at, count) = match parsed.count {
+                    Some(n) => {
+                        let last = r.end - 1;
+                        let place = ends
+                            .iter()
+                            .copied()
+                            .filter(|p| p.block == last && buf::is_table(doc, last))
+                            .max()
+                            .map(|p| Position::new(last, buf::line_start(doc, p)));
+                        (place.unwrap_or(Position::new(last, 0)), n.max(2))
+                    }
+                    None if buf::is_table(doc, r.start) || buf::is_table(doc, r.end - 1) => {
+                        let lines = Self::ex_lines(cx, r.clone(), &ends, walked);
+                        let from = lines.start(doc);
+                        let from = Position::new(from.block, buf::line_start(doc, from));
+                        (from, lines.count(doc).max(2))
+                    }
+                    None => (Position::new(r.start, 0), r.len().max(2)),
                 };
-                let at = Position::new(first, 0);
-                // Vim goes to the first line and keeps the column.
-                self.hint_undo(cx, Position::new(first, origin.offset));
-                let has_next = first + 1 < cx.ed.document().block_count();
+                let first = at.block;
+                // Vim goes to the first line and keeps the column (in a
+                // table the caret's place on the line joined).
+                let hint = if buf::is_table(doc, first) {
+                    if buf::unit_at(doc, origin) == buf::unit_at(doc, at) {
+                        origin
+                    } else {
+                        at
+                    }
+                } else {
+                    Position::new(first, origin.offset)
+                };
+                self.hint_undo(cx, hint);
+                // (A table's lines join inside its cells: whether there is a
+                // line to join is the join's own answer.)
+                let has_next = first + 1 < cx.ed.document().block_count()
+                    || buf::is_table(cx.ed.document(), first);
                 // `:j!` adds and removes no spaces.
                 if has_next && self.join_lines(cx, at, count, !parsed.bang) {
                     // The cursor goes to the first non-blank of the line.
@@ -558,7 +697,8 @@ impl Vim {
                     return;
                 };
                 self.leave_visual_quietly(cx);
-                self.substitute(cx, r, args);
+                let lines = Self::ex_lines(cx, r.clone(), &ends, walked);
+                self.substitute(cx, r, lines, args);
             }
             ExCommand::RepeatSubstitute { keep_flags } => {
                 let Some(r) = self.resolve_range(cx, parsed.range, here) else {
@@ -573,7 +713,8 @@ impl Vim {
                     args.count_only = false;
                 }
                 self.leave_visual_quietly(cx);
-                self.substitute(cx, r, args);
+                let lines = Self::ex_lines(cx, r.clone(), &ends, walked);
+                self.substitute(cx, r, lines, args);
             }
             ExCommand::Move(to) | ExCommand::Copy(to) => {
                 let moving = matches!(parsed.command, ExCommand::Move(_));
@@ -589,6 +730,16 @@ impl Vim {
                 if moving && dest > r.start && dest < r.end {
                     self.error("E134: Cannot move a range of lines into itself");
                     return;
+                }
+                {
+                    // A table moves or is copied as a block, with a range
+                    // that starts and ends outside it; the lines of a table
+                    // are cells' lines, which no block command can take.
+                    let doc = cx.ed.document();
+                    if buf::is_table(doc, r.start) || buf::is_table(doc, r.end - 1) {
+                        self.error(NOT_IN_A_TABLE);
+                        return;
+                    }
                 }
                 self.leave_visual_quietly(cx);
                 // Undoing a move returns to where the cursor was; undoing a
@@ -654,8 +805,38 @@ impl Vim {
                     return;
                 };
                 self.leave_visual_quietly(cx);
+                // Lines of a cell put on a line of a cell (the caret's, or
+                // one a range counts from it or names by a mark) go in as
+                // lines of that cell, below it (`!`: above), as `p` and `P`
+                // put them (3.10); the caret on the last of them.
+                let doc = cx.ed.document();
+                let cell_line = match parsed.range {
+                    _ if !content.cell_lines => None,
+                    RangeSpec::None => Some(origin),
+                    RangeSpec::One(a) | RangeSpec::Two(_, a)
+                        if matches!(a.base, AddrBase::Current | AddrBase::Mark(_)) =>
+                    {
+                        ends.last().copied()
+                    }
+                    _ => None,
+                }
+                .filter(|p| buf::is_table(doc, p.block));
+                if let Some(p) = cell_line {
+                    self.hint_undo(cx, origin);
+                    cx.ed.set_caret(p);
+                    self.put_cell_lines(cx, &content, p, parsed.bang, 1, false);
+                    if let Some(last) = self.mark_position(cx, ']') {
+                        let doc = cx.ed.document();
+                        let target = buf::unit_first_non_blank(doc, buf::unit_at(doc, last));
+                        self.set_normal_caret(cx, target);
+                    }
+                    return;
+                }
                 self.hint_undo(cx, Position::new(at.saturating_sub(1), 0));
-                // Whatever the register holds goes in as whole lines.
+                // Whatever else the register holds goes in as whole lines,
+                // never into a cell (below or above a table); lines of a
+                // cell a paragraph each, as `p` puts them outside a table.
+                let content = super::operators::outside_a_table(&content);
                 let lines = content.fragment.blocks().len();
                 cx.ed.insert_blocks_at(at, &content.fragment);
                 let last = at + lines - 1;
@@ -693,8 +874,50 @@ impl Vim {
         }
     }
 
-    /// `:s`: replaces matches of a literal pattern in the blocks `range`.
-    pub(crate) fn substitute(&mut self, cx: &mut Cx, range: Range<usize>, args: SubstArgs) {
+    /// The lines the blocks `r` of an ex range are: whole blocks, except at
+    /// a table at either end of the range, where the range is in the table
+    /// and takes lines of it: from the place the range names at that end
+    /// (`ends`: the caret, a mark, a Visual selection's end) when it names
+    /// one in the table, else the table's rows from the first (or to the
+    /// last) one. A table inside the range, with both ends outside it, is
+    /// taken whole as a block.
+    fn ex_lines(cx: &Cx, r: Range<usize>, ends: &[Position], walked: bool) -> Lines {
+        let doc = cx.ed.document();
+        let (first, last) = (r.start, r.end - 1);
+        if !buf::is_table(doc, first) && !buf::is_table(doc, last) {
+            return Lines::Blocks(r);
+        }
+        let from = ends
+            .iter()
+            .copied()
+            .filter(|p| p.block == first)
+            .min()
+            .unwrap_or(Position::new(first, 0));
+        let to = ends
+            .iter()
+            .copied()
+            .filter(|p| p.block == last)
+            .max()
+            .unwrap_or(Position::new(last, buf::len_of(doc, last)));
+        if walked {
+            buf::lines_walked(doc, from, to)
+        } else {
+            buf::lines_between(doc, from, to)
+        }
+    }
+
+    /// `:s`: replaces matches of a literal pattern in the blocks `range`. In
+    /// a table the lines are the lines of its cells: only the cells `lines`
+    /// covers are searched (the caret's line, a Visual selection's cells,
+    /// or the whole table when the range names it), and without `g` the
+    /// first match of each cell line is replaced.
+    pub(crate) fn substitute(
+        &mut self,
+        cx: &mut Cx,
+        range: Range<usize>,
+        lines_in_range: Lines,
+        args: SubstArgs,
+    ) {
         let raw = if args.pattern.is_empty() {
             self.search.raw.clone()
         } else {
@@ -719,9 +942,30 @@ impl Vim {
         self.last_subst = Some(stored);
 
         let origin = self.cursor(cx);
+        // The cells of each table of the range that are searched, as the
+        // blocks stand before the first change.
+        let mut covered: Vec<(usize, Vec<Range<usize>>)> = Vec::new();
+        {
+            let doc = cx.ed.document();
+            let mut tables = range.clone().filter(|b| buf::is_table(doc, *b)).peekable();
+            if tables.peek().is_some() {
+                for (b, piece) in buf::lines_pieces(doc, &lines_in_range) {
+                    if !buf::is_table(doc, b) {
+                        continue;
+                    }
+                    match covered.last_mut() {
+                        Some((last, pieces)) if *last == b => pieces.push(piece),
+                        _ => covered.push((b, vec![piece])),
+                    }
+                }
+            }
+        }
         let mut total = 0usize;
         let mut lines = 0usize;
         let mut last_block = None;
+        // Where the last changed line starts in that block (a table's line is
+        // a cell's line; any other block is one line).
+        let mut last_at = 0usize;
         cx.ed.set_caret(origin);
         // Blocks added by `\r` in the replacement, which breaks the line.
         let mut added = 0usize;
@@ -731,24 +975,60 @@ impl Vim {
                 break;
             }
             let mut matches = pat.matches_in_block(cx.ed.document(), b);
+            let in_table = buf::is_table(cx.ed.document(), b);
+            let mut line_count = 1;
+            let mut line_at = 0usize;
+            if in_table {
+                // Only the covered cells; a match belongs to the line it
+                // starts on, and the first of each line is the only one
+                // without `g`.
+                let pieces = covered
+                    .iter()
+                    .find(|(t, _)| *t == b0)
+                    .map_or(&[][..], |(_, p)| &p[..]);
+                // (A match belongs to the line it starts on: the line break at
+                // a line's end is that line's, as `:s/\n/ /` joins it.)
+                matches.retain(|m| {
+                    pieces
+                        .iter()
+                        .any(|p| p.start <= m.start && m.start <= p.end)
+                });
+                let text = cx.ed.document().blocks()[b].text();
+                let line_of = |m: &Range<usize>| innerword_core::text::line_start(text, m.start);
+                if !args.global {
+                    let mut seen = None;
+                    matches.retain(|m| {
+                        let l = line_of(m);
+                        let fresh = seen != Some(l);
+                        seen = Some(l);
+                        fresh
+                    });
+                }
+                let mut starts: Vec<usize> = matches.iter().map(line_of).collect();
+                starts.dedup();
+                line_count = starts.len();
+                line_at = starts.last().copied().unwrap_or(0);
+            } else if !args.global {
+                matches.truncate(1);
+            }
             if matches.is_empty() {
                 continue;
             }
-            if !args.global {
-                matches.truncate(1);
-            }
             total += matches.len();
-            lines += 1;
+            lines += line_count;
             if last_block.is_none() && !args.count_only {
                 // Vim has the cursor at the start of the first changed line
                 // when it makes the change: undo returns there.
                 self.hint_undo(cx, Position::new(b, 0));
             }
             last_block = Some(b);
+            last_at = line_at;
             if args.count_only {
                 continue;
             }
             let mut splits = 0usize;
+            // How far the changes before the last changed line move it.
+            let mut moved = 0isize;
             for m in matches.into_iter().rev() {
                 let matched = cx.ed.document().blocks()[b].text()[m.clone()].to_string();
                 let mut rep = String::new();
@@ -759,6 +1039,32 @@ impl Vim {
                     }
                 }
                 let r = TextRange::in_block(b, m.start, m.end);
+                if in_table {
+                    // In a table `\r` is a line break in the cell, written
+                    // into the replacement: no block is made, so none is
+                    // counted. (A match is inside one cell: a pattern holds
+                    // no separator.)
+                    let whole = rep.replace('\r', "\n");
+                    if m.start < line_at {
+                        moved += whole.len() as isize - matched.len() as isize;
+                    }
+                    if whole.is_empty() {
+                        cx.ed.delete_range(r);
+                    } else if matched.chars().count() == whole.chars().count()
+                        && matched.contains('\n')
+                    {
+                        // A replacement of the same length keeps a line
+                        // break that faces a space in a table (core's
+                        // `replace_text` takes it for a case change), so
+                        // the old text goes first and the new is inserted.
+                        cx.ed.delete_range(r);
+                        cx.ed
+                            .replace_range(TextRange::in_block(b, m.start, m.start), &whole);
+                    } else {
+                        cx.ed.replace_range(r, &whole);
+                    }
+                    continue;
+                }
                 let mut parts = rep.split('\r');
                 let first = parts.next().unwrap_or("");
                 if first.is_empty() {
@@ -782,6 +1088,7 @@ impl Vim {
             }
             added += splits;
             last_block = Some(b + splits);
+            last_at = line_at.saturating_add_signed(moved);
         }
         let Some(last) = last_block else {
             self.set_normal_caret(cx, origin);
@@ -798,7 +1105,7 @@ impl Vim {
         if args.count_only {
             // (Vim leaves the cursor at the start of the last line with a
             // match.)
-            self.set_normal_caret(cx, Position::new(last, 0));
+            self.set_normal_caret(cx, Position::new(last, last_at));
             self.message(format!(
                 "{} on {}",
                 plural(total, "match").replace("matchs", "matches"),
@@ -807,7 +1114,7 @@ impl Vim {
             return;
         }
         let doc = cx.ed.document();
-        let caret = buf::unit_first_non_blank(doc, buf::unit_at(doc, Position::new(last, 0)));
+        let caret = buf::unit_first_non_blank(doc, buf::unit_at(doc, Position::new(last, last_at)));
         self.set_normal_caret(cx, caret);
         self.set_mark(cx, '.', caret);
         self.message(format!(

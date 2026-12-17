@@ -327,9 +327,7 @@ impl EditorState {
         }
         let url = url.to_string();
         self.edit(EditKind::Other, |ed| {
-            if !ed.selection.is_collapsed() {
-                ed.delete_selection_impl();
-            }
+            ed.delete_selection_to_replace();
             let pos = ed.leave_void(ed.selection.head);
             let mut attrs = ed.insertion_attrs(pos);
             attrs.link = Some(url);
@@ -396,20 +394,42 @@ impl EditorState {
                 }
             }
         }
-        let touched = self.touched_blocks();
-        for (n, i) in touched.enumerate() {
+        // In a table the alignment is that of the columns the selection
+        // covers (or the caret's column): a table block's own is always
+        // left.
+        let columns = self.aligned_columns();
+        let mut first = true;
+        let mut first_align = true;
+        for i in self.touched_blocks() {
             let b = &self.doc.blocks[i];
-            if n == 0 {
+            let aligns: Vec<Alignment> = if b.kind.is_table() {
+                let table = b.as_table().expect("a table");
+                columns
+                    .iter()
+                    .filter(|(t, _)| *t == i)
+                    .flat_map(|(_, cols)| cols.clone().map(|c| table.align(c)))
+                    .collect()
+            } else {
+                vec![b.alignment]
+            };
+            if first {
                 st.kind = Choice::Same(b.kind.clone());
-                st.alignment = Choice::Same(b.alignment);
                 st.text_size = Choice::Same(b.text_size);
                 st.indent = Choice::Same(b.indent);
             } else {
                 st.kind = st.kind.add(b.kind.clone());
-                st.alignment = st.alignment.add(b.alignment);
                 st.text_size = st.text_size.add(b.text_size);
                 st.indent = st.indent.add(b.indent);
             }
+            for a in aligns {
+                st.alignment = if first_align {
+                    Choice::Same(a)
+                } else {
+                    st.alignment.add(a)
+                };
+                first_align = false;
+            }
+            first = false;
         }
         st
     }

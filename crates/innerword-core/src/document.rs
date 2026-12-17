@@ -347,7 +347,8 @@ impl Document {
     }
 
     /// The text in `range`, blocks joined by `\n` (void blocks contribute an
-    /// empty line).
+    /// empty line, a table its flat text, [`Block::flat_text`]: as many
+    /// bytes as its text).
     pub fn text_in(&self, range: TextRange) -> String {
         let s = self.clamp_position(range.start);
         let e = self.clamp_position(range.end);
@@ -360,7 +361,12 @@ impl Document {
             if i > s.block {
                 out.push('\n');
             }
-            out.push_str(&b.text[from..to.max(from)]);
+            let piece = &b.text[from..to.max(from)];
+            if b.kind.is_table() {
+                out.push_str(&crate::table::flat_text(piece));
+            } else {
+                out.push_str(piece);
+            }
         }
         out
     }
@@ -422,14 +428,18 @@ impl Document {
     }
 
     /// Plain text of the whole document: blocks joined by `\n`, void blocks
-    /// as empty lines. Intended for search indexing.
+    /// as empty lines, a table as its flat text ([`Block::flat_text`]: a
+    /// tab between cells, a line break between rows, a space for a line
+    /// break inside a cell; as many bytes as its text, so
+    /// [`Document::flat_offset`] stays exact). Intended for search
+    /// indexing.
     pub fn plain_text(&self) -> String {
         let mut out = String::with_capacity(self.blocks.iter().map(|b| b.len() + 1).sum());
         for (i, b) in self.blocks.iter().enumerate() {
             if i > 0 {
                 out.push('\n');
             }
-            out.push_str(&b.text);
+            out.push_str(&b.flat_text());
         }
         out
     }
@@ -446,12 +456,19 @@ impl Document {
     /// its first [`TITLE_TEXT_CHARS`] characters. Whatever is cut is cut
     /// at a word boundary where there is one, never inside a character,
     /// and ends with an ellipsis.
+    ///
+    /// A table never gives the title: a document whose first text is a
+    /// table takes it from the first heading or line after it.
     pub fn title(&self) -> Option<String> {
         let heading = self
             .blocks
             .iter()
             .find(|b| b.kind.heading_level().is_some() && !b.text.trim().is_empty());
-        let pick = heading.or_else(|| self.blocks.iter().find(|b| !b.text.trim().is_empty()))?;
+        let pick = heading.or_else(|| {
+            self.blocks
+                .iter()
+                .find(|b| !b.kind.is_table() && !b.text.trim().is_empty())
+        })?;
         let line = pick
             .text
             .lines()

@@ -21,9 +21,19 @@
 //! 5. Insert as a submenu (divider, page break, image, date, link; on an
 //!    image, a divider or a page break it begins with Paragraph Above and
 //!    Paragraph Below, the only way to a line above one that is the first
-//!    thing in a document);
+//!    thing in a document), and in a table the Table submenu after it
+//!    (below);
 //! 6. Find in Document, Select All;
 //! 7. what the host adds ([`EditorTools::set_text_menu_extension`]).
+//!
+//! **In a table** (the selection's head is in a cell) group 4 is Text Size
+//! alone: a table is never turned into another kind and a column is
+//! aligned from the Table submenu, which has the rows of Format > Table in
+//! the menu bar's groups, "Header Row" checked while the header is on and
+//! "Align Column" (a heading over Left, Centre and Right, the one in force
+//! checked: the menu widget has one level of submenus). Its two
+//! paragraph rows are the table's own; the void blocks' "Paragraph Above"
+//! and "Paragraph Below" are the line break and the new paragraph there.
 //!
 //! Before all of them, behind a separator, come the items the host puts
 //! first ([`EditorTools::set_text_menu_leading_extension`]): the place of
@@ -60,8 +70,11 @@ use innerword_ui::{ContextMenu, ContextMenuItem, KeyHint, MenuAnchor};
 
 use crate::{
     actions::{EditImageDescription, Find, InsertDate, OpenLink, RemoveLink},
-    format_menu::{Effect, FormatItem, Section, format_items},
-    insert_menu::takes_pictures,
+    format_menu::{
+        Effect, FormatItem, Section, column_alignments, column_widths_equal, format_items,
+        header_row_on, table_command_groups,
+    },
+    insert_menu::{takes_pictures, takes_tables},
     menu::Mark,
     tools::{EditorTools, ToolKind, ToolsEvent},
 };
@@ -96,6 +109,8 @@ enum What {
     Submenu(Vec<Row>),
     /// A line between two groups of a submenu.
     Separator,
+    /// A small heading above a group of rows of a submenu.
+    Heading,
 }
 
 /// A row while the menu is put together.
@@ -127,6 +142,10 @@ impl Row {
 
     fn separator() -> Self {
         Self::new("", What::Separator).enabled(false)
+    }
+
+    fn heading(label: &'static str) -> Self {
+        Self::new(label, What::Heading).enabled(false)
     }
 
     fn run(label: &'static str, run: Run) -> Self {
@@ -199,6 +218,7 @@ impl Row {
                 rows.into_iter().map(|row| row.into_item(tools)).collect(),
             ),
             What::Separator => return ContextMenuItem::separator(),
+            What::Heading => return ContextMenuItem::section(self.label),
         };
         let item = item.key_hint(self.key_hint).disabled(!self.enabled);
         let item = if self.danger { item.danger() } else { item };
@@ -451,6 +471,7 @@ impl EditorTools {
             .block(request.block)
             .map(|block| block.kind().clone());
         let on_void = block_kind.as_ref().is_some_and(BlockKind::is_void);
+        let in_table = state.table_at_caret().is_some();
         // The image the menu is for: the selected one, when the request is
         // about its block.
         let image = state
@@ -559,13 +580,21 @@ impl EditorTools {
                     sections.push(rows);
                 }
 
-                // 4. The block.
+                // 4. The block. A table is never turned into another kind,
+                // and its columns are aligned from its own submenu.
                 let block = editable && !on_void;
-                let mut rows = vec![
-                    Row::submenu("Turn Into", format_rows(Section::TurnInto, true, block)),
-                    Row::submenu("Align", format_rows(Section::Align, true, block)),
-                    Row::submenu("Text Size", format_rows(Section::Size, false, block)),
-                ];
+                let mut rows = if in_table {
+                    vec![Row::submenu(
+                        "Text Size",
+                        format_rows(Section::Size, false, block),
+                    )]
+                } else {
+                    vec![
+                        Row::submenu("Turn Into", format_rows(Section::TurnInto, true, block)),
+                        Row::submenu("Align", format_rows(Section::Align, true, block)),
+                        Row::submenu("Text Size", format_rows(Section::Size, false, block)),
+                    ]
+                };
                 if let Some(BlockKind::TodoItem { checked }) = block_kind {
                     rows.push(
                         Row::action(
@@ -605,10 +634,15 @@ impl EditorTools {
             Row::action("Divider", editor::InsertDivider, cx).enabled(editable),
             Row::action("Page Break", editor::InsertPageBreak, cx).enabled(editable),
             Row::action("Image…", editor::InsertImage, cx).enabled(pictures),
+            Row::action("Table", editor::InsertTable, cx).enabled(takes_tables(editor)),
             Row::action("Today's Date", InsertDate, cx).enabled(editable),
             Row::action("Link", OpenLink, cx).enabled(editable),
         ]);
-        sections.push(vec![Row::submenu("Insert", insert)]);
+        let mut insert_group = vec![Row::submenu("Insert", insert)];
+        if in_table {
+            insert_group.push(Row::submenu("Table", table_rows(state, editable, cx)));
+        }
+        sections.push(insert_group);
 
         // 6. The document.
         sections.push(vec![
@@ -652,6 +686,53 @@ impl EditorTools {
             Run::CopyText(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
         }
     }
+}
+
+/// The rows of the "Table" submenu: the commands of Format > Table in its
+/// groups, with Header Row checked while the header is on and, after it,
+/// "Align Column" with the alignment of the column in force checked.
+fn table_rows(state: &EditorState, editable: bool, cx: &App) -> Vec<Row> {
+    let header = header_row_on(state);
+    let aligns = column_alignments(state);
+    let aligned = |wanted: Alignment| matches!(aligns.as_slice(), [only] if *only == wanted);
+    let equal = column_widths_equal(state);
+    let mut rows = Vec::new();
+    for (index, group) in table_command_groups().into_iter().enumerate() {
+        if index > 0 {
+            rows.push(Row::separator());
+        }
+        for command in group {
+            let key = KeyHint::for_action(command.action.as_ref(), cx);
+            let is_equal_widths = command.action.name() == editor::EqualColumnWidths.name();
+            let mut row = Row::new(command.short, What::Action(command.action))
+                .key(key)
+                .enabled(editable);
+            if command.header {
+                row = row.checked(header);
+            }
+            if is_equal_widths {
+                row = row.checked(equal);
+            }
+            rows.push(row);
+            if command.header {
+                // The menu widget has one level of submenus, so the
+                // column's alignment is a group under a heading.
+                rows.extend([
+                    Row::heading("Align Column"),
+                    Row::action("Left", editor::AlignLeft, cx)
+                        .checked(aligned(Alignment::Left))
+                        .enabled(editable),
+                    Row::action("Centre", editor::AlignCenter, cx)
+                        .checked(aligned(Alignment::Center))
+                        .enabled(editable),
+                    Row::action("Right", editor::AlignRight, cx)
+                        .checked(aligned(Alignment::Right))
+                        .enabled(editable),
+                ]);
+            }
+        }
+    }
+    rows
 }
 
 /// The rows of "Size" in the menu of an image: one step larger and

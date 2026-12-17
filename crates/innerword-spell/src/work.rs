@@ -49,6 +49,7 @@
 //! frequent identified language, nothing is forced on such text: the
 //! service's own answer stands.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -57,8 +58,8 @@ use innerword_core::{BlockId, Change};
 use innerword_editor::{Editor, EditorEvent};
 
 use crate::checker::{
-    EDIT_PAUSE, Held, IDLE_PAUSE, Partial, SLICE_BUDGET, SLICE_PAUSE, SpellChecker, SpellEvent,
-    TYPING_PAUSE, Tag,
+    CellResult, EDIT_PAUSE, Held, IDLE_PAUSE, Partial, SLICE_BUDGET, SLICE_PAUSE, SpellChecker,
+    SpellEvent, TYPING_PAUSE, Tag,
 };
 use crate::marks;
 use crate::service::SpellLanguage;
@@ -357,6 +358,7 @@ impl SpellChecker {
         self.held = None;
         self.selection_at_edit = None;
         self.tags.clear();
+        self.cells.clear();
         self.detected.clear();
         self.unidentified = 0;
         self.fallback = None;
@@ -583,20 +585,82 @@ impl SpellChecker {
         let (id, revision) = (block.id(), block.revision());
         let mut partial = match self.partial.take() {
             Some(partial) if partial.block == id && partial.revision == revision => partial,
-            _ => Partial {
-                block: id,
-                revision,
-                at: 0,
-                found: Vec::new(),
-                tag: None,
-            },
+            other => {
+                // An unfinished check that will not be taken up again:
+                // what its lines learned goes back to their block's cache.
+                if let Some(old) = other {
+                    self.cells.entry(old.block).or_default().extend(old.used);
+                }
+                Partial {
+                    block: id,
+                    revision,
+                    at: 0,
+                    found: Vec::new(),
+                    tag: None,
+                    used: HashMap::new(),
+                }
+            }
         };
         if let Some(text) = checkable_text(block) {
             let text: &str = &text;
+            let table = block.kind().is_table();
+            // A table's lines are asked about one at a time, and a line
+            // that is the same as at the last check is not asked again.
+            let mut cache = if table {
+                self.cells.remove(&id).unwrap_or_default()
+            } else {
+                HashMap::new()
+            };
+            let mut used = std::mem::take(&mut partial.used);
             while partial.at < text.len() {
-                let end = piece_end(text, partial.at, PIECE_BYTES);
+                if table && text.as_bytes()[partial.at] == b'\n' {
+                    partial.at += 1;
+                    continue;
+                }
+                let mut end = piece_end(text, partial.at, PIECE_BYTES);
+                let mut whole_line = false;
+                if table {
+                    let line_end = text[partial.at..]
+                        .find('\n')
+                        .map_or(text.len(), |at| partial.at + at);
+                    if line_end <= end {
+                        end = line_end;
+                        whole_line = partial.at == 0 || text.as_bytes()[partial.at - 1] == b'\n';
+                    } else {
+                        // Too long for one piece: cut before the edge.
+                        end = end.min(line_end);
+                    }
+                }
                 let piece = &text[partial.at..end];
-                let (misspelled, covered, tag) = self.check_piece(piece);
+                let cached = if whole_line {
+                    used.get(piece).or_else(|| cache.get(piece)).cloned()
+                } else {
+                    None
+                };
+                let (misspelled, covered, tag) = match cached {
+                    Some(result) => (result.found, piece.len(), result.tag),
+                    None => {
+                        let (misspelled, covered, tag) = self.check_piece(piece);
+                        if whole_line
+                            && covered >= piece.len()
+                            && !matches!(tag, Some(Tag::Unplaced { .. }))
+                        {
+                            used.insert(
+                                piece.to_string(),
+                                CellResult {
+                                    found: misspelled.clone(),
+                                    tag: tag.clone(),
+                                },
+                            );
+                        }
+                        (misspelled, covered, tag)
+                    }
+                };
+                if whole_line && !used.contains_key(piece) {
+                    if let Some(result) = cache.remove(piece) {
+                        used.insert(piece.to_string(), result);
+                    }
+                }
                 partial.found.extend(
                     misspelled
                         .into_iter()
@@ -627,9 +691,16 @@ impl SpellChecker {
                 if partial.at < text.len()
                     && deadline.is_some_and(|deadline| Instant::now() >= deadline)
                 {
+                    if table {
+                        self.cells.insert(id, cache);
+                        partial.used = used;
+                    }
                     self.partial = Some(partial);
                     return Checked::Interrupted;
                 }
+            }
+            if table {
+                self.cells.insert(id, used);
             }
         }
 

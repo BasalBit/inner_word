@@ -985,6 +985,12 @@ pub fn found(results: &FindResults) -> String {
                  Markdown, or change the text before and after it separately)",
             );
         }
+        if occurrence.across_cells {
+            out.push_str(
+                "  (runs across cells of a table, or into or out of one: an edit refuses it; \
+                 quote text within one cell, or give the whole table as Markdown)",
+            );
+        }
         out.push('\n');
     }
     if results.count > results.occurrences.len() {

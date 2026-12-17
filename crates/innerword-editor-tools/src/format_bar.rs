@@ -25,6 +25,10 @@
 //!   change at once. Highlight, text colour and "turn into" drop a
 //!   `innerword_ui::ContextMenu` from their button; link and "more" open the
 //!   link popover and the format menu, which take the bar's place.
+//! - **Over cells of a table** (every block the selection touches is a
+//!   table, its head in one) "turn into" reads "Table" and drops the
+//!   table's menu, the "Table" section of the format menu: a table is never
+//!   turned into another kind. The other buttons work cell by cell.
 //! - **It goes away** when the selection collapses or is changed from the
 //!   keyboard, when text is typed, on `escape`, on a press anywhere else,
 //!   when a popup tool or a context menu opens, when the keyboard leaves
@@ -60,7 +64,7 @@ use innerword_ui::{
 
 use crate::{
     actions::{OpenFormatMenu, OpenLink},
-    format_menu::{Effect, Section, TEXT_COLORS, format_items},
+    format_menu::{Effect, Section, TEXT_COLORS, format_items, table_items},
     menu::{Mark, selected_row_fill},
     tip::tip,
     tools::EditorTools,
@@ -484,6 +488,8 @@ fn kind_names(kind: Option<&BlockKind>) -> (&'static str, &'static str) {
         Some(BlockKind::TodoItem { .. }) => ("To-do list", "To-do"),
         Some(BlockKind::Quote) => ("Quote", "Quote"),
         Some(BlockKind::CodeBlock { .. }) => ("Code block", "Code"),
+        // Over cells the button is the table's menu, and says so.
+        Some(BlockKind::Table(_)) => ("Table", "Table"),
         Some(BlockKind::Divider | BlockKind::PageBreak | BlockKind::Image(_)) => {
             ("Turn into", "Turn into")
         }
@@ -1065,6 +1071,17 @@ impl EditorTools {
         };
         let editor = self.editor.read(cx);
         let state = editor.state();
+        // Over cells (every block the selection touches is a table, the
+        // head in one) "turn into" is the table's menu: a table is never
+        // turned into another kind.
+        let section = if section == Section::TurnInto
+            && state.table_at_caret().is_some()
+            && matches!(&state.format_state().kind, Choice::Same(kind) if kind.is_table())
+        {
+            Section::Table
+        } else {
+            section
+        };
         let tools = self.this.clone();
         let row = |label: &'static str, effect: Effect| {
             let tools = tools.clone();
@@ -1076,7 +1093,12 @@ impl EditorTools {
                     .ok();
             })
         };
-        let mut items: Vec<ContextMenuItem> = format_items(state, cx)
+        let candidates = if section == Section::Table {
+            table_items(state, cx)
+        } else {
+            format_items(state, cx)
+        };
+        let mut items: Vec<ContextMenuItem> = candidates
             .iter()
             .filter(|item| item.section == section)
             .map(|item| {

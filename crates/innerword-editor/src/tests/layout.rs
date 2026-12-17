@@ -12,7 +12,7 @@ use crate::{Autoscroll, Editor, EditorConfig, EditorEvent};
 
 /// A book: 10,000 blocks, chapters with headings, paragraphs of one to a
 /// dozen sentences, a few lists. About 1.3 MB of text.
-fn book(blocks: usize) -> Document {
+pub(super) fn book(blocks: usize) -> Document {
     let sentence = "The quick brown fox jumps over the lazy dog and keeps on running. ";
     let mut out = Vec::with_capacity(blocks);
     for index in 0..blocks {

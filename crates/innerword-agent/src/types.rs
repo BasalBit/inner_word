@@ -1130,7 +1130,7 @@ pub struct DocumentCreated {
     pub document: DocumentSummary,
     /// The folders that were created for it, outermost first.
     pub created_folders: Vec<FolderSummary>,
-    /// What in the Markdown could not be kept as written (a table, an image), one
+    /// What in the Markdown could not be kept as written (an image, a footnote), one
     /// sentence each.
     pub warnings: Vec<String>,
     /// About the write itself.

@@ -6,7 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use innerword_core::{CommentId, CommentThread, Document, Position, TextRange, text};
+use innerword_core::{
+    Cell, CommentId, CommentThread, Document, EditorState, Position, Selection, TextRange, text,
+};
 
 /// The longest quote shown above a thread, in characters.
 pub const QUOTE_MAX_CHARS: usize = 80;
@@ -131,6 +133,113 @@ pub fn truncate(text: &str, max_chars: usize) -> String {
     cut.truncate(trimmed);
     cut.push('…');
     cut
+}
+
+/// The pieces of text the selection of `state` covers, which is what a
+/// comment started on it anchors to: the selection's one range when it
+/// touches no table, else one piece for each covered cell of a table (a
+/// rectangle between two cells, the rows to the table's edge when the
+/// selection runs out of it, or the part of one cell between the ends) and
+/// one for each stretch of text between tables, in document order. Cells
+/// with no text and pieces with nothing but white space are left out, and
+/// never is a cell separator or a cell the selection does not cover.
+pub fn selection_pieces(state: &EditorState) -> Vec<TextRange> {
+    let document = state.document();
+    let selection = state.selection();
+    let range = selection.range();
+    let in_a_table = (range.start.block..=range.end.block)
+        .any(|index| document.block(index).is_some_and(|block| block.is_table()));
+    if !in_a_table {
+        return if document.text_in(range).trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![range]
+        };
+    }
+    let covered = state.covered_tables();
+    let mut pieces = Vec::new();
+    // The stretch of non-table blocks being collected: (first, last).
+    let mut stretch: Option<(usize, usize)> = None;
+    let flush = |stretch: &mut Option<(usize, usize)>, pieces: &mut Vec<TextRange>| {
+        let Some((first, last)) = stretch.take() else {
+            return;
+        };
+        let start = if first == range.start.block {
+            range.start
+        } else {
+            Position::new(first, 0)
+        };
+        let end = if last == range.end.block {
+            range.end
+        } else {
+            let len = document.block(last).map_or(0, |block| block.len());
+            Position::new(last, len)
+        };
+        let piece = TextRange::new(start, end);
+        if !piece.is_empty() {
+            pieces.push(piece);
+        }
+    };
+    for index in range.start.block..=range.end.block {
+        let Some(block) = document.block(index) else {
+            continue;
+        };
+        if !block.is_table() {
+            stretch = Some((stretch.map_or(index, |(first, _)| first), index));
+            continue;
+        }
+        flush(&mut stretch, &mut pieces);
+        let offsets = if let Some((_, rect)) = covered.iter().find(|(at, _)| *at == index) {
+            block
+                .cells()
+                .filter(|(cell, _)| rect.contains(*cell))
+                .map(|(_, cells)| cells)
+                .collect()
+        } else if range.start.block == index && range.end.block == index {
+            block.cell_pieces(range.start.offset..range.end.offset)
+        } else {
+            Vec::new()
+        };
+        pieces.extend(
+            offsets
+                .into_iter()
+                .map(|cell| TextRange::in_block(index, cell.start, cell.end)),
+        );
+    }
+    flush(&mut stretch, &mut pieces);
+    pieces.retain(|piece| !document.text_in(*piece).trim().is_empty());
+    pieces
+}
+
+/// The selection that makes `pieces` (as [`selection_pieces`] returns them,
+/// possibly moved by edits) the selected text: from the start of the first
+/// to the end of the last, except where that would cover other cells of a
+/// table: pieces of several cells of one table are selected as the
+/// rectangle of the cells they stand in, which holds no other text.
+pub fn anchoring_selection(document: &Document, pieces: &[TextRange]) -> Option<Selection> {
+    let first = pieces.first()?;
+    let last = pieces.last()?;
+    if pieces.len() > 1
+        && first.start.block == last.end.block
+        && let Some(block) = document.block(first.start.block)
+        && block.is_table()
+    {
+        let cells: Vec<Cell> = pieces
+            .iter()
+            .filter_map(|piece| block.cell_at(piece.start.offset).map(|(cell, _)| cell))
+            .collect();
+        let rows = cells.iter().map(|cell| cell.row);
+        let columns = cells.iter().map(|cell| cell.column);
+        let top_left = Cell::new(rows.clone().min()?, columns.clone().min()?);
+        let bottom_right = Cell::new(rows.max()?, columns.max()?);
+        let start = block.cell_range(top_left)?.start;
+        let end = block.cell_range(bottom_right)?.end;
+        return Some(Selection::new(
+            Position::new(first.start.block, start),
+            Position::new(first.start.block, end),
+        ));
+    }
+    Some(Selection::new(first.start, last.end))
 }
 
 /// The word a collapsed caret at `position` is in or right after: what

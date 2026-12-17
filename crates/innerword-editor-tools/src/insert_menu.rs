@@ -32,6 +32,8 @@ enum Effect {
     PageBreak,
     /// Ask for picture files and insert them (the editor's "Image").
     Image,
+    /// A table of three columns and three rows, the header row on.
+    Table,
     Link,
     Date,
 }
@@ -127,8 +129,9 @@ impl InsertMenuKey {
 }
 
 /// The rows of the insert menu. `pictures`: the editor takes pictures (see
-/// [`takes_pictures`]); "Image" is offered only there.
-fn insert_items(pictures: bool, cx: &App) -> Vec<InsertItem> {
+/// [`takes_pictures`]); "Image" is offered only there. `tables`: the editor
+/// takes tables (see [`takes_tables`]); "Table" is offered only there.
+fn insert_items(pictures: bool, tables: bool, cx: &App) -> Vec<InsertItem> {
     let kind = |label: &'static str, keywords, kind: BlockKind, hint: Option<KeyHint>| InsertItem {
         label: label.into(),
         keywords,
@@ -244,6 +247,23 @@ fn insert_items(pictures: bool, cx: &App) -> Vec<InsertItem> {
             hint(&editor::SetHeading6),
         ),
     ];
+    if tables {
+        // After the code block, where the blocks a writer reaches for end.
+        let after_code_block = items
+            .iter()
+            .position(|item| matches!(&item.effect, Effect::Kind(kind) if kind.is_code()))
+            .map_or(items.len(), |index| index + 1);
+        items.insert(
+            after_code_block,
+            InsertItem {
+                label: "Table".into(),
+                keywords: "grid rows columns cells spreadsheet",
+                detail: Some("3 \u{00D7} 3".into()),
+                key_hint: hint(&editor::InsertTable),
+                effect: Effect::Table,
+            },
+        );
+    }
     if pictures {
         let after_page_break = items
             .iter()
@@ -270,12 +290,26 @@ pub(crate) fn takes_pictures(editor: &Editor) -> bool {
     !editor.is_read_only() && !editor.config().mode.is_compact() && editor.has_image_provider()
 }
 
+/// Whether a table can be inserted in `editor`: a document editor that can
+/// be changed (a compact editor, a comment being written, has none).
+pub(crate) fn takes_tables(editor: &Editor) -> bool {
+    !editor.is_read_only() && !editor.config().mode.is_compact()
+}
+
+/// Whether the caret is in a table. The insert menu does not open there:
+/// every row of it but two makes a block, which a cell cannot hold
+/// (`docs/tables-design.md`, 3.2).
+fn caret_in_a_table(editor: &Editor) -> bool {
+    editor.table_at_caret().is_some()
+}
+
 impl EditorTools {
     /// Opens the insert menu at the caret, as typing `/` does, but without
     /// a slash: what is typed next filters the menu and is removed when an
-    /// item is applied. Does nothing in a read-only editor.
+    /// item is applied. Does nothing in a read-only editor, nor with the
+    /// caret in a table.
     pub fn open_insert_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only(cx) {
+        if self.read_only(cx) || caret_in_a_table(self.editor.read(cx)) {
             return;
         }
         self.make_room(window, cx);
@@ -299,7 +333,7 @@ impl EditorTools {
     ) {
         let editor = self.editor.read(cx);
         let selection = editor.selection();
-        if editor.is_read_only() || !selection.is_collapsed() {
+        if editor.is_read_only() || !selection.is_collapsed() || caret_in_a_table(editor) {
             return;
         }
         let caret = selection.head;
@@ -374,7 +408,11 @@ impl EditorTools {
             });
         let tool = InsertMenu {
             menu: menu.clone(),
-            items: insert_items(takes_pictures(self.editor.read(cx)), cx),
+            items: insert_items(
+                takes_pictures(self.editor.read(cx)),
+                takes_tables(self.editor.read(cx)),
+                cx,
+            ),
             start,
             block,
             trigger_len,
@@ -425,7 +463,11 @@ impl EditorTools {
         let Some(PopupTool::Insert(tool)) = &mut self.popup else {
             return;
         };
-        tool.items = insert_items(takes_pictures(self.editor.read(cx)), cx);
+        tool.items = insert_items(
+            takes_pictures(self.editor.read(cx)),
+            takes_tables(self.editor.read(cx)),
+            cx,
+        );
         self.sync_insert_menu(window, cx);
     }
 
@@ -516,6 +558,9 @@ impl EditorTools {
                             }
                             Effect::Date => {
                                 state.insert_text(&today);
+                            }
+                            Effect::Table => {
+                                state.insert_table();
                             }
                             // What these two do comes after the edit:
                             // the slash and the query are gone by then.

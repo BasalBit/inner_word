@@ -356,6 +356,17 @@ impl Vim {
         }
         match key.code {
             KeyCode::Enter if !key.alt && !key.ctrl => {
+                if !key.shift && Self::at_start_of_first_table(cx) {
+                    // The editor's Enter at the start of a table that opens
+                    // the document makes a paragraph above it. A line of
+                    // Vim's Insert and Replace mode is a cell's line: the
+                    // break stays in the cell, as everywhere else in it.
+                    cx.ed.insert_soft_break();
+                    // Recorded as the Enter it is: a repeat breaks the line
+                    // as Enter does where it is repeated (`break_line`).
+                    self.record_insert(InsertAction::ParagraphBreak);
+                    return true;
+                }
                 self.record_insert(if key.shift {
                     InsertAction::SoftBreak
                 } else {
@@ -619,12 +630,45 @@ impl Vim {
     /// `ctrl-r {register}`: inserts the register at the caret. A linewise
     /// register is followed by a line break, as in Vim.
     fn insert_paste(&mut self, cx: &mut Cx, content: &RegisterContent) {
+        let head = cx.ed.selection().head;
+        if content.linewise && buf::is_table(cx.ed.document(), head.block) {
+            // In a cell the lines are typed into the cell, a line break
+            // after them; whole blocks never go into a cell as blocks, and
+            // a tab never fills the cells beside it (3.10).
+            let mut lines = super::operators::lines_for_a_cell(&content.fragment);
+            let line = lines.blocks()[0]
+                .clone()
+                .with_span("\n", Default::default());
+            lines = Fragment::new(vec![line]);
+            cx.ed.paste(&lines);
+            return;
+        }
         if content.linewise {
             let mut blocks: Vec<Block> = content.fragment.blocks().to_vec();
             blocks.push(Block::new(BlockKind::Paragraph));
             cx.ed.paste(&Fragment::new(blocks));
         } else {
-            cx.ed.paste(&content.fragment);
+            // Cells go in without replacing any (`Vim::delete_by_pieces`).
+            cx.ed.paste_inserting(&content.fragment);
+        }
+    }
+
+    /// Whether the caret is at the very start of a table that is the
+    /// document's first block, where the editor's Enter does not break the
+    /// cell's line.
+    fn at_start_of_first_table(cx: &Cx) -> bool {
+        cx.ed.selection().is_collapsed()
+            && cx.ed.selection().head == Position::ZERO
+            && buf::is_table(cx.ed.document(), 0)
+    }
+
+    /// Enter, as a repeated insert does it: a new block, except in a table
+    /// (a line break in the cell, also at the start of the first one).
+    pub(crate) fn break_line(cx: &mut Cx) {
+        if Self::at_start_of_first_table(cx) {
+            cx.ed.insert_soft_break();
+        } else {
+            cx.ed.insert_paragraph_break();
         }
     }
 
@@ -642,7 +686,7 @@ impl Vim {
                     // punctuation act as they did while typing.
                     for g in graphemes(s) {
                         if g == "\n" {
-                            cx.ed.insert_paragraph_break();
+                            Self::break_line(cx);
                             continue;
                         }
                         cx.ed.insert_text(g);
@@ -651,9 +695,7 @@ impl Vim {
                         }
                     }
                 }
-                InsertAction::ParagraphBreak => {
-                    cx.ed.insert_paragraph_break();
-                }
+                InsertAction::ParagraphBreak => Self::break_line(cx),
                 InsertAction::SoftBreak => {
                     cx.ed.insert_soft_break();
                 }
@@ -693,10 +735,23 @@ impl Vim {
     /// Opens a line for `o` (`below`) or `O`: a new block next to the
     /// caret's block (a list item or quote continues, anything else gets a
     /// paragraph), or a new line inside a code block with the indent of the
-    /// current one.
+    /// current one, or inside the cell of a table (a line break in the
+    /// cell: a table gets no block from a line command).
     pub(crate) fn open_line(&mut self, cx: &mut Cx, below: bool) {
         let p = cx.ed.selection().head;
         let doc = cx.ed.document();
+        if buf::is_table(doc, p.block) {
+            let at = if below {
+                buf::line_end(doc, p)
+            } else {
+                buf::line_start(doc, p)
+            };
+            cx.ed
+                .replace_range(TextRange::in_block(p.block, at, at), "\n");
+            let caret = if below { at + 1 } else { at };
+            cx.ed.set_caret(Position::new(p.block, caret));
+            return;
+        }
         if doc.blocks()[p.block].kind().is_code() {
             let ls = buf::line_start(doc, p);
             let le = buf::line_end(doc, p);

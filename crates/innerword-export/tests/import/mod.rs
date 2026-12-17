@@ -37,6 +37,28 @@ fn describe_block(b: &Block) -> String {
             &image.id.to_string()[..4],
             image.width.thousandths()
         ),
+        // Rows by columns, whether the first row is a header, the
+        // alignment of each column (l, c, r), and the widths when set.
+        BlockKind::Table(table) => format!(
+            "table({}x{}{} {}{})",
+            b.row_count(),
+            table.columns(),
+            if table.header() { " header" } else { "" },
+            table
+                .aligns()
+                .iter()
+                .map(|a| match a {
+                    Alignment::Center => 'c',
+                    Alignment::Right => 'r',
+                    _ => 'l',
+                })
+                .collect::<String>(),
+            if table.widths_set() {
+                format!(" widths {:?}", table.widths())
+            } else {
+                String::new()
+            }
+        ),
     };
     if b.indent() > 0 {
         head.push_str(&format!("+{}", b.indent()));
@@ -52,7 +74,12 @@ fn describe_block(b: &Block) -> String {
     }
     let mut out = format!("{head}: ");
     for (_, text, a) in b.text_spans() {
-        let text = text.replace('\n', "\\n").replace('\t', "\\t");
+        // (The edges of a table's cells and rows, made visible.)
+        let text = text
+            .replace('\n', "\\n")
+            .replace('\t', "\\t")
+            .replace(CELL_END, "¦")
+            .replace(ROW_END, "⏎");
         let mut tags: Vec<String> = Vec::new();
         for (on, tag) in [
             (a.bold, "B"),
@@ -613,25 +640,544 @@ fn highlight_with_equals_signs() {
     );
 }
 
+/// Two blocks that are the same table: kind, text and the formatting of
+/// every character.
+#[track_caller]
+fn same_table(a: &Block, b: &Block) {
+    assert!(
+        a.kind() == b.kind() && a.text() == b.text() && cells(a) == cells(b),
+        "{} came back as {}",
+        describe_block(a),
+        describe_block(b)
+    );
+}
+
 #[test]
-fn tables_become_text() {
+fn a_gfm_table_becomes_a_table() {
     let (b, w) = warned(
         "| Name | Qty | Note |\n|:--|--:|:-:|\n| Apple | 3 | **fresh** |\n| Fig `x` | 12 | [link](u:1) \\| ok |\n| short |\n",
     );
     assert_eq!(
         b,
-        ["code: | Name    | Qty |      Note       |\\n\
-          | :------ | --: | :-------------: |\\n\
-          | Apple   |   3 |      fresh      |\\n\
-          | Fig `x` |  12 | link (u:1) | ok |\\n\
-          | short   |     |                 |"]
+        [
+            "table(4x3 header lrc): Name¦Qty¦Note⏎Apple¦3¦[B|fresh]⏎Fig [C|x]¦12¦[L=u:1|link] | ok⏎short¦¦"
+        ]
     );
-    assert_eq!(w, [ImportWarningKind::Table]);
+    assert_eq!(w, []);
+    // In its place among the blocks around it.
     let (b, w) = warned("text\n\n| a |\n|---|\n\nmore\n");
-    assert_eq!(b, ["p: text", "code: | a   |\\n| --- |", "p: more"]);
-    assert_eq!(w, [ImportWarningKind::Table]);
+    assert_eq!(b, ["p: text", "table(1x1 header l): a", "p: more"]);
+    assert_eq!(w, []);
+    // A line break in a cell, and a table with a body.
+    assert_eq!(
+        blocks("| a<br>b | c |\n|---|---|\n| d | e |"),
+        ["table(2x2 header ll): a\\nb¦c⏎d¦e"]
+    );
+    // A header row with nothing in it is no header, and no row.
+    assert_eq!(
+        blocks("|  |  |\n|--|--|\n| d | e |\n| f | g |"),
+        ["table(2x2 ll): d¦e⏎f¦g"]
+    );
     // Not a table without its rule.
     assert_eq!(blocks("| a | b |\n| c | d |"), ["p: | a | b | | c | d |"]);
+    // Cells are inline text: markup in them is read as in a paragraph.
+    assert_eq!(
+        blocks("| *a* ~~b~~ | <u>c</u> `d` |\n|---|---|\n| [e](https://x.y) | <mark>f</mark> |"),
+        ["table(2x2 header ll): [I|a] [S|b]¦[U|c] [C|d]⏎[L=https://x.y|e]¦[H|f]"]
+    );
+    // The document it is in is in order.
+    let imported = import("| a | b |\n|---|---|\n| c | d |\n");
+    imported.document.check_invariants().unwrap();
+    let table = &imported.document.blocks()[0];
+    assert_eq!(table.indent(), 0);
+    assert_eq!(table.alignment(), Alignment::Left);
+}
+
+#[test]
+fn a_markdown_table_comes_in_without_widths() {
+    let imported = import("| a | b | c |\n|:--|:-:|--:|\n| 1 | 2 | 3 |\n");
+    let table = imported.document.blocks()[0].as_table().unwrap();
+    assert!(!table.widths_set());
+    assert_eq!(table.widths().as_ref(), [333, 333, 334]);
+    // Whatever the length of the cells: no width is guessed.
+    let imported = import("| a | a much longer heading than the other |\n|---|---|\n| 1 | 2 |\n");
+    let table = imported.document.blocks()[0].as_table().unwrap();
+    assert!(!table.widths_set());
+    assert_eq!(table.widths().as_ref(), [500, 500]);
+    // And so a table of the document, set to widths, is written without them
+    // and comes back equal.
+    let set = Table::new(2, true).with_widths(Some(&[700, 300]));
+    let wide = Block::table_with_cells(
+        set,
+        vec![
+            vec![Block::paragraph("a"), Block::paragraph("b")],
+            vec![Block::paragraph("c"), Block::paragraph("d")],
+        ],
+    );
+    let markdown = export(&Document::from_blocks(vec![wide]));
+    assert_eq!(markdown, "| a | b |\n| --- | --- |\n| c | d |\n");
+    let back = import(&markdown);
+    assert!(!back.document.blocks()[0].as_table().unwrap().widths_set());
+}
+
+/// What an agent gets when it reads a table and what it writes back is the
+/// same table: kind, text, formatting, alignment and header; the widths are
+/// the one thing Markdown has no place for.
+#[test]
+fn a_table_round_trips_through_markdown() {
+    let doc = Document::from_blocks(vec![
+        Block::paragraph("Costs:"),
+        table_of(
+            vec![
+                vec![Block::paragraph("Item"), Block::paragraph("Price")],
+                vec![
+                    p(&[("Ink ", plain()), ("black", bold())]),
+                    p(&[("12", plain())]),
+                ],
+            ],
+            "lr",
+            true,
+        ),
+        Block::paragraph("Thanks."),
+    ]);
+    let markdown = export(&doc);
+    assert_eq!(
+        markdown,
+        "Costs:\n\n| Item | Price |\n| --- | ---: |\n| Ink **black** | 12 |\n\nThanks.\n"
+    );
+    let imported = import(&markdown);
+    assert_eq!(imported.warnings, []);
+    assert_eq!(imported.document.block_count(), 3);
+    for (a, b) in doc.blocks().iter().zip(imported.document.blocks()) {
+        same_table_or_text(a, b);
+    }
+    assert_eq!(export(&imported.document), markdown);
+    // Two tables in a row stay two.
+    let two = Document::from_blocks(vec![
+        grid(&[&["a", "b"], &["c", "d"]], "lc", true),
+        grid(&[&["e"]], "r", false),
+    ]);
+    let markdown = export(&two);
+    assert_eq!(
+        markdown,
+        "| a | b |\n| --- | :---: |\n| c | d |\n\n|  |\n| ---: |\n| e |\n"
+    );
+    let back = import(&markdown);
+    assert_eq!(back.document.block_count(), 2);
+    for (a, b) in two.blocks().iter().zip(back.document.blocks()) {
+        same_table(a, b);
+    }
+}
+
+#[track_caller]
+fn same_table_or_text(a: &Block, b: &Block) {
+    if a.is_table() {
+        same_table(a, b);
+    } else {
+        assert_eq!((a.kind(), a.text()), (b.kind(), b.text()));
+    }
+}
+
+#[test]
+fn a_headerless_table_is_written_with_an_empty_header_and_read_back_without_one() {
+    let table = grid(&[&["a", "b"], &["c", "d"]], "lr", false);
+    let markdown = export(&Document::from_blocks(vec![table.clone()]));
+    assert_eq!(markdown, "|  |  |\n| --- | ---: |\n| a | b |\n| c | d |\n");
+    let imported = import(&markdown);
+    assert_eq!(imported.warnings, []);
+    assert_eq!(describe(&imported), ["table(2x2 lr): a¦b⏎c¦d"]);
+    same_table(&table, &imported.document.blocks()[0]);
+    // The header it did have is kept.
+    let with = grid(&[&["a", "b"], &["c", "d"]], "lr", true);
+    let back = import(&export(&Document::from_blocks(vec![with.clone()])));
+    same_table(&with, &back.document.blocks()[0]);
+}
+
+#[test]
+fn pipes_line_breaks_and_formatting_in_cells_round_trip() {
+    let attrs = |a: InlineAttrs| a;
+    let table = table_of(
+        vec![
+            vec![
+                p(&[("a | b", plain())]),
+                p(&[("c ", plain()), ("d | e", code())]),
+                p(&[("f", plain()), ("\ng", plain())]),
+            ],
+            vec![
+                p(&[("a back\\|slash", plain())]),
+                p(&[("x\\|y", code())]),
+                p(&[("pipe ", plain()), ("in a link", link("https://x.y/a|b"))]),
+            ],
+            vec![
+                p(&[
+                    ("bold ", attrs(bold())),
+                    ("both", attrs(bold().with(InlineStyle::Italic))),
+                ]),
+                p(&[("under", underline()), (" ", plain()), ("struck", strike())]),
+                p(&[("1.", plain())]),
+            ],
+            vec![
+                p(&[("- x", plain())]),
+                p(&[("# y", plain())]),
+                p(&[("> z", plain())]),
+            ],
+            vec![
+                p(&[("|", plain())]),
+                p(&[("||", plain())]),
+                p(&[("---", plain())]),
+            ],
+        ],
+        "lcr",
+        true,
+    );
+    let doc = Document::from_blocks(vec![Block::paragraph("Before"), table.clone()]);
+    let markdown = export(&doc);
+    // A row is one line.
+    let lines: Vec<&str> = markdown.lines().collect();
+    assert_eq!(lines.len(), 2 + 2 + 4, "{markdown}");
+    assert!(lines[2].contains("f<br>g"), "{markdown}");
+    let imported = import(&markdown);
+    assert_eq!(imported.warnings, [], "{markdown}");
+    same_table(&table, &imported.document.blocks()[1]);
+    assert_eq!(export(&imported.document), markdown);
+    // As a parser reads it, too.
+    round_trip(doc.blocks().to_vec());
+}
+
+/// A link whose text is its own address is written `<url>` elsewhere; in a
+/// cell, an address with a pipe is written `[text](dest)`, because the pipe
+/// is escaped there and a parser keeps the backslash in an autolink. Each
+/// round trip gave the text and the link one more backslash.
+#[test]
+fn a_link_that_is_its_own_address_with_a_pipe_round_trips_in_a_cell() {
+    let fonts = "https://fonts.googleapis.com/css?family=Roboto|Open+Sans";
+    let mail = "mailto:a|b@example.com";
+    let plain_url = "https://example.com/x";
+    let table = table_of(
+        vec![
+            vec![p(&[(fonts, link(fonts))]), p(&[(mail, link(mail))])],
+            vec![
+                p(&[(plain_url, link(plain_url))]),
+                p(&[("see ", plain()), (fonts, link(fonts))]),
+            ],
+        ],
+        "ll",
+        true,
+    );
+    let doc = Document::from_blocks(vec![table.clone()]);
+    let markdown = export(&doc);
+    // Without a pipe the address is still an autolink.
+    assert!(markdown.contains(&format!("<{plain_url}>")), "{markdown}");
+    assert!(!markdown.contains("<https://fonts"), "{markdown}");
+    let mut current = markdown.clone();
+    for round in 0..3 {
+        let imported = import(&current);
+        assert_eq!(imported.warnings, [], "round {round}: {current}");
+        same_table(&table, &imported.document.blocks()[0]);
+        current = export(&imported.document);
+        assert_eq!(current, markdown, "round {round}");
+    }
+    // Outside a table such an address stays an autolink.
+    let outside = export(&Document::from_blocks(vec![p(&[(fonts, link(fonts))])]));
+    assert_eq!(outside, format!("<{fonts}>\n"));
+}
+
+/// A header whose cells hold white space only (a no-break space, a space,
+/// a line break) is a header: it is written so that it is not read as the
+/// empty header row that says "no header". Its no-break spaces are kept;
+/// the rest of its white space is lost as in any cell, a cell that had
+/// some keeping one no-break space.
+#[test]
+fn a_header_of_white_space_keeps_its_row() {
+    for (head, back) in [
+        ("\u{a0}", "\u{a0}"),
+        ("\u{a0}\u{a0}", "\u{a0}\u{a0}"),
+        (" ", "\u{a0}"),
+        ("\n", "\u{a0}"),
+        (" \u{a0}\t", "\u{a0}"),
+    ] {
+        let table = |head: &str| {
+            table_of(
+                vec![
+                    vec![Block::paragraph(head), Block::paragraph("")],
+                    vec![Block::paragraph("c"), Block::paragraph("d")],
+                ],
+                "lr",
+                true,
+            )
+        };
+        let markdown = export(&Document::from_blocks(vec![table(head)]));
+        assert_eq!(
+            markdown.lines().next(),
+            Some(format!("| {} |  |", "&nbsp;".repeat(back.chars().count())).as_str())
+        );
+        let imported = import(&markdown);
+        assert_eq!(imported.warnings, [], "{markdown}");
+        same_table(&table(back), &imported.document.blocks()[0]);
+        assert_eq!(export(&imported.document), markdown);
+    }
+    // A header row with nothing in it is kept too (with its mark, below).
+    let empty = grid(&[&["", ""], &["c", "d"]], "ll", true);
+    let back = import(&export(&Document::from_blocks(vec![empty.clone()])));
+    same_table(&empty, &back.document.blocks()[0]);
+}
+
+/// A header row whose cells are all empty (what Insert Table makes) is
+/// written with a mark in its first cell, an HTML comment a renderer does
+/// not show, so that it is not read as the empty header row that says "no
+/// header": an agent that writes back what it read, and a Markdown file
+/// imported again, keep the row and the flag. No cell gets a character it
+/// did not have. Without the mark an empty header row is still no header,
+/// as Markdown from elsewhere means it (the review's R1-F1).
+#[test]
+fn an_empty_header_row_is_written_with_a_mark_and_kept() {
+    let table = grid(&[&["", ""], &["c", "d"]], "lr", true);
+    let doc = Document::from_blocks(vec![
+        Block::paragraph("intro"),
+        table.clone(),
+        Block::paragraph("outro"),
+    ]);
+    let markdown = export(&doc);
+    assert_eq!(
+        markdown,
+        format!("intro\n\n| {EMPTY_HEADER_ROW_MARK} |  |\n| --- | ---: |\n| c | d |\n\noutro\n")
+    );
+    assert_eq!(EMPTY_HEADER_ROW_MARK, "<!-- header row -->");
+    let imported = import(&markdown);
+    assert_eq!(imported.warnings, [], "{markdown}");
+    same_table(&table, &imported.document.blocks()[1]);
+    assert_eq!(describe(&imported)[1], "table(2x2 header lr): ¦⏎c¦d");
+    assert_eq!(export(&imported.document), markdown);
+    // A table of one column and one row: its header row is all there is.
+    let one = grid(&[&[""]], "l", true);
+    let markdown = export(&Document::from_blocks(vec![one.clone()]));
+    assert_eq!(markdown, format!("| {EMPTY_HEADER_ROW_MARK} |\n| --- |\n"));
+    same_table(&one, &import(&markdown).document.blocks()[0]);
+    // An empty header row without the mark: no header and no row.
+    assert_eq!(
+        blocks("|  |  |\n|---|---|\n| c | d |\n"),
+        ["table(1x2 ll): c¦d"]
+    );
+    // The mark in any cell of the head, with or without spaces around it.
+    assert_eq!(
+        blocks("|  | <!--header row--> |\n|---|---|\n| c | d |\n"),
+        ["table(2x2 header ll): ¦⏎c¦d"]
+    );
+    // Beside text in the head it says nothing more, and leaves nothing.
+    assert_eq!(
+        blocks(&format!(
+            "| a {EMPTY_HEADER_ROW_MARK} | b |\n|---|---|\n| c | d |\n"
+        )),
+        ["table(2x2 header ll): a¦b⏎c¦d"]
+    );
+    // Anywhere else it is the HTML comment it is.
+    let (b, w) = warned(&format!(
+        "| a | b |\n|---|---|\n| {EMPTY_HEADER_ROW_MARK} | d |\n"
+    ));
+    assert_eq!(b, ["table(2x2 header ll): a¦b⏎¦d"]);
+    assert_eq!(w, [ImportWarningKind::HtmlComment]);
+    // A table kept as text does not show it.
+    let (b, w) = warned(&format!(
+        "- item\n\n  | {EMPTY_HEADER_ROW_MARK} |\n  |---|\n  | c |\n"
+    ));
+    assert!(!b[1].contains("header row"), "{b:?}");
+    assert_eq!(w, [ImportWarningKind::Table]);
+    // Cells of white space keep their no-break spaces, not the mark.
+    let spaced = grid(&[&["\u{a0}", ""], &["c", "d"]], "ll", true);
+    assert!(!export(&Document::from_blocks(vec![spaced])).contains("<!--"));
+    // A table without a header row is written as before.
+    let none = grid(&[&["c", "d"]], "ll", false);
+    assert_eq!(
+        export(&Document::from_blocks(vec![none])),
+        "|  |  |\n| --- | --- |\n| c | d |\n"
+    );
+}
+
+/// GFM drops the cells of a row past the header's width. Reading never
+/// drops a cell's text (`docs/tables-design.md`, 2.4): the table is
+/// widened to its widest row, the new columns left aligned with empty
+/// cells where a row has none, and a warning says the rows were ragged.
+#[test]
+fn a_row_wider_than_the_header_widens_the_table() {
+    let (b, w) = warned("| Name | Age |\n|---|---|\n| Ada | 36 | London |\n");
+    assert_eq!(b, ["table(2x3 header lll): Name¦Age¦⏎Ada¦36¦London"]);
+    assert_eq!(w, [ImportWarningKind::RaggedTable]);
+    // A short row and a long one; the alignments of the header's columns stay.
+    let (b, w) = warned("| a | b |\n|--:|:-:|\n| c |\n| d | e | f |\n");
+    assert_eq!(b, ["table(3x3 header rcl): a¦b¦⏎c¦¦⏎d¦e¦f"]);
+    assert_eq!(w, [ImportWarningKind::RaggedTable]);
+    // Without the pipes at the ends, with formatting and an escaped pipe in
+    // the extra cells, and two more cells than the header has.
+    let (b, w) = warned("a | b\n--|--\nc | d | **e** \\| f | `g`\n");
+    assert_eq!(b, ["table(2x4 header llll): a¦b¦¦⏎c¦d¦[B|e] | f¦[C|g]"]);
+    assert_eq!(w, [ImportWarningKind::RaggedTable]);
+    // Without a header: still none, and the row is whole.
+    let (b, _) = warned("|  |\n|---|\n| x | y |\n");
+    assert_eq!(b, ["table(1x2 ll): x¦y"]);
+    // The line of the warning is the table's.
+    let imported = import("Before.\n\n| a |\n|---|\n| b | c |\n");
+    assert_eq!(
+        imported
+            .warnings
+            .iter()
+            .map(|w| (w.kind, w.line))
+            .collect::<Vec<_>>(),
+        [(ImportWarningKind::RaggedTable, 3)]
+    );
+    assert!(summarize_warnings(&imported.warnings)[0].contains("widened"));
+    // Past the limit of columns it is kept as text, with every cell.
+    let header = format!(
+        "| {} |\n|{}\n",
+        vec!["h"; 20].join(" | "),
+        "---|".repeat(20)
+    );
+    let (b, w) = warned(&format!(
+        "{header}| {} | last |\n",
+        vec!["c"; 20].join(" | ")
+    ));
+    assert_eq!(b.len(), 1);
+    assert!(b[0].starts_with("code: | h"), "{b:?}");
+    assert!(b[0].contains("last"), "{b:?}");
+    assert_eq!(w, [ImportWarningKind::Table]);
+    // A table kept as text in a quote keeps them too.
+    let (b, w) = warned("> | a |\n> |---|\n> | b | c |\n");
+    assert_eq!(b.len(), 1);
+    assert!(b[0].contains('c'), "{b:?}");
+    assert!(w.contains(&ImportWarningKind::Table));
+    // The images of the extra cells are listed for whoever prepares them.
+    assert_eq!(
+        markdown_image_sources("| a |\n|---|\n| b | ![x](one.png) |\n"),
+        ["one.png"]
+    );
+    // A row as wide as the header says nothing.
+    let (_, w) = warned("| a | b |\n|---|---|\n| c | d |\n| e |\n");
+    assert_eq!(w, []);
+}
+
+#[test]
+fn a_table_in_a_list_or_a_quote_stays_text_with_a_warning() {
+    // Inside a list item: a block of the item, as before there were tables.
+    let (b, w) = warned("- item\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n- next\n");
+    assert_eq!(
+        b,
+        [
+            "bullet: item",
+            "code+1: | a   | b   |\\n| --- | --- |\\n| 1   | 2   |",
+            "bullet: next",
+        ]
+    );
+    assert_eq!(w, [ImportWarningKind::Table]);
+    // Inside a quote.
+    let (b, w) = warned("> | a | b |\n> |---|---|\n> | 1 | 2 |\n");
+    assert_eq!(b, ["code: | a   | b   |\\n| --- | --- |\\n| 1   | 2   |"]);
+    assert_eq!(
+        w,
+        [ImportWarningKind::Table, ImportWarningKind::QuotedBlock]
+    );
+    // Its images are links, as everywhere else.
+    let (b, w) = warned("> | ![x](a.png) |\n> |---|\n");
+    assert_eq!(b.len(), 1);
+    assert!(b[0].starts_with("code: "), "{b:?}");
+    assert!(w.contains(&ImportWarningKind::Table));
+    // The line of the warning is the table's.
+    let imported = import("x\n\n- item\n\n  | a |\n  |---|\n");
+    assert_eq!(imported.warnings.len(), 1);
+    assert_eq!(imported.warnings[0].line, 5);
+}
+
+#[test]
+fn a_table_past_the_limits_stays_text_with_a_warning() {
+    // More columns than a table has.
+    let columns = 21;
+    let row = |cell: &str| format!("| {} |\n", vec![cell; columns].join(" | "));
+    let rule = format!("|{}\n", "---|".repeat(columns));
+    let markdown = format!("{}{rule}{}", row("h"), row("c"));
+    let imported = import(&markdown);
+    let described = describe(&imported);
+    assert_eq!(described.len(), 1);
+    assert!(described[0].starts_with("code: | h"), "{described:?}");
+    assert_eq!(
+        imported
+            .warnings
+            .iter()
+            .map(|w| (w.kind, w.line))
+            .collect::<Vec<_>>(),
+        [(ImportWarningKind::Table, 1)]
+    );
+    // Twenty columns are a table.
+    let twenty = format!(
+        "| {} |\n|{}\n| {} |\n",
+        vec!["h"; 20].join(" | "),
+        "---|".repeat(20),
+        vec!["c"; 20].join(" | ")
+    );
+    let described = describe(&import(&twenty));
+    assert!(
+        described[0].starts_with("table(2x20 header"),
+        "{described:?}"
+    );
+    // More rows than a table has (the header is one of them).
+    let mut rows = String::from("| a |\n|---|\n");
+    for i in 0..1000 {
+        rows.push_str(&format!("| {i} |\n"));
+    }
+    let imported = import(&rows);
+    assert!(describe(&imported)[0].starts_with("code: | a"));
+    assert_eq!(imported.warnings.len(), 1);
+    assert_eq!(imported.warnings[0].kind, ImportWarningKind::Table);
+    // A thousand rows are a table.
+    let mut rows = String::from("| a |\n|---|\n");
+    for i in 0..999 {
+        rows.push_str(&format!("| {i} |\n"));
+    }
+    let imported = import(&rows);
+    assert_eq!(imported.warnings, []);
+    assert!(describe(&imported)[0].starts_with("table(1000x1 header l)"));
+    // What is kept as text is never lost.
+    let text = imported.document.plain_text();
+    assert!(text.contains("998"));
+    // An empty header row is no row of the table: under one, a thousand
+    // rows are a table.
+    let mut rows = String::from("|  |\n|---|\n");
+    for i in 0..1000 {
+        rows.push_str(&format!("| {i} |\n"));
+    }
+    let imported = import(&rows);
+    assert_eq!(imported.warnings, []);
+    assert!(describe(&imported)[0].starts_with("table(1000x1 l)"));
+    // A table past the limits says what a table in a list says: that it
+    // is text, and nothing about what its cells held, although they were
+    // read as cells until its end. The resolver hears of its images all
+    // the same.
+    let mut rows = String::from(
+        "| ![a](gone.png) [^n] <b>x</b> |\n|---|\n| ![b](drawing.svg) |\n| ![c](harbour.jpg) |\n",
+    );
+    for i in 0..1000 {
+        rows.push_str(&format!("| {i} |\n"));
+    }
+    rows.push_str("\nafter ![d](gone.png)\n");
+    let mut library = Library::default();
+    let imported = import_images_with(&rows, &MarkdownImportOptions::default(), &mut library);
+    let described = describe(&imported);
+    assert_eq!(described.len(), 2, "{described:?}");
+    assert!(described[0].starts_with("code: "), "{described:?}");
+    assert_eq!(
+        imported.warnings.iter().map(|w| w.kind).collect::<Vec<_>>(),
+        [ImportWarningKind::Table, ImportWarningKind::ImageNotFound]
+    );
+    assert_eq!(
+        imported
+            .image_problems
+            .iter()
+            .map(|p| p.source.as_str())
+            .collect::<Vec<_>>(),
+        ["gone.png"]
+    );
+    assert_eq!(imported.image_problems[0].line, 1006);
+    assert_eq!(
+        library.asked,
+        ["gone.png", "drawing.svg", "harbour.jpg", "gone.png"]
+    );
 }
 
 #[test]
@@ -927,13 +1473,8 @@ fn an_image_where_none_can_stand_stays_a_link() {
     assert_eq!(b, ["quote: [L=harbour.jpg|in a quote]"]);
     assert_eq!(w, [ImportWarningKind::Image]);
     let (b, w) = with_library("| a | b |\n|---|---|\n| ![cell](harbour.jpg) | x |\n");
-    assert_eq!(
-        b,
-        [
-            "code: | a                  | b   |\\n| ------------------ | --- |\\n| cell (harbour.jpg) | x   |"
-        ]
-    );
-    assert_eq!(w, [ImportWarningKind::Table]);
+    assert_eq!(b, ["table(2x2 header ll): a¦b⏎[L=harbour.jpg|cell]¦x"]);
+    assert_eq!(w, [ImportWarningKind::Image]);
     // An image inside the description of an image is part of the
     // description.
     let (b, w) = with_library("![outer ![inner](drawing.png) text](harbour.jpg)\n");
@@ -1936,7 +2477,7 @@ fn deep_nesting_is_clamped() {
 
 #[test]
 fn warnings_carry_lines_and_summaries() {
-    let md = "---\ntitle: x\n---\n\n![a](a.png)\n\n| t |\n|---|\n\n<div>\nraw\n</div>\n\nx<sup>2</sup>\n\n![b](b.png)\n";
+    let md = "---\ntitle: x\n---\n\n![a](a.png)\n\n- x\n\n  | t |\n  |---|\n\n<div>\nraw\n</div>\n\nx<sup>2</sup>\n\n![b](b.png)\n";
     let imported = import(md);
     let got: Vec<(ImportWarningKind, usize)> =
         imported.warnings.iter().map(|w| (w.kind, w.line)).collect();
@@ -1945,21 +2486,21 @@ fn warnings_carry_lines_and_summaries() {
         [
             (ImportWarningKind::FrontMatter, 1),
             (ImportWarningKind::Image, 5),
-            (ImportWarningKind::Table, 7),
-            (ImportWarningKind::HtmlBlock, 10),
-            (ImportWarningKind::InlineHtml, 14),
-            (ImportWarningKind::Image, 16),
+            (ImportWarningKind::Table, 9),
+            (ImportWarningKind::HtmlBlock, 12),
+            (ImportWarningKind::InlineHtml, 16),
+            (ImportWarningKind::Image, 18),
         ]
     );
     assert_eq!(
         imported.warnings[2].to_string(),
-        "line 7: a table was kept as text in a code block (documents have no tables)"
+        "line 9: a table was kept as text in a code block (it was inside a list, a quote or a footnote, or had more than 20 columns or 1,000 rows)"
     );
     let summary = summarize_warnings(&imported.warnings);
     assert_eq!(summary.len(), 5);
     assert_eq!(
         summary[1],
-        "2 images were kept as links to them (they are at addresses on the network, or inside headings, quotes or tables): lines 5 and 16"
+        "2 images were kept as links to them (they are at addresses on the network, or inside headings, quotes or tables): lines 5 and 18"
     );
     // The same lines with Windows line ends.
     let crlf = import(&md.replace('\n', "\r\n"));

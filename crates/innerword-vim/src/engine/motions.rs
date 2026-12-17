@@ -110,6 +110,10 @@ pub(crate) struct MotionOut {
     /// The range is taken as it is: no adjustment for an exclusive motion
     /// that ends at the start of a line (backspace over a line break).
     pub exact: bool,
+    /// A linewise motion that moved by a table's grid (`j`, `k` in a
+    /// table): ends in two cells take the rectangle between them, as a
+    /// Visual Line selection does, not the cells walked in reading order.
+    pub grid: bool,
 }
 
 fn out(pos: Position, kind: MotionKind) -> MotionOut {
@@ -120,6 +124,7 @@ fn out(pos: Position, kind: MotionKind) -> MotionOut {
         jump: false,
         big: false,
         exact: false,
+        grid: false,
     }
 }
 
@@ -318,7 +323,49 @@ impl Vim {
             }
             Motion::Down | Motion::Up => {
                 let down = m == Motion::Down;
-                if op_pending {
+                if op_pending && buf::is_table(doc, b) {
+                    // In a table `dj` takes the line `j` goes to: the next
+                    // line of the cell, else the cell below (3.2), past the
+                    // table's edge the line beside it, and from there on
+                    // the count goes on by lines (`d5j` takes five lines,
+                    // however few of them are in the table).
+                    let mut p = origin;
+                    for _ in 0..n {
+                        let next = if buf::is_table(doc, p.block) {
+                            buf::grid_line_step(doc, p, down)
+                        } else {
+                            let u = buf::unit_at(doc, p);
+                            let v = if down {
+                                buf::unit_next(doc, u)
+                            } else {
+                                buf::unit_prev(doc, u)
+                            };
+                            v.map(|v| v.start_pos())
+                        };
+                        match next {
+                            Some(q) => p = q,
+                            None => break,
+                        }
+                    }
+                    if buf::unit_at(doc, p) == buf::unit_at(doc, origin) {
+                        return None;
+                    }
+                    let col = buf::graphemes_between(t, ls, origin.offset);
+                    let target = buf::unit_at(doc, p);
+                    let tle = buf::line_end(doc, target.start_pos());
+                    let o = buf::advance_graphemes(
+                        buf::text_of(doc, target.block),
+                        target.start,
+                        col,
+                        tle,
+                    );
+                    let landing = buf::clamp_normal(doc, Position::new(target.block, o));
+                    MotionOut {
+                        goal: GoalUpdate::Keep,
+                        grid: true,
+                        ..out(landing, Linewise)
+                    }
+                } else if op_pending {
                     let u = buf::unit_at(doc, origin);
                     let step = if down { n as isize } else { -(n as isize) };
                     let target = buf::unit_offset(doc, u, step);
@@ -647,7 +694,8 @@ impl Vim {
             (m.pos, origin)
         };
         match m.kind {
-            MotionKind::Linewise => Target::Lines(buf::lines_between(doc, s, e)),
+            MotionKind::Linewise if m.grid => Target::Lines(buf::lines_between(doc, s, e)),
+            MotionKind::Linewise => Target::Lines(buf::lines_walked(doc, s, e)),
             MotionKind::Inclusive => Target::Chars(TextRange::new(s, buf::cell_end(doc, e))),
             MotionKind::Exclusive => {
                 let mut e = e;
@@ -661,7 +709,14 @@ impl Vim {
                     let start_in_indent = buf::line_start(doc, s) == su.start
                         && s.offset <= buf::first_non_blank(doc, s.block, su.start);
                     if start_in_indent && e.offset == eu.start {
-                        return Target::Lines(buf::lines_between(doc, s, prev_end));
+                        let lines = buf::lines_walked(doc, s, prev_end);
+                        // (Not over a cell edge: whole cells or rows would
+                        // take more than the motion spans; the range stays
+                        // characterwise and goes by the cells' pieces,
+                        // `Vim::delete_by_pieces`.)
+                        if !matches!(lines, Lines::Cells { .. } | Lines::Mixed { .. }) {
+                            return Target::Lines(lines);
+                        }
                     }
                     // Otherwise the end moves to the end of the line before.
                     e = prev_end;
@@ -680,7 +735,10 @@ impl Vim {
         };
         let doc = cx.ed.document();
         let (s, e) = (r.start, r.end);
-        if buf::same_line(doc, s, e) {
+        // (Over a cell edge the lines would be whole cells or rows, more
+        // than the motion spans: it stays characterwise, by the cells'
+        // pieces, `Vim::delete_by_pieces`.)
+        if buf::same_line(doc, s, e) || buf::crosses_a_cell_edge(doc, *r) {
             return target;
         }
         let su = buf::unit_at(doc, s);
@@ -717,7 +775,7 @@ impl Vim {
         if count > 1 && last == u {
             return None;
         }
-        Some(buf::lines_between(
+        Some(buf::lines_walked(
             doc,
             Position::new(u.block, u.start),
             Position::new(last.block, last.start),

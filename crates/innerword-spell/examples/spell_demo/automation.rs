@@ -245,6 +245,8 @@ pub fn run_from_env(window: AnyWindowHandle, cx: &mut App) {
                         for _ in 0..400 {
                             let marks = demo.update(cx, |demo, cx| {
                                 let editor = demo.editor.read(cx);
+                                // Blocks to work on, not a place to scroll to: in a table
+                                // the range holds more than is in view, which is harmless here.
                                 let visible = editor.visible_range().map(|range| range.start.block..range.end.block + 1);
                                 visible.is_some_and(|visible| {
                                     editor.first_unchecked_spelling_block(visible).is_none()

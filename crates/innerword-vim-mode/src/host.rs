@@ -278,6 +278,7 @@ pub(crate) fn read_clipboard(cx: &App) -> Option<RegisterContent> {
     Some(RegisterContent {
         fragment: Fragment::new(blocks),
         linewise,
+        cell_lines: false,
     })
 }
 

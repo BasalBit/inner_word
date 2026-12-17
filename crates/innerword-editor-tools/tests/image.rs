@@ -963,6 +963,7 @@ fn a_right_click_on_a_picture_opens_the_menu_of_the_image(cx: &mut TestAppContex
             "Divider",
             "Page Break",
             "Image…",
+            "Table",
             "Today's Date",
             "Link"
         ]
@@ -1212,7 +1213,14 @@ fn the_menus_of_text_and_of_a_divider_beside_an_image(cx: &mut TestAppContext) {
     assert!(item(&tools, "Copy", cx).is_disabled());
     assert_eq!(
         submenu_labels(&tools, "Insert", cx),
-        ["Divider", "Page Break", "Image…", "Today's Date", "Link"]
+        [
+            "Divider",
+            "Page Break",
+            "Image…",
+            "Table",
+            "Today's Date",
+            "Link"
+        ]
     );
     assert!(!item(&tools, "Insert > Image…", cx).is_disabled());
     assert_eq!(
@@ -1245,6 +1253,7 @@ fn the_menus_of_text_and_of_a_divider_beside_an_image(cx: &mut TestAppContext) {
             "Divider",
             "Page Break",
             "Image…",
+            "Table",
             "Today's Date",
             "Link"
         ]
@@ -1295,7 +1304,14 @@ fn the_menus_of_text_and_of_a_divider_beside_an_image(cx: &mut TestAppContext) {
     assert!(!item(&tools, "Copy", cx).is_disabled());
     assert_eq!(
         submenu_labels(&tools, "Insert", cx),
-        ["Divider", "Page Break", "Image…", "Today's Date", "Link"],
+        [
+            "Divider",
+            "Page Break",
+            "Image…",
+            "Table",
+            "Today's Date",
+            "Link"
+        ],
         "no caret on the picture: a new line would replace the selection"
     );
     dismiss(cx);

@@ -18,6 +18,13 @@
 //! [`export_package`](crate::export_package) returns them. The width of an
 //! image is not written: Markdown has no syntax for it.
 //!
+//! A table is a GitHub table: one line a row, the delimiter row after the
+//! first with each column's alignment (`---`, `:---:`, `---:`), no padding.
+//! A table without a header row is written with an empty one (`|  |  |`),
+//! which the importer reads back as no header. A cell is inline Markdown,
+//! a line break in it `<br>`, a pipe `\|`. Column widths are not written:
+//! Markdown has no place for them.
+//!
 //! The output is tidy: one blank line between blocks, none between the
 //! items of a list, exactly one newline at the end. Literal text is escaped
 //! only where it would otherwise be read as markup (`[1]`, `5 * 3`,
@@ -55,16 +62,27 @@ mod inline;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use innerword_core::{Alignment, Block, BlockKind, CommentThread, Document, Image, ImageId};
+use innerword_core::{Alignment, Block, BlockKind, CommentThread, Document, Image, ImageId, Table};
 
 use crate::common::{
-    first_comment_ranges, is_blank_text, ordinals, part_needs_title, thread_entries,
+    first_comment_ranges, is_blank_text, ordinals, part_needs_title, table_cells, thread_entries,
 };
 use crate::{ExportAsset, ExportSource, PartTitles};
 use escape::{
     TextContext, escape_line, escape_line_in, file_path_in_link, image_alt, image_destination,
 };
-use inline::{Anchor, render_inline};
+use inline::{Anchor, render_inline, render_table_cell};
+
+/// What the first cell of a header row whose cells are all empty holds in
+/// Markdown: an HTML comment, which a renderer does not show. GFM has no
+/// table without a header row, and an empty header row is how Markdown
+/// says "no header" (the exporter writes a table without one so, and the
+/// importer reads it so); the mark tells the importer that this empty row
+/// is a header row of the table, so that an agent that writes back what it
+/// read, or a Markdown file imported again, keeps it. The importer takes
+/// it in any cell of the header row, with any white space inside the
+/// comment; anywhere else it is an HTML comment like any other.
+pub const EMPTY_HEADER_ROW_MARK: &str = "<!-- header row -->";
 
 /// What happens to comment threads in Markdown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -623,6 +641,93 @@ impl<'a, 'p> Writer<'a, 'p> {
         self.bare_todo = (text.is_empty() && !task.is_empty()).then_some(depth);
     }
 
+    /// A table as a GitHub table: a line a row, the delimiter row after the
+    /// first with each column's alignment, no padding. A table without a
+    /// header row is written with an empty one, which is how GFM says "no
+    /// header"; a header row with nothing in it has [`EMPTY_HEADER_ROW_MARK`]
+    /// in its first cell. A cell is the inline Markdown of its text, a line break in
+    /// it `<br>`, a pipe `\|`. The widths are not written: Markdown has no
+    /// place for them.
+    fn table(&self, index: usize, block: &Block, table: &Table) -> String {
+        let none = Vec::new();
+        let anchors = self.inline_anchors.get(&index).unwrap_or(&none);
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        // The texts of the header's cells, for a header of white space.
+        let mut head_texts: Vec<String> = Vec::new();
+        for (cell, range, content) in table_cells(block) {
+            if cell.row == 0 && table.header() {
+                head_texts.push(content.text().to_string());
+            }
+            if cell.column == 0 {
+                rows.push(Vec::with_capacity(table.columns()));
+            }
+            // The comment marks that fall in this cell, counted from its
+            // start.
+            let inside: Vec<Anchor> = anchors
+                .iter()
+                .filter(|a| range.start <= a.offset && a.offset <= range.end)
+                .map(|a| Anchor {
+                    offset: a.offset - range.start,
+                    raw: a.raw.clone(),
+                })
+                .collect();
+            let text = render_table_cell(&content, &inside, self.options);
+            if let Some(row) = rows.last_mut() {
+                row.push(table_cell(&text));
+            }
+        }
+        let line = |cells: &[String]| {
+            let mut line = String::from("|");
+            for cell in cells {
+                line.push_str(&format!(" {cell} |"));
+            }
+            line
+        };
+        let delimiter: Vec<String> = table
+            .aligns()
+            .iter()
+            .map(|a| {
+                match a {
+                    Alignment::Center => ":---:",
+                    Alignment::Right => "---:",
+                    Alignment::Left | Alignment::Justify => "---",
+                }
+                .to_string()
+            })
+            .collect();
+        let mut lines: Vec<String> = Vec::with_capacity(rows.len() + 2);
+        let mut rows = rows.into_iter();
+        let head = if table.header() {
+            let mut head = rows.next().unwrap_or_default();
+            // A header whose cells hold white space only would be written
+            // empty (a cell is trimmed), and an empty header row is read
+            // as no header: a cell with white space is written as its
+            // no-break spaces (one at least), as references, which a
+            // parser and the importer keep. The rest of its white space is
+            // lost, as it is in any cell.
+            if head.iter().all(String::is_empty) && head_texts.iter().any(|t| !t.is_empty()) {
+                for (cell, text) in head.iter_mut().zip(&head_texts) {
+                    if !text.is_empty() {
+                        *cell = "&nbsp;".repeat(no_break_spaces(text).max(1));
+                    }
+                }
+            } else if head.iter().all(String::is_empty)
+                && let Some(first) = head.first_mut()
+            {
+                // A header row with nothing in it at all: the mark says
+                // that it is one, and gives no cell a character.
+                *first = EMPTY_HEADER_ROW_MARK.to_string();
+            }
+            head
+        } else {
+            vec![String::new(); table.columns()]
+        };
+        lines.push(line(&head));
+        lines.push(line(&delimiter));
+        lines.extend(rows.map(|row| line(&row)));
+        lines.join("\n")
+    }
+
     fn block(&mut self, index: usize, block: &Block) {
         let prefix = self.close_levels(block.indent());
         let depth = self.stack.len();
@@ -643,6 +748,7 @@ impl<'a, 'p> Writer<'a, 'p> {
             BlockKind::CodeBlock { language } => {
                 code_block(block.text(), language.as_deref(), &prefix)
             }
+            BlockKind::Table(table) => self.table(index, block, table),
             BlockKind::Image(image) => {
                 // One line. The width is not written: Markdown has no
                 // syntax for it.
@@ -727,6 +833,18 @@ impl<'a, 'p> Writer<'a, 'p> {
         self.push_other(text);
         self.last_list.truncate(depth);
     }
+}
+
+/// How many no-break spaces a text has.
+fn no_break_spaces(text: &str) -> usize {
+    text.chars().filter(|c| *c == '\u{a0}').count()
+}
+
+/// The text of one table cell as it stands between two pipes: a hard break
+/// is `<br>` (a row is one line) and a pipe is escaped, in text, in code and
+/// in a comment alike (GitHub unescapes `\|` before it reads the cell).
+fn table_cell(rendered: &str) -> String {
+    rendered.replace("\\\n", "<br>").replace('|', "\\|")
 }
 
 /// A fenced code block. The fence is longer than any run of backticks in

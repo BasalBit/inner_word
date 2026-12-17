@@ -287,7 +287,8 @@ fn documents_are_created_from_markdown() {
         Err(Error::Invalid { .. })
     ));
 
-    // What Markdown has that a document has not is kept as text and reported.
+    // A GitHub table is a table of the document; what Markdown has that a document has not
+    // (an image that is no file) is kept as a link and reported.
     let table = create(CreateDocumentRequest {
         markdown: "# Costs\n\n| Item | Price |\n|---|---|\n| Ink | 12 |\n\n![a chart](chart.png)\n"
             .into(),
@@ -295,10 +296,15 @@ fn documents_are_created_from_markdown() {
         ..Default::default()
     })
     .unwrap();
-    assert_eq!(table.warnings.len(), 2, "{:?}", table.warnings);
-    assert!(table.warnings[0].contains("table"), "{:?}", table.warnings);
-    assert!(table.warnings[1].contains("image"), "{:?}", table.warnings);
-    assert!(fx.markdown(table.document.id).contains("Ink"));
+    assert_eq!(table.warnings.len(), 1, "{:?}", table.warnings);
+    assert!(table.warnings[0].contains("image"), "{:?}", table.warnings);
+    assert!(fx.markdown(table.document.id).contains("| Ink | 12 |"));
+    assert!(
+        fx.document(table.document.id)
+            .blocks()
+            .iter()
+            .any(|block| block.is_table())
+    );
 }
 
 #[test]

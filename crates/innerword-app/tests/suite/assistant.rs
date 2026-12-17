@@ -3862,3 +3862,299 @@ mod drawings {
         assert!(desk.open_board().is_none());
     }
 }
+
+/// Answers applied in a table (`docs/tables-design.md`, 6.7): an answer
+/// with a selection in a table goes the way a paste goes, as an answer in
+/// a code block does, and an answer that holds a table brings a table
+/// block in outside one.
+mod tables {
+    use innerword_core::{Cell, Document, table::Table};
+
+    use super::*;
+
+    /// The table of prices: a header and two rows of three cells.
+    fn prices() -> Block {
+        let grid = [
+            ["Item", "Price", "Notes"],
+            ["Apples", "3", "Fresh"],
+            ["Pears", "4", "Ripe"],
+        ]
+        .iter()
+        .map(|row| row.iter().map(|text| Block::paragraph(text)).collect())
+        .collect();
+        Block::table_with_cells(Table::new(3, true), grid)
+    }
+
+    /// A workspace with `fake` as the engine, open on a heading, a
+    /// paragraph, the table of prices (block 2) and a paragraph.
+    fn with_a_table<'a>(
+        fake: &FakeBackend,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+        init(cx);
+        install(fake, cx);
+        let library = library(cx);
+        let document = Document::from_blocks(vec![
+            Block::with_text(BlockKind::heading(1), "Prices"),
+            Block::paragraph("Before the table."),
+            prices(),
+            Block::paragraph("After the table."),
+        ]);
+        let id = add_document(&library, None, &document, cx);
+        let (workspace, vcx) = open_workspace(&library, cx);
+        vcx.run_until_parked();
+        assert_eq!(
+            workspace.read_with(vcx, |w, _| w.open_document_id()),
+            Some(id)
+        );
+        (workspace, vcx)
+    }
+
+    fn document(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Document {
+        workspace.read_with(cx, |w, cx| w.editor().read(cx).document().clone())
+    }
+
+    fn kinds(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+        document(workspace, cx)
+            .blocks()
+            .iter()
+            .map(|block| block.kind().name())
+            .collect()
+    }
+
+    /// The cells of the table of block `block`, row by row.
+    fn grid(
+        workspace: &Entity<Workspace>,
+        block: usize,
+        cx: &mut VisualTestContext,
+    ) -> Vec<Vec<String>> {
+        let document = document(workspace, cx);
+        let table = document.block(block).expect("the block is there");
+        assert!(table.is_table(), "block {block} is a table");
+        let mut rows = vec![Vec::new(); table.row_count()];
+        for (cell, range) in table.cells() {
+            rows[cell.row].push(table.text()[range].to_string());
+        }
+        rows
+    }
+
+    /// The range of cell (`row`, `column`) of the table of block 2.
+    fn cell(
+        workspace: &Entity<Workspace>,
+        row: usize,
+        column: usize,
+        cx: &mut VisualTestContext,
+    ) -> TextRange {
+        let range = document(workspace, cx)
+            .block(2)
+            .and_then(|table| table.cell_range(Cell::new(row, column)))
+            .expect("the cell is there");
+        TextRange::in_block(2, range.start, range.end)
+    }
+
+    fn undo(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+        let editor = workspace.read_with(cx, |w, _| w.editor().clone());
+        editor.update(cx, |editor, cx| editor.edit(|state| state.undo(), cx));
+        cx.run_until_parked();
+    }
+
+    /// Asks the side chat and answers with `reply`: the id of the answer.
+    fn side_answer(
+        workspace: &Entity<Workspace>,
+        fake: &FakeBackend,
+        reply: &str,
+        cx: &mut VisualTestContext,
+    ) -> (Entity<AssistantPanel>, innerword_assistant::MessageId) {
+        cx.simulate_keystrokes("cmd-3");
+        cx.run_until_parked();
+        let panel = side(workspace, cx);
+        fake.reply(reply);
+        panel.update_in(cx, |panel, window, cx| panel.send("Please.", window, cx));
+        cx.run_until_parked();
+        let answer = panel.read_with(cx, |panel, _| {
+            panel.transcript().last_answer().expect("an answer").id
+        });
+        (panel, answer)
+    }
+
+    /// Opens the quick chat over what is selected and answers with
+    /// `reply`, then replaces the selection with it.
+    fn quick_replace(
+        workspace: &Entity<Workspace>,
+        fake: &FakeBackend,
+        reply: &str,
+        cx: &mut VisualTestContext,
+    ) -> String {
+        cx.simulate_keystrokes("cmd-j");
+        cx.run_until_parked();
+        assert!(quick_open(workspace, cx));
+        fake.reply(reply);
+        cx.simulate_input("Better?");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let sent = fake.last_sent().expect("a message was sent");
+        let chat = quick(workspace, cx);
+        assert!(chat.update_in(cx, |chat, window, cx| {
+            chat.apply_answer(QuickAction::Replace, window, cx)
+        }));
+        cx.run_until_parked();
+        sent
+    }
+
+    const GFM: &str = "| A | B |\n|---|---|\n| 1 | 2 |";
+
+    /// An answer that holds a table, inserted at the caret outside a
+    /// table, comes in as a table block below the paragraph (never into
+    /// its text); inserted with the caret in a cell, it fills the grid
+    /// from that cell, and the table grows to take it.
+    #[gpui::test]
+    fn an_answer_with_a_table_is_applied_outside_and_inside_a_table(cx: &mut TestAppContext) {
+        let fake = FakeBackend::new();
+        let (workspace, cx) = with_a_table(&fake, cx);
+        let (panel, answer) = side_answer(&workspace, &fake, GFM, cx);
+
+        // Outside: at the end of "Before the table.".
+        select(&workspace, TextRange::empty(Position::new(1, 17)), cx);
+        assert!(panel.update(cx, |panel, cx| panel.apply(
+            ApplyKind::InsertAtCaret,
+            answer,
+            cx
+        )));
+        cx.run_until_parked();
+        assert_eq!(
+            kinds(&workspace, cx),
+            ["heading", "paragraph", "table", "table", "paragraph"]
+        );
+        assert_eq!(grid(&workspace, 2, cx), [["A", "B"], ["1", "2"]]);
+        assert_eq!(
+            document(&workspace, cx).block(1).unwrap().text(),
+            "Before the table."
+        );
+        undo(&workspace, cx);
+        assert_eq!(
+            kinds(&workspace, cx),
+            ["heading", "paragraph", "table", "paragraph"]
+        );
+
+        // Inside: the caret at the end of "Fresh" (row 1, column 2). The
+        // answer's cells fill from there; a column is added for "B".
+        let fresh = cell(&workspace, 1, 2, cx);
+        select(&workspace, TextRange::empty(fresh.end), cx);
+        assert!(panel.update(cx, |panel, cx| panel.apply(
+            ApplyKind::InsertAtCaret,
+            answer,
+            cx
+        )));
+        cx.run_until_parked();
+        assert_eq!(
+            kinds(&workspace, cx),
+            ["heading", "paragraph", "table", "paragraph"]
+        );
+        let cells = grid(&workspace, 2, cx);
+        assert_eq!(cells[1][2], "A", "{cells:?}");
+        assert_eq!(cells[1][3], "B", "{cells:?}");
+        assert_eq!(cells[2][2], "1", "{cells:?}");
+        assert_eq!(cells[2][3], "2", "{cells:?}");
+        assert_eq!(cells[1][0], "Apples");
+        document(&workspace, cx).check_invariants().expect("whole");
+        undo(&workspace, cx);
+        assert_eq!(grid(&workspace, 2, cx)[1], ["Apples", "3", "Fresh"]);
+    }
+
+    /// The quick chat over a word of a cell, answered with two paragraphs:
+    /// the cell holds them joined by a line break, in place of the word;
+    /// no stray line break is left, nothing goes below the table.
+    #[gpui::test]
+    fn quick_chat_replace_selection_in_a_cell_stays_in_the_cell(cx: &mut TestAppContext) {
+        let fake = FakeBackend::new();
+        let (workspace, cx) = with_a_table(&fake, cx);
+        let fresh = cell(&workspace, 1, 2, cx);
+        select(&workspace, fresh, cx);
+        let sent = quick_replace(&workspace, &fake, "Crisp.\n\nPicked today.", cx);
+        assert!(sent.contains("Fresh"), "{sent}");
+        assert_eq!(
+            kinds(&workspace, cx),
+            ["heading", "paragraph", "table", "paragraph"]
+        );
+        let cells = grid(&workspace, 2, cx);
+        assert_eq!(cells[1], ["Apples", "3", "Crisp.\nPicked today."]);
+        assert_eq!(cells[2], ["Pears", "4", "Ripe"]);
+        assert_eq!(
+            document(&workspace, cx).block(3).unwrap().text(),
+            "After the table."
+        );
+        assert!(editor_focused(&workspace, cx));
+        cx.simulate_keystrokes("cmd-z");
+        cx.run_until_parked();
+        assert_eq!(grid(&workspace, 2, cx)[1], ["Apples", "3", "Fresh"]);
+    }
+
+    /// The quick chat over a rectangle is sent the covered cells as
+    /// tab-separated rows; an answer that is a table replaces them, its
+    /// cells filling the grid from the top left cell.
+    #[gpui::test]
+    fn quick_chat_replace_selection_with_a_table_fills_the_grid(cx: &mut TestAppContext) {
+        let fake = FakeBackend::new();
+        let (workspace, cx) = with_a_table(&fake, cx);
+        let from = cell(&workspace, 1, 0, cx).start;
+        let to = cell(&workspace, 2, 1, cx).end;
+        select(&workspace, TextRange::new(from, to), cx);
+        let sent = quick_replace(
+            &workspace,
+            &fake,
+            "| Plums | 5 |\n|---|---|\n| Figs | 6 |",
+            cx,
+        );
+        assert!(sent.contains("Apples\t3\nPears\t4"), "{sent:?}");
+        assert_eq!(
+            kinds(&workspace, cx),
+            ["heading", "paragraph", "table", "paragraph"]
+        );
+        let cells = grid(&workspace, 2, cx);
+        assert_eq!(
+            cells,
+            [
+                ["Item", "Price", "Notes"],
+                ["Plums", "5", "Fresh"],
+                ["Figs", "6", "Ripe"]
+            ]
+        );
+        cx.simulate_keystrokes("cmd-z");
+        cx.run_until_parked();
+        assert_eq!(grid(&workspace, 2, cx)[1], ["Apples", "3", "Fresh"]);
+    }
+
+    /// The side chat's Replace Selection over a rectangle of cells: the
+    /// covered cells are emptied and the answer goes into the first of
+    /// them, as a paste does.
+    #[gpui::test]
+    fn side_chat_replace_over_a_rectangle_fills_the_first_cell(cx: &mut TestAppContext) {
+        let fake = FakeBackend::new();
+        let (workspace, cx) = with_a_table(&fake, cx);
+        let (panel, answer) = side_answer(&workspace, &fake, "Seasonal *fruit*", cx);
+        let from = cell(&workspace, 1, 1, cx).start;
+        let to = cell(&workspace, 2, 2, cx).end;
+        select(&workspace, TextRange::new(from, to), cx);
+        assert!(panel.update(cx, |panel, cx| panel.apply(
+            ApplyKind::ReplaceSelection,
+            answer,
+            cx
+        )));
+        cx.run_until_parked();
+        assert_eq!(
+            kinds(&workspace, cx),
+            ["heading", "paragraph", "table", "paragraph"]
+        );
+        let cells = grid(&workspace, 2, cx);
+        assert_eq!(
+            cells,
+            [
+                ["Item", "Price", "Notes"],
+                ["Apples", "Seasonal fruit", ""],
+                ["Pears", "", ""]
+            ]
+        );
+        undo(&workspace, cx);
+        assert_eq!(grid(&workspace, 2, cx)[2], ["Pears", "4", "Ripe"]);
+    }
+}

@@ -6,7 +6,20 @@ use crate::history::EditKind;
 use crate::position::{Position, Selection, TextRange};
 use crate::text::{self, char_class};
 
+use super::tables::{TableEnd, covered_rect, table_end};
 use super::{EditorState, inherited_attrs};
+use crate::fragment::Fragment;
+use crate::table::Cell;
+
+/// Whether `offset` of a table block is at the start of a cell.
+fn at_cell_start(b: &Block, offset: usize) -> bool {
+    b.cell_at(offset).is_none_or(|(_, r)| r.start == offset)
+}
+
+/// Whether `offset` of a table block is at the end of a cell.
+fn at_cell_end(b: &Block, offset: usize) -> bool {
+    b.cell_at(offset).is_none_or(|(_, r)| r.end == offset)
+}
 
 /// Which way a removed void block hands over the caret.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,7 +116,9 @@ impl EditorState {
     /// new text takes the pending attributes, else the attributes of the
     /// preceding character (at the start of a block, of the following one);
     /// when it replaces a selection, the formatting of the first replaced
-    /// character. A link or comment anchor is only continued when typing
+    /// character. Over a selection that starts outside every table the text
+    /// never goes into a cell ([`EditorState::delete_selection_to_type`]).
+    /// A link or comment anchor is only continued when typing
     /// strictly inside it. A `\n` splits the block like Enter (inside
     /// a code block it is a new line). Typing on a void block inserts a new
     /// paragraph after it. Consecutive typing coalesces into one undo step
@@ -132,12 +147,22 @@ impl EditorState {
     }
 
     /// Pastes plain `text` at the selection: like [`EditorState::insert_text`]
-    /// but as its own undo step and without input rules.
+    /// but as its own undo step and without input rules. Into a cell of a
+    /// table, text with a tab in it is cells (tab-separated rows, as a
+    /// spreadsheet copies them): it fills the table from the caret's cell
+    /// on, growing it as needed (see [`EditorState::paste`]).
     pub fn paste_plain_text(&mut self, text: &str) -> bool {
         let text = text::normalize_input(text).into_owned();
         self.edit(EditKind::Other, |ed| {
             if text.is_empty() {
                 ed.delete_selection_impl();
+            } else if text.contains('\t') && ed.selection_ends_in_a_table() {
+                ed.delete_selection_to_replace();
+                if ed.doc.blocks[ed.selection.head.block].kind.is_table() {
+                    ed.paste_impl(&Fragment::from_plain_text(&text));
+                } else {
+                    ed.insert_text_impl(&text, true);
+                }
             } else {
                 ed.insert_text_impl(&text, true);
             }
@@ -151,14 +176,23 @@ impl EditorState {
         // replaced character (retyping a bold word keeps it bold), unless
         // pending attributes say otherwise.
         let replaced = if !self.selection.is_collapsed() && self.pending.is_none() {
-            let s = self.selection.start();
-            self.doc.blocks[s.block].attrs_at(s.offset).cloned()
+            // Over cells of a table: the first character of the cell the
+            // text goes into (the top left of a rectangle), when it has one.
+            let s = self.first_covered_cell().unwrap_or(self.selection.start());
+            let b = &self.doc.blocks[s.block];
+            let in_empty_cell =
+                b.kind.is_table() && b.cell_at(s.offset).is_some_and(|(_, r)| r.is_empty());
+            if in_empty_cell {
+                None
+            } else {
+                b.attrs_at(s.offset).cloned()
+            }
         } else {
             None
         };
-        if !self.selection.is_collapsed() {
-            self.delete_selection_impl();
-        }
+        // Over a selection that starts outside a table the text never goes
+        // into a cell (`delete_selection_to_replace`).
+        self.delete_selection_to_replace();
         let mut pos = self.leave_void(self.selection.head);
         let mut attrs = self.insertion_attrs(pos);
         if let Some(r) = replaced {
@@ -170,7 +204,10 @@ impl EditorState {
                 ..r
             };
         }
-        let is_code = self.doc.blocks[pos.block].kind.is_code();
+        // A code block and a table are never split by a line break: in a
+        // code block it is a new line, in a table a line break in the cell.
+        let kind = &self.doc.blocks[pos.block].kind;
+        let is_code = kind.is_code() || kind.is_table();
         if is_code || !split || !text.contains('\n') {
             pos = self.insert_in_block(pos, text, &attrs);
         } else {
@@ -245,7 +282,10 @@ impl EditorState {
         })
     }
 
-    /// Enter. Deletes the selection, then:
+    /// Enter. Deletes the selection, then (where that deletion kept an
+    /// empty paragraph above a table,
+    /// [`EditorState::delete_selection_to_type`], that paragraph is the new
+    /// line and nothing more happens):
     /// - on a void block: inserts a paragraph after it;
     /// - in a code block: inserts a new line keeping the current line's
     ///   leading whitespace; at the end of the block, when the last line and
@@ -258,6 +298,7 @@ impl EditorState {
     /// - at the start of a non-empty block: inserts an empty block before it
     ///   (a paragraph before a heading, an item of the same kind before an
     ///   item) and keeps the caret on the text;
+    /// - in a table: a line break in the cell (a table is never split);
     /// - otherwise splits the block. The second half keeps the kind (a list
     ///   item continues, a to-do starts unchecked), except that splitting a
     ///   heading at its end starts a paragraph.
@@ -269,8 +310,10 @@ impl EditorState {
     }
 
     fn paragraph_break_impl(&mut self) {
-        if !self.selection.is_collapsed() {
-            self.delete_selection_impl();
+        if self.delete_selection_to_replace() {
+            // Over blocks right above a table: the empty paragraph kept
+            // there is the new line, the caret in it.
+            return;
         }
         let pos = self.selection.head;
         let b = &self.doc.blocks[pos.block];
@@ -282,6 +325,22 @@ impl EditorState {
         carry.comments.clear();
         if b.is_void() {
             let p = self.leave_void(pos);
+            self.caret_to(p);
+            return;
+        }
+        if b.kind.is_table() {
+            if pos.block == 0 && pos.offset == 0 {
+                // At the start of a table that opens the document: an
+                // empty paragraph above it, the caret in it (the one way
+                // to a line above such a table besides "Paragraph Above
+                // Table").
+                self.splice(0, 0, vec![Block::new(BlockKind::Paragraph)]);
+                self.caret_to(Position::ZERO);
+                return;
+            }
+            // A table is never split: Enter is a line break in the cell.
+            let attrs = inherited_attrs(b, pos.offset);
+            let p = self.insert_in_block(pos, "\n", &attrs);
             self.caret_to(p);
             return;
         }
@@ -359,6 +418,11 @@ impl EditorState {
         if b.is_void() {
             return self.leave_void(pos);
         }
+        if b.kind.is_table() {
+            // Never split: a paragraph after the table instead.
+            self.splice(pos.block + 1, 0, vec![Block::new(BlockKind::Paragraph)]);
+            return Position::new(pos.block + 1, 0);
+        }
         let at_start = pos.offset == 0 && !b.is_empty();
         let at_end = pos.offset >= b.len();
         let (first, second) = split_pieces(b.clone(), pos.offset);
@@ -410,6 +474,49 @@ impl EditorState {
         self.caret_to(p);
     }
 
+    /// Deletes the selection for something that takes its place: typed or
+    /// pasted text, a link, a line break, the text an input method
+    /// composes. It is [`EditorState::delete_selection`] with one
+    /// difference: **text that replaces a selection which starts outside a
+    /// table never goes into a cell.** Where the deletion would leave the
+    /// caret in a table only because the blocks before it went whole (a
+    /// range from a divider to the divider right above it, from a
+    /// paragraph's start to the table's start or into its rows, from after
+    /// one table into the next), an empty paragraph stays there, above the
+    /// table, with the caret in it. A selection that starts in a table
+    /// (its rows, its cells, a rectangle) is deleted as before and the
+    /// text goes into its first covered cell. Delete and Backspace keep
+    /// the plain rule (no paragraph is left behind,
+    /// docs/tables-design.md 3.4). One undo step; false when the selection
+    /// is collapsed.
+    pub fn delete_selection_to_type(&mut self) -> bool {
+        self.edit(EditKind::Other, |ed| {
+            ed.delete_selection_to_replace();
+        })
+    }
+
+    /// [`EditorState::delete_selection_to_type`] inside a transaction;
+    /// true when it kept an empty paragraph above a table (the caret is
+    /// in it).
+    pub(crate) fn delete_selection_to_replace(&mut self) -> bool {
+        let r = self.selection.range();
+        if r.is_empty() {
+            return false;
+        }
+        let first = &self.doc.blocks[r.start.block];
+        let starts_in_a_table = first.kind.is_table()
+            && (r.start.block == r.end.block
+                || matches!(table_end(first, r.start.offset, true), TableEnd::Inside(_)));
+        self.delete_selection_impl();
+        let h = self.selection.head;
+        if starts_in_a_table || !self.doc.blocks[h.block].kind.is_table() {
+            return false;
+        }
+        self.splice(h.block, 0, vec![Block::new(BlockKind::Paragraph)]);
+        self.caret_to(Position::new(h.block, 0));
+        true
+    }
+
     /// Deletes `s..e` (valid, ordered) and returns where the caret goes.
     ///
     /// Across blocks: the head of the first block and the tail of the last
@@ -420,28 +527,135 @@ impl EditorState {
     /// (its one position stands for "before it" as a start and "after it"
     /// as an end), so a selection made with shift-arrows onto a divider, or
     /// select-all in a document ending with one, deletes it.
+    ///
+    /// **A table at either end** (its shape never changes by a deletion,
+    /// and it is never merged): an end at a table's offset 0 is before it
+    /// and one at its end after it, for a start in an empty one-cell table
+    /// after it and for an end there before it. A table the range covers
+    /// from outside (from before it, or to after it) is removed whole, as a
+    /// void block at an end is; a table with an end inside it has the rows
+    /// the range covers emptied (from the start's row to its last row, or
+    /// from its first row to the end's row) and keeps its shape, and the
+    /// rest of the range is deleted without being merged into it. The
+    /// caret then goes to the first emptied cell when the range starts in
+    /// a table. With both ends in one table, in two cells, the rectangle of
+    /// cells between them is emptied (each cell whole, nothing outside it:
+    /// what [`Document::fragment`](crate::document::Document::fragment)
+    /// copies), and the caret goes to its first cell.
     pub(crate) fn delete_range_impl(&mut self, s: Position, e: Position) -> Position {
+        // What is covered of a table at either end, by the one rule of
+        // `tables::table_end` and `tables::covered_rect` that the selected
+        // ranges and the cells drawn selected read too.
         if s.block == e.block {
+            if let Some(rect) = covered_rect(&self.doc, s, e, s.block) {
+                // Two cells of one table: the rectangle of cells between
+                // them is emptied, each cell whole and nothing outside it,
+                // as a copy takes it; the caret to its first cell.
+                let first = Cell::new(rect.rows.start, rect.columns.start);
+                self.update_block(s.block, |b| b.empty_cells(&rect));
+                let at = self.doc.blocks[s.block]
+                    .cell_range(first)
+                    .map_or(s.offset, |r| r.start);
+                return Position::new(s.block, at);
+            }
+            if s.offset < e.offset {
+                // In a table, `Block::remove` keeps every separator.
+                self.update_block(s.block, |b| b.remove(s.offset..e.offset));
+            }
+            return s;
+        }
+        let mut s = s;
+        let mut caret = None;
+        let first = &self.doc.blocks[s.block];
+        if first.kind.is_table() {
+            match table_end(first, s.offset, true) {
+                // Before the table: it is covered whole (below).
+                TableEnd::Before => {}
+                // After the table: nothing of it is covered.
+                TableEnd::After => s = Position::new(s.block + 1, 0),
+                // Inside it: its rows from here on are emptied.
+                TableEnd::Inside(c) => {
+                    let len = first.len();
+                    let from = first.cell_range(Cell::new(c.row, 0)).map_or(0, |r| r.start);
+                    self.update_block(s.block, |b| b.remove(from..len));
+                    caret = Some(Position::new(s.block, from));
+                    s = Position::new(s.block + 1, 0);
+                }
+            }
+        }
+        let last = &self.doc.blocks[e.block];
+        let mut before_table = false;
+        if last.kind.is_table() {
+            match table_end(last, e.offset, false) {
+                // Before the table: nothing of it is covered.
+                TableEnd::Before => before_table = true,
+                // After the table: it is covered whole (below).
+                TableEnd::After => {}
+                // Inside it: its rows up to here are emptied.
+                TableEnd::Inside(c) => {
+                    let to = last
+                        .cell_range(Cell::new(c.row, last.column_count() - 1))
+                        .map_or(last.len(), |r| r.end);
+                    self.update_block(e.block, |b| b.remove(0..to));
+                    before_table = true;
+                }
+            }
+        }
+        if before_table {
+            // The range ends just before the table, which stays: the blocks
+            // from the start up to it go, the first one only from the
+            // start on when that is inside its text. Nothing is merged.
+            if s.block >= e.block {
+                return caret.unwrap_or(s);
+            }
+            let p = if s.offset == 0 {
+                self.splice(s.block, e.block - s.block, Vec::new());
+                Position::new(s.block, 0)
+            } else {
+                let len = self.doc.blocks[s.block].len();
+                if s.offset < len {
+                    self.update_block(s.block, |b| b.remove(s.offset..len));
+                }
+                self.splice(s.block + 1, e.block - s.block - 1, Vec::new());
+                s
+            };
+            return caret.unwrap_or(p);
+        }
+        if s >= e {
+            // The start moved past a table onto the end itself. When that
+            // is a void block's one position it is still covered, as a void
+            // block at an end always is, and as a copy of the range takes
+            // it: cut must not leave behind what it copied.
+            if s == e && self.doc.blocks[e.block].kind.is_void() {
+                let p = self.remove_whole(e.block, e.block);
+                return caret.unwrap_or(p);
+            }
+            return caret.unwrap_or(s);
+        }
+        let p = self.delete_whole_or_merge(s, e);
+        caret.unwrap_or(p)
+    }
+
+    /// [`EditorState::delete_range_impl`] once a table at an end is
+    /// settled: a table at either end is now covered whole (at offset 0 as
+    /// the start, at its end as the end).
+    fn delete_whole_or_merge(&mut self, s: Position, e: Position) -> Position {
+        if s.block == e.block {
+            if self.doc.blocks[s.block].kind.is_table() {
+                // From its start to its end: covered whole.
+                return self.remove_whole(s.block, e.block);
+            }
             if s.offset < e.offset {
                 self.update_block(s.block, |b| b.remove(s.offset..e.offset));
             }
             return s;
         }
-        let first_void = self.doc.blocks[s.block].is_void();
-        let last_void = self.doc.blocks[e.block].is_void();
+        let first = &self.doc.blocks[s.block];
+        let last = &self.doc.blocks[e.block];
+        let first_void = first.kind.stands_apart();
+        let last_void = last.kind.stands_apart();
         if first_void && last_void {
-            let n = e.block - s.block + 1;
-            if n == self.doc.blocks.len() {
-                self.splice(0, n, vec![Block::new(BlockKind::Paragraph)]);
-                return Position::ZERO;
-            }
-            self.splice(s.block, n, Vec::new());
-            return if s.block < self.doc.blocks.len() {
-                Position::new(s.block, 0)
-            } else {
-                let i = s.block - 1;
-                Position::new(i, self.doc.blocks[i].len())
-            };
+            return self.remove_whole(s.block, e.block);
         }
         if first_void || (s.offset == 0 && e.offset == 0 && !last_void) {
             // The range starts on a void block, or covers whole blocks only
@@ -461,6 +675,11 @@ impl EditorState {
             self.splice(s.block + 1, e.block - s.block, Vec::new());
             return s;
         }
+        debug_assert!(
+            !self.doc.blocks[s.block].kind.stands_apart()
+                && !self.doc.blocks[e.block].kind.stands_apart(),
+            "a merge reached a block that stands apart"
+        );
         let mut merged = self.doc.blocks[s.block].clone();
         let len = merged.len();
         merged.remove(s.offset..len);
@@ -470,6 +689,30 @@ impl EditorState {
         merged.mark_dirty();
         self.splice(s.block, e.block - s.block + 1, vec![merged]);
         s
+    }
+
+    /// Removes blocks `from..=to` whole; a document left empty gets an
+    /// empty paragraph. Returns where the caret goes: the start of the
+    /// block after them, else the end of the block before; when that is a
+    /// table (which would take what is typed next into its last cell) an
+    /// empty paragraph after it, as a table that ends a document has one
+    /// when it is made.
+    pub(crate) fn remove_whole(&mut self, from: usize, to: usize) -> Position {
+        let n = to - from + 1;
+        if n == self.doc.blocks.len() {
+            self.splice(0, n, vec![Block::new(BlockKind::Paragraph)]);
+            return Position::ZERO;
+        }
+        self.splice(from, n, Vec::new());
+        if from < self.doc.blocks.len() {
+            Position::new(from, 0)
+        } else if self.doc.blocks[from - 1].kind.is_table() {
+            self.splice(from, 0, vec![Block::new(BlockKind::Paragraph)]);
+            Position::new(from, 0)
+        } else {
+            let i = from - 1;
+            Position::new(i, self.doc.blocks[i].len())
+        }
     }
 
     /// Removes the void block at `index`; the caret goes to the end of the
@@ -494,7 +737,15 @@ impl EditorState {
     }
 
     /// Merges block `i + 1` into block `i` (keeping block `i`'s id and kind).
+    /// Never a block that stands apart: its callers ask first (a debug build
+    /// asserts it), and were one ever asked, nothing is merged.
     fn merge_with_next(&mut self, i: usize) {
+        let stands_apart =
+            self.doc.blocks[i].kind.stands_apart() || self.doc.blocks[i + 1].kind.stands_apart();
+        debug_assert!(!stands_apart, "a merge reached a block that stands apart");
+        if stands_apart {
+            return;
+        }
         let mut a = self.doc.blocks[i].clone();
         let b = self.doc.blocks[i + 1].clone();
         a.append(&b);
@@ -524,6 +775,10 @@ impl EditorState {
         }
         let pos = self.selection.head;
         let b = &self.doc.blocks[pos.block];
+        if b.kind.is_table() && at_cell_start(b, pos.offset) {
+            // A cell edge is a wall: nothing merges two cells.
+            return false;
+        }
         if !b.is_void() && pos.offset > 0 {
             let start = text::prev_grapheme_boundary(&b.text, pos.offset);
             let class = b.text[start..pos.offset].chars().next().map(char_class);
@@ -540,7 +795,39 @@ impl EditorState {
         {
             return self.select_image_beside(pos.block, pos.block - 1);
         }
+        if b.kind == BlockKind::Paragraph
+            && b.indent == 0
+            && pos.block > 0
+            && self.doc.blocks[pos.block - 1].kind.is_table()
+        {
+            // Into the table's last cell, at its end; nothing is merged.
+            let table = pos.block - 1;
+            let end = Position::new(table, self.doc.blocks[table].len());
+            return self.go_beside(pos.block, end);
+        }
         self.edit(EditKind::Other, |ed| ed.backspace_at_block_start(pos.block))
+    }
+
+    /// The caret, in the text block `from`, goes to `to` in the table right
+    /// above or below it instead of merging the two (see
+    /// [`EditorState::backspace`] and [`EditorState::delete_forward`]). An
+    /// empty `from` is removed in the same step, which is then one undo
+    /// step; otherwise nothing but the selection changes. Returns whether
+    /// the document changed.
+    fn go_beside(&mut self, from: usize, to: Position) -> bool {
+        if self.doc.blocks[from].is_empty() {
+            return self.edit(EditKind::Other, |ed| {
+                ed.splice(from, 1, Vec::new());
+                let block = if to.block > from {
+                    to.block - 1
+                } else {
+                    to.block
+                };
+                ed.caret_to(Position::new(block, to.offset));
+            });
+        }
+        self.set_caret(to);
+        false
     }
 
     /// The caret, in the text block `from`, goes onto the image at block
@@ -587,6 +874,12 @@ impl EditorState {
                     return;
                 }
                 let prev = &self.doc.blocks[i - 1];
+                if prev.kind.is_table() {
+                    // Never merged into a table (`backspace` goes into it
+                    // first; this is the safety net).
+                    self.caret_to(Position::new(i - 1, prev.len()));
+                    return;
+                }
                 if prev.is_void() || (prev.is_empty() && !b.is_empty()) {
                     // A void block, or an empty block above text, is simply
                     // removed: the block with the text keeps its id and kind.
@@ -627,6 +920,12 @@ impl EditorState {
                 ed.remove_void(pos.block, Dir::Forward)
             });
         }
+        if b.kind.is_table() && at_cell_end(b, pos.offset) {
+            // A cell edge is a wall, the end of the last cell included: an
+            // empty one-cell table above text is never removed as "an empty
+            // block above text".
+            return false;
+        }
         if pos.offset < b.len() {
             let end = text::next_grapheme_boundary(&b.text, pos.offset);
             let class = b.text[pos.offset..end].chars().next().map(char_class);
@@ -641,6 +940,10 @@ impl EditorState {
         }
         if self.doc.blocks[pos.block + 1].kind.is_image() {
             return self.select_image_beside(pos.block, pos.block + 1);
+        }
+        if self.doc.blocks[pos.block + 1].kind.is_table() {
+            // Into the table's first cell; nothing is merged.
+            return self.go_beside(pos.block, Position::new(pos.block + 1, 0));
         }
         self.edit(EditKind::Other, |ed| {
             let next = &ed.doc.blocks[pos.block + 1];
@@ -666,10 +969,14 @@ impl EditorState {
         }
         let pos = self.selection.head;
         let b = &self.doc.blocks[pos.block];
-        if b.is_void() || pos.offset == 0 {
+        if b.is_void() || pos.offset == 0 || (b.kind.is_table() && at_cell_start(b, pos.offset)) {
             return self.backspace();
         }
-        let start = text::word_start_before(&b.text, pos.offset).unwrap_or(0);
+        // Never past the start of the cell.
+        let floor = b.cell_at(pos.offset).map_or(0, |(_, r)| r.start);
+        let start = text::word_start_before(&b.text, pos.offset)
+            .unwrap_or(0)
+            .max(floor);
         self.delete_range(TextRange::in_block(pos.block, start, pos.offset))
     }
 
@@ -682,10 +989,15 @@ impl EditorState {
         }
         let pos = self.selection.head;
         let b = &self.doc.blocks[pos.block];
-        if b.is_void() || pos.offset >= b.len() {
+        if b.is_void() || pos.offset >= b.len() || (b.kind.is_table() && at_cell_end(b, pos.offset))
+        {
             return self.delete_forward();
         }
-        let end = text::word_end_after(&b.text, pos.offset).unwrap_or(b.len());
+        // Never past the end of the cell.
+        let ceiling = b.cell_at(pos.offset).map_or(b.len(), |(_, r)| r.end);
+        let end = text::word_end_after(&b.text, pos.offset)
+            .unwrap_or(b.len())
+            .min(ceiling);
         self.delete_range(TextRange::in_block(pos.block, pos.offset, end))
     }
 

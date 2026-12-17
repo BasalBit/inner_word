@@ -303,13 +303,16 @@ impl EditorTools {
     }
 
     /// The editor's selection as a query, when it is short and inside one
-    /// line.
+    /// line. Never over several cells of a table: a query never spans
+    /// cells (`docs/tables-design.md`, 3.5), and the text of the covered
+    /// cells is tab-separated. A selection inside one cell seeds as ever.
     fn find_seed(&self, cx: &App) -> Option<String> {
         let editor = self.editor.read(cx);
         let range = editor.selection().range();
         if range.is_empty()
             || range.start.block != range.end.block
             || range.end.offset - range.start.offset > SEED_LIMIT
+            || !editor.state().covered_tables().is_empty()
         {
             return None;
         }
@@ -618,10 +621,10 @@ impl EditorTools {
     fn select_match(&mut self, found: TextRange, cx: &mut Context<Self>) {
         self.editor.update(cx, |editor, cx| {
             editor.edit_with(Autoscroll::None, |state| state.select_range(found), cx);
-            let visible = editor
-                .visible_range()
-                .is_some_and(|visible| visible.start <= found.start && found.end <= visible.end);
-            if !visible {
+            // Not a comparison with `visible_range`: in a table the lines in
+            // view are a few of each cell, and the range that holds them
+            // holds lines that are not (`docs/tables-design.md`, 4.9).
+            if !editor.is_on_screen(found) {
                 editor.scroll_to_position(found.start, Autoscroll::Center, cx);
             }
         });

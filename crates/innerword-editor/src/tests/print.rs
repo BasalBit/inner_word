@@ -111,7 +111,7 @@ fn chapter(number: usize) -> Vec<Block> {
 }
 
 /// 300 blocks of every kind, with a page break now and then.
-fn mixed() -> Vec<Block> {
+pub(super) fn mixed() -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut number = 0;
     while blocks.len() < 300 {
@@ -127,7 +127,7 @@ fn mixed() -> Vec<Block> {
 
 /// Lets the editor's background layout run until every block is measured:
 /// until then its page count rests on estimates.
-fn settle(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
+pub(super) fn settle(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
     for _ in 0..2000 {
         if !editor.read_with(cx, |editor, _| editor.layout_pending()) {
             return;

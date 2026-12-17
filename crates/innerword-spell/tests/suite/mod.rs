@@ -5,4 +5,5 @@ mod offsets;
 mod rebinding;
 mod support;
 mod system;
+mod tables;
 mod words;

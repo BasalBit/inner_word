@@ -535,7 +535,7 @@ impl QuickChat {
             if editor.config().mode.is_compact() {
                 return false;
             }
-            Capture::new(editor.document(), editor.selection().range())
+            Capture::of_selection(editor.state())
         };
         // What the backend has learned since (the app's check at launch,
         // the side chat's "Check Again").

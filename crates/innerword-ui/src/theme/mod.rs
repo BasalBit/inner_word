@@ -198,6 +198,9 @@ pub struct ThemeColors {
     pub page: Hsla,
     /// Hovered list rows and buttons (on canvas, sidebar or elevated).
     pub hover: Hsla,
+    /// The header row of a table in the text: a quiet tint of the page
+    /// (and of the canvas in flow view) that prints as a light grey.
+    pub table_header: Hsla,
 
     // Text
     /// Body text and primary labels.
@@ -603,6 +606,12 @@ mod tests {
             4.0,
         );
         at_least("ink on hover", theme.ink, theme.hover, 10.0);
+        at_least(
+            "ink on a table's header",
+            theme.ink,
+            theme.table_header,
+            10.0,
+        );
         // Faint text carries information (counts, placeholders, page
         // numbers): readable, and still quieter than muted.
         for (surface_name, surface) in [

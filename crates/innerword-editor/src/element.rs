@@ -24,7 +24,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, RenderImage,
     ScrollWheelEvent, ShapedLine, Style, UnderlineStyle, Window, fill, point, px, relative, size,
 };
-use innerword_core::{BlockKind, ImageWidth};
+use innerword_core::BlockKind;
 use innerword_ui::theme::{self, ActiveTheme};
 
 use crate::{
@@ -41,6 +41,7 @@ use crate::{
     paint::{PlannedRow, snap},
     scroll::{PendingScroll, ScrollbarGeometry},
     spelling::{self, PlannedWave},
+    tables::{BORDER_SLACK, BorderZone},
     tick::PlannedTick,
 };
 
@@ -142,6 +143,10 @@ pub(crate) struct FramePlan {
     pub(crate) chip: Option<(PaintQuad, PlannedMarker)>,
     /// The pictures (the arrow cursor shows over them).
     pub(crate) image_hitboxes: Vec<Hitbox>,
+    /// Over tables: the copies of a header row on later sheets (the
+    /// arrow: nothing there is text), then the inner borders of the
+    /// columns (the resize cursor), in that order.
+    pub(crate) table_hitboxes: Vec<(Hitbox, CursorStyle)>,
     /// The handles of the selected image, each with the cursor of its
     /// diagonal.
     pub(crate) handle_hitboxes: Vec<(Hitbox, CursorStyle)>,
@@ -181,6 +186,7 @@ impl FramePlan {
             front: Vec::new(),
             chip: None,
             image_hitboxes: Vec::new(),
+            table_hitboxes: Vec::new(),
             handle_hitboxes: Vec::new(),
             drag_cursor: None,
             sheet_hitboxes: Vec::new(),
@@ -189,6 +195,52 @@ impl FramePlan {
             link_cursor: false,
             row_height: px(20.),
         }
+    }
+
+    /// The cursor of each hitbox, in the order they are asked for: where
+    /// hitboxes overlap the later request wins.
+    pub(crate) fn cursor_requests(&self) -> Vec<(&Hitbox, CursorStyle)> {
+        let mut requests = Vec::new();
+        // The text cursor shows over text surfaces: the whole editor, or
+        // the sheets in page view (the desk around them has the arrow).
+        let text_cursor = if self.link_cursor {
+            CursorStyle::PointingHand
+        } else {
+            CursorStyle::IBeam
+        };
+        if self.background.is_some() && !self.sheet_hitboxes.is_empty() {
+            requests.push((&self.hitbox, CursorStyle::Arrow));
+            for hitbox in &self.sheet_hitboxes {
+                requests.push((hitbox, text_cursor));
+            }
+        } else {
+            requests.push((&self.hitbox, text_cursor));
+        }
+        // A copy of a header row is no text; a column's border is moved.
+        for (hitbox, cursor) in &self.table_hitboxes {
+            requests.push((hitbox, *cursor));
+        }
+        // A picture is an object, not text: the arrow, and over the
+        // handles of the selected one the arrows of their diagonals.
+        for hitbox in &self.image_hitboxes {
+            requests.push((hitbox, CursorStyle::Arrow));
+        }
+        for (hitbox, cursor) in &self.handle_hitboxes {
+            requests.push((hitbox, *cursor));
+        }
+        for hitbox in &self.pointer_hitboxes {
+            requests.push((hitbox, CursorStyle::PointingHand));
+        }
+        if let Some(hitbox) = &self.scrollbar_hitbox {
+            requests.push((hitbox, CursorStyle::Arrow));
+        }
+        // While the pointer drags an image, one of its handles or a
+        // column's border, the cursor says so wherever it is over the
+        // editor.
+        if let Some(cursor) = self.drag_cursor {
+            requests.push((&self.hitbox, cursor));
+        }
+        requests
     }
 }
 
@@ -398,7 +450,26 @@ impl Editor {
                     None,
                 )
             }
+            Some(Drag::ResizeColumn(_)) => {
+                plan.drag_cursor = Some(CursorStyle::ResizeColumn);
+                (None, None, None)
+            }
             _ => (None, None, None),
+        };
+        // The border of a column the pointer holds, and what the chip
+        // beside it says.
+        let column_resize = match &self.drag {
+            Some(Drag::ResizeColumn(resize)) => Some((resize.block, resize.border, resize.label())),
+            _ => None,
+        };
+        let pointer = self.last_mouse;
+        let editable = !self.config.read_only && !compact;
+        let mut border_zones: Vec<BorderZone> = Vec::new();
+        // The tables the selection covers cells of: drawn as cells.
+        let covered_tables = if selection.is_collapsed() {
+            Vec::new()
+        } else {
+            self.state.covered_tables()
         };
         let drop_at = self.file_drop.or(drop_at);
 
@@ -505,8 +576,9 @@ impl Editor {
                 let env = lay.env();
                 let block_layout = &placed.layout;
                 // Only the rows in the viewport are planned: a long block
-                // costs what is visible of it.
-                let rows = placed.row_at(view_top)..placed.row_at(view_bottom) + 1;
+                // costs what is visible of it. (In a table the rows of the
+                // bands in view, which are not a range of rows.)
+                let rows = placed.rows_between(view_top, view_bottom);
 
                 decorations::plan_block(
                     &mut ScreenSink {
@@ -529,6 +601,80 @@ impl Editor {
                     },
                 );
 
+                // A table: the copy of its header row on a later sheet is
+                // no text (the arrow), and its inner borders are moved with
+                // the pointer (the resize cursor), on every sheet.
+                if let Some(table) = block_layout.table.as_ref()
+                    && !compact
+                {
+                    let edges: Vec<Pixels> =
+                        table.edges.iter().map(|edge| snap(view.x(*edge))).collect();
+                    for segment in placed.segments() {
+                        let from = segment.header.unwrap_or(segment.top);
+                        if from >= view_bottom || segment.bottom <= view_top {
+                            continue;
+                        }
+                        if let (Some(copy), Some(&left), Some(&right)) =
+                            (segment.header, edges.first(), edges.last())
+                        {
+                            let shown = Bounds::from_corners(
+                                point(left, view.y(copy)),
+                                point(right, view.y(segment.top)),
+                            )
+                            .intersect(&viewport);
+                            if shown.size.width > px(0.) && shown.size.height > px(0.) {
+                                plan.table_hitboxes.push((
+                                    window.insert_hitbox(shown, HitboxBehavior::Normal),
+                                    CursorStyle::Arrow,
+                                ));
+                            }
+                        }
+                        if !editable {
+                            continue;
+                        }
+                        for (border, x) in edges
+                            .iter()
+                            .enumerate()
+                            .skip(1)
+                            .take(edges.len().saturating_sub(2))
+                        {
+                            let zone = Bounds::from_corners(
+                                point(*x - BORDER_SLACK, view.y(from)),
+                                point(*x + BORDER_SLACK, view.y(segment.bottom)),
+                            )
+                            .intersect(&viewport);
+                            if zone.size.width <= px(0.) || zone.size.height <= px(0.) {
+                                continue;
+                            }
+                            plan.table_hitboxes.push((
+                                window.insert_hitbox(zone, HitboxBehavior::Normal),
+                                CursorStyle::ResizeColumn,
+                            ));
+                            border_zones.push(BorderZone {
+                                block: block.id(),
+                                border: border - 1,
+                                bounds: zone,
+                            });
+                        }
+                    }
+                    // The chip of a border that is dragged: beside the
+                    // pointer, over the border.
+                    if let Some((_, border, label)) = column_resize
+                        .as_ref()
+                        .filter(|(resized, ..)| *resized == block.id())
+                        && let Some(&x) = edges.get(border + 1)
+                    {
+                        plan.chip = Some(plan_chip(
+                            window,
+                            lay.env(),
+                            label.clone().into(),
+                            point(x, pointer.y),
+                            true,
+                            viewport,
+                        ));
+                    }
+                }
+
                 // Comment anchors.
                 if self.config.comments_visible && !compact {
                     for (range, attrs) in block.spans() {
@@ -549,7 +695,7 @@ impl Editor {
                         } else {
                             colors.comment
                         };
-                        for rect in placed.ink_rects(range, rows.clone()) {
+                        for rect in placed.ink_rects(range, &rows) {
                             let rect = view.rect(rect);
                             #[cfg(test)]
                             tints.push(rect);
@@ -573,7 +719,7 @@ impl Editor {
                         let Some(local) = document.range_in_block(*range, index) else {
                             continue;
                         };
-                        for rect in placed.ink_rects(local, rows.clone()) {
+                        for rect in placed.ink_rects(local, &rows) {
                             let rect = view.rect(rect);
                             #[cfg(test)]
                             tints.push(rect);
@@ -602,7 +748,7 @@ impl Editor {
                         let top = view.len(block_layout.baseline)
                             + (spelling::wave_offset(block_layout.font_size) * zoom).max(px(1.));
                         for range in marks {
-                            for (row, rect) in placed.row_rects(range.clone(), rows.clone()) {
+                            for (row, rect) in placed.row_rects(range.clone(), &rows) {
                                 let row_bytes = &block_layout.rows[row].range;
                                 let rect = if range.end > row_bytes.end {
                                     // The mark goes on in the next row: no
@@ -614,7 +760,7 @@ impl Editor {
                                         .get(start..row_bytes.end)
                                         .map_or(0, |piece| piece.trim_end().len());
                                     match placed
-                                        .rects(start..start + kept, row..row + 1)
+                                        .rects(start..start + kept, &(row..row + 1).into())
                                         .first()
                                         .filter(|_| kept > 0)
                                     {
@@ -635,8 +781,42 @@ impl Editor {
                     }
                 }
 
-                // Selection.
-                if let Some(range) = selected
+                // Selection. Of a table it covers cells of: the boxes of
+                // those cells, never the copy of its header row.
+                let covered = covered_tables
+                    .iter()
+                    .find(|(table, _)| *table == index)
+                    .map(|(_, rect)| rect.clone());
+                if let Some(rect) = covered.filter(|_| block_layout.table.is_some()) {
+                    // The selection is one shape: where it goes on past
+                    // the table, the table's lowest box reaches down to
+                    // the block below (unless that starts on another
+                    // sheet).
+                    let continues = selected.is_some_and(|range| {
+                        index < range.end.block
+                            && (index + 1 < range.end.block || range.end.offset > 0)
+                    });
+                    let table_bottom = placed.bottom();
+                    let next_top = lay.layout.first_row_top(index + 1);
+                    for mut cell in
+                        placed.cell_boxes(rect.rows, rect.columns, view_top, view_bottom)
+                    {
+                        if continues
+                            && (cell.bottom() - table_bottom).abs() < px(0.5)
+                            && next_top > cell.bottom()
+                            && lay.page_at(cell.bottom()) == lay.page_at(next_top)
+                        {
+                            cell.size.height = next_top - cell.top();
+                        }
+                        let rect = view.rect(cell);
+                        let (top, bottom) = (snap(rect.top()), snap(rect.bottom()));
+                        let (left, right) = (snap(rect.left()), snap(rect.right()));
+                        plan.selection.push(fill(
+                            Bounds::new(point(left, top), size(right - left, bottom - top)),
+                            selection_color,
+                        ));
+                    }
+                } else if let Some(range) = selected
                     && let Some(local) = document.range_in_block(range, index)
                 {
                     // A selection that continues into the next block covers
@@ -647,7 +827,7 @@ impl Editor {
                         local.end
                     };
                     if block.is_void() || local.start < end {
-                        let mut rects = placed.row_rects(local.start..end, rows.clone());
+                        let mut rects = placed.row_rects(local.start..end, &rows);
                         // The selection is one shape: where it goes on in
                         // the next block, the space between the two blocks
                         // belongs to it (as tall as the gap, as wide as
@@ -661,16 +841,20 @@ impl Editor {
                                         .is_some_and(|next| next.is_void())));
                         // (A picture is tinted as a picture: its box, and
                         // nothing under it.)
-                        if continues
-                            && block_layout.image.is_none()
-                            && let Some((row, last)) = rects.last_mut()
-                            && *row + 1 == block_layout.rows.len()
-                        {
+                        // The block's last row is the one in its lowest
+                        // band. In a table that is the table's bottom, and
+                        // every cell with a line there goes on down; the
+                        // last row in reading order need not be among them.
+                        if continues && block_layout.image.is_none() {
+                            let lowest = block_layout.band_count().saturating_sub(1);
                             let next_top = lay.layout.first_row_top(index + 1);
-                            if next_top > last.bottom()
-                                && lay.page_at(last.top()) == lay.page_at(next_top)
-                            {
-                                last.size.height = next_top - last.top();
+                            for (row, rect) in rects.iter_mut() {
+                                if block_layout.band_of(*row) == lowest
+                                    && next_top > rect.bottom()
+                                    && lay.page_at(rect.top()) == lay.page_at(next_top)
+                                {
+                                    rect.size.height = next_top - rect.top();
+                                }
                             }
                         }
                         for (_, rect) in rects {
@@ -705,7 +889,7 @@ impl Editor {
                         })
                         .filter(|clause| clause.start < clause.end);
                     let mut underline = |range: std::ops::Range<usize>, thickness: Pixels| {
-                        for rect in placed.rects(range, rows.clone()) {
+                        for rect in placed.rects(range, &rows) {
                             let rect = view.rect(rect);
                             let y = rect.top()
                                 + view.len(block_layout.baseline + block_layout.descent * 0.6);
@@ -726,13 +910,39 @@ impl Editor {
 
                 // Text.
                 if !block_layout.void {
-                    for row in rows.clone() {
+                    for row in rows.iter().take_while(|row| *row < block_layout.rows.len()) {
                         plan.rows.push(PlannedRow {
                             layout: placed.layout.clone(),
                             row,
                             origin: view.point(point(block_layout.text_left, placed.row_top(row))),
                             zoom,
                         });
+                    }
+                    // The header row of a table drawn again at the top of a
+                    // later sheet: its own rows at the copy's place, and
+                    // nothing else (no selection, marks or tints on it).
+                    let header_rows = placed.header_rows();
+                    if !header_rows.is_empty() {
+                        let height = block_layout
+                            .table
+                            .as_ref()
+                            .map_or(px(0.), |table| table.header_height());
+                        for copy in placed.header_copies() {
+                            if copy >= view_bottom || copy + height <= view_top {
+                                continue;
+                            }
+                            for row in header_rows.clone() {
+                                plan.rows.push(PlannedRow {
+                                    layout: placed.layout.clone(),
+                                    row,
+                                    origin: view.point(point(
+                                        block_layout.text_left,
+                                        copy + block_layout.rows[row].y,
+                                    )),
+                                    zoom,
+                                });
+                            }
+                        }
                     }
                 }
 
@@ -901,7 +1111,7 @@ impl Editor {
                         plan.chip = Some(plan_chip(
                             window,
                             lay.env(),
-                            width,
+                            format!("{} %", width.percent()).into(),
                             handles_of(bounds)[corner].center(),
                             corner < 2,
                             viewport,
@@ -1026,12 +1236,18 @@ impl Editor {
                 .map(|row| (row.origin, row.layout.font_size * row.zoom))
                 .collect();
             self.painted_sheets = plan.sheets.clone();
+            self.painted_back = plan.back.iter().map(|quad| quad.bounds).collect();
             self.painted_images = painted_images;
             self.painted_drop_line = painted_drop_line;
             self.painted_chip = plan
                 .chip
                 .as_ref()
                 .map(|(_, label)| label.line.text.to_string());
+            self.painted_cursors = plan
+                .cursor_requests()
+                .into_iter()
+                .map(|(hitbox, cursor)| (hitbox.bounds, cursor))
+                .collect();
         }
         // The ticks this frame did not paint go at the start of the next.
         self.ticks.end_frame();
@@ -1045,6 +1261,7 @@ impl Editor {
         }
         self.checkbox_hits = checkboxes;
         self.image_handles = image_handles;
+        self.border_zones = border_zones;
         self.scrollbar.geometry = scrollbar;
         self.caret_painted = caret_painted;
         plan
@@ -1065,14 +1282,15 @@ fn handle_cursor(corner: usize) -> CursorStyle {
     }
 }
 
-/// The chip that says how wide an image is being made ("62 %"): beside
+/// The chip that says how wide an image is being made ("62 %"), or the
+/// two columns beside a border that is dragged ("35 % · 15 %"): beside
 /// the handle that is held (`at`, its centre), outside the picture (over
 /// a top handle, under a bottom one), and inside the viewport. In the
 /// interface's size at every zoom.
 fn plan_chip(
     window: &Window,
     env: &LayoutEnv,
-    width: ImageWidth,
+    label: gpui::SharedString,
     at: Point<Pixels>,
     above: bool,
     viewport: Bounds<Pixels>,
@@ -1080,7 +1298,7 @@ fn plan_chip(
     let colors = env.style.colors;
     let line = decorations::shape_label(
         window.text_system(),
-        format!("{} %", width.percent()).into(),
+        label,
         env.style.ui_font.clone(),
         theme::UI_TEXT_SM,
         colors.ink,
@@ -1260,40 +1478,9 @@ impl Element for EditorElement {
                 cx,
             );
         }
-        // Later requests win where hitboxes overlap. The text cursor shows
-        // over text surfaces: the whole editor, or the sheets in page view
-        // (the desk around them has the arrow).
-        let text_cursor = if plan.link_cursor {
-            CursorStyle::PointingHand
-        } else {
-            CursorStyle::IBeam
-        };
-        if plan.background.is_some() && !plan.sheet_hitboxes.is_empty() {
-            window.set_cursor_style(CursorStyle::Arrow, &plan.hitbox);
-            for hitbox in &plan.sheet_hitboxes {
-                window.set_cursor_style(text_cursor, hitbox);
-            }
-        } else {
-            window.set_cursor_style(text_cursor, &plan.hitbox);
-        }
-        // A picture is an object, not text: the arrow, and over the
-        // handles of the selected one the arrows of their diagonals.
-        for hitbox in &plan.image_hitboxes {
-            window.set_cursor_style(CursorStyle::Arrow, hitbox);
-        }
-        for (hitbox, cursor) in &plan.handle_hitboxes {
-            window.set_cursor_style(*cursor, hitbox);
-        }
-        for hitbox in &plan.pointer_hitboxes {
-            window.set_cursor_style(CursorStyle::PointingHand, hitbox);
-        }
-        if let Some(hitbox) = &plan.scrollbar_hitbox {
-            window.set_cursor_style(CursorStyle::Arrow, hitbox);
-        }
-        // While the pointer drags an image or a handle, the cursor says
-        // so wherever it is over the editor.
-        if let Some(cursor) = plan.drag_cursor {
-            window.set_cursor_style(cursor, &plan.hitbox);
+        // Later requests win where hitboxes overlap.
+        for (hitbox, cursor) in plan.cursor_requests() {
+            window.set_cursor_style(cursor, hitbox);
         }
         self.register_mouse(&plan.hitbox, plan.row_height, window);
 

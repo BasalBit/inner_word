@@ -1,7 +1,8 @@
 //! Block decorations: what a block kind paints besides its text.
 //!
 //! List markers (bullets by indent level, numbers, checkboxes), the quote
-//! bar, the code block panel, the divider rule and the page break marker.
+//! bar, the code block panel, the divider rule, the page break marker and
+//! a table's grid (with the copy of its header row on later sheets).
 //! Nothing here affects layout (the gutters the markers sit in come from
 //! `layout::style`). Sizes and positions are worked out in the pixels of
 //! the view a block is planned for, from the layout's points through that
@@ -42,7 +43,9 @@ use crate::{
     element::{FramePlan, PlannedMarker},
     layout::{
         LayoutEnv, Placed, View,
-        style::{CODE_PADDING, MARKER_GAP, MARKER_GUTTER, QUOTE_GUTTER},
+        style::{
+            CODE_PADDING, MARKER_GAP, MARKER_GUTTER, QUOTE_GUTTER, TABLE_HEADER_RULE, TABLE_PAD_Y,
+        },
     },
     paint::snap,
     tick::TickSprites,
@@ -579,8 +582,125 @@ pub(crate) fn plan_block(sink: &mut impl DecorationSink, cx: &BlockContext) {
                 screen_only: true,
             });
         }
+        BlockKind::Table(_) => plan_table(sink, cx),
         BlockKind::Paragraph | BlockKind::Heading { .. } => {}
         // An image has no decoration: the picture itself is painted elsewhere.
         BlockKind::Image(_) => {}
+    }
+}
+
+/// A table's grid (`docs/tables-design.md`, 4.1, 4.4 and 4.10), per sheet
+/// the table is on: a closed grid of hairlines around the table and
+/// between its rows and columns, the header row's tint with a rule of two
+/// hairlines under it, and on a later sheet the header row drawn again
+/// above the rows, with its tint and its grid. A hairline is one pixel of
+/// the view at every zoom, as the divider's is.
+fn plan_table(sink: &mut impl DecorationSink, cx: &BlockContext) {
+    let placed = cx.placed;
+    let layout = &placed.layout;
+    let Some(table) = layout.table.as_ref() else {
+        return;
+    };
+    let view = cx.view;
+    let colors = cx.env.style.colors;
+    let hairline = px(1.);
+    let ink = colors.border_strong;
+    let edges: Vec<Pixels> = table.edges.iter().map(|edge| snap(view.x(*edge))).collect();
+    let (Some(&left), Some(&right)) = (edges.first(), edges.last()) else {
+        return;
+    };
+    // The right edge's hairline inside the table, the others on the edge.
+    let columns: Vec<Pixels> = edges
+        .iter()
+        .enumerate()
+        .map(|(ix, edge)| {
+            if ix + 1 == edges.len() {
+                *edge - hairline
+            } else {
+                *edge
+            }
+        })
+        .collect();
+    let across = |sink: &mut _, y: Pixels| {
+        DecorationSink::rect(
+            sink,
+            RectShape::filled(
+                Bounds::new(point(left, y), size(right - left, hairline)),
+                ink,
+            ),
+        );
+    };
+    let down = |sink: &mut _, top: Pixels, bottom: Pixels| {
+        for x in &columns {
+            DecorationSink::rect(
+                sink,
+                RectShape::filled(
+                    Bounds::new(point(*x, top), size(hairline, (bottom - top).max(hairline))),
+                    ink,
+                ),
+            );
+        }
+    };
+    let tint = |sink: &mut _, top: Pixels, bottom: Pixels| {
+        if bottom > top {
+            DecorationSink::rect(
+                sink,
+                RectShape::filled(
+                    Bounds::new(point(left, top), size(right - left, bottom - top)),
+                    colors.table_header,
+                ),
+            );
+        }
+    };
+    let rule = px(TABLE_HEADER_RULE);
+    let pad = px(TABLE_PAD_Y);
+    // The header row in content space (its first sheet's part).
+    let header = table.rows.first().filter(|_| table.header).map(|row| {
+        let (first, last) = (row.bands.start as usize, row.bands.end as usize - 1);
+        (
+            first,
+            last,
+            placed.band_top(first) - pad,
+            placed.band_top(last) + layout.line_height + table.below_band(last),
+        )
+    });
+    let starts = placed.segment_starts();
+    for (ix, segment) in placed.segments().iter().enumerate() {
+        let bands = starts[ix]..starts[ix + 1];
+        // The copy of the header row at the top of a later sheet.
+        if let Some(copy) = segment.header {
+            let (top, bottom) = (
+                snap(view.y(copy)),
+                snap(view.y(copy + table.header_height())),
+            );
+            tint(sink, top, bottom);
+            across(sink, top);
+            across(sink, snap(view.y(copy + table.header_height() - rule)));
+            down(sink, top, bottom);
+        }
+        let (top, bottom) = (snap(view.y(segment.top)), snap(view.y(segment.bottom)));
+        // The header row's tint and its double rule, where it is.
+        if let Some((first, last, header_top, header_bottom)) = header
+            && first < bands.end
+            && last >= bands.start
+        {
+            let tint_top = snap(view.y(header_top.max(segment.top)));
+            let tint_bottom = snap(view.y(header_bottom.min(segment.bottom)));
+            tint(sink, tint_top, tint_bottom);
+            if bands.contains(&last) {
+                across(sink, snap(view.y(header_bottom - rule)));
+            }
+        }
+        // The line above every row that starts on this sheet (the first
+        // one's is the sheet's top line).
+        for row in &table.rows {
+            let first = row.bands.start as usize;
+            if first > bands.start && first < bands.end {
+                across(sink, snap(view.y(placed.band_top(first) - pad)));
+            }
+        }
+        across(sink, top);
+        across(sink, bottom - hairline);
+        down(sink, top, bottom);
     }
 }

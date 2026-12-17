@@ -2148,7 +2148,7 @@ fn the_menu_bar_shows_the_keys_the_user_chose(cx: &mut TestAppContext) {
     // The key hints show the last one bound, the menu bar the one it can
     // draw.
     assert_eq!(
-        row_keys("Page break", Place::Text, vcx),
+        row_keys("Page break or paragraph below table", Place::Text, vcx),
         ["cmd-alt-enter", "f6"]
     );
     assert_eq!(
@@ -4305,4 +4305,62 @@ fn a_whiteboard_key_given_to_a_command_is_said_and_given_up(cx: &mut TestAppCont
         whiteboard_key_given_to("cmd-k", vcx).as_deref(),
         Some("workspace::ToggleCommandPalette")
     );
+}
+
+/// What tables add to the list of shortcuts and to the file
+/// (`docs/tables-design.md`, 5.4): fifteen commands "In the text", each a
+/// row and an entry (Insert Table, the four insertions, the three
+/// deletions, Header Row, the three widths, Select Table and the two
+/// paragraphs beside a table; none of them has a default key). The four
+/// keys that do something else in a table keep their rows and are named
+/// for both. So: 458 rows with the assistant, 427 without, 440 entries
+/// in the file either way.
+#[gpui::test]
+fn the_list_and_the_file_count_the_commands_of_tables(cx: &mut TestAppContext) {
+    let out = tempfile::tempdir().expect("a temporary directory");
+    let (_library, workspace, vcx) = workspace_with_the_assistant(cx);
+    let exported = export_to(&out.path().join("Inner Word Shortcuts.json"), vcx);
+    let entries = exported["shortcuts"].as_array().unwrap();
+    assert_eq!(entries.len(), 440);
+    let rows = vcx.update(|_, cx| collect_shortcuts(cx));
+    assert_eq!(rows.len(), 458);
+    let tables: Vec<(String, Place)> = rows
+        .iter()
+        .filter(|row| row.category.as_ref() == "Table")
+        .map(|row| (row.title.to_string(), row.place))
+        .collect();
+    assert_eq!(tables.len(), 15, "{tables:?}");
+    assert!(
+        tables.iter().all(|(_, place)| *place == Place::Text),
+        "{tables:?}"
+    );
+    for row in rows
+        .iter()
+        .filter(|row| tables.iter().any(|(title, _)| *title == row.title.as_ref()))
+    {
+        assert!(row.keys.is_empty(), "{} has no default key", row.title);
+    }
+    for title in [
+        "Indent or next cell",
+        "Outdent or previous cell",
+        "Move block or rows up",
+        "Move block or rows down",
+        "Page break or paragraph below table",
+    ] {
+        assert!(
+            rows.iter().any(|row| row.title.as_ref() == title),
+            "a row {title:?}"
+        );
+    }
+
+    // Without the assistant: its 31 rows go, the file keeps its entries.
+    workspace.update(vcx, |workspace, cx| {
+        workspace.write_setting(innerword_app::settings::keys::ASSISTANT_ENABLED, &false, cx)
+    });
+    vcx.run_until_parked();
+    assert!(!workspace.read_with(vcx, |workspace, _| workspace.assistant_shown()));
+    let rows = vcx.update(|_, cx| collect_shortcuts(cx));
+    assert_eq!(rows.len(), 427);
+    let exported = export_to(&out.path().join("Without.json"), vcx);
+    assert_eq!(exported["shortcuts"].as_array().unwrap().len(), 440);
 }

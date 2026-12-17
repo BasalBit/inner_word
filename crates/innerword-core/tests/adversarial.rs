@@ -1124,6 +1124,8 @@ fn malformed_json_is_repaired_or_rejected() {
         r##"{"blocks":[{"text":"a","runs":[{"len":1,"font":"   ","link":"  x  ","color":"#zzz","highlight":"teal"}]}]}"##,
         r#"{"blocks":[{"text":"é","runs":[{"len":1,"bold":true},{"len":1}]}]}"#,
         r#"{"blocks":[{"id":4503599627370496},{"id":4503599627370495},{"id":4503599627370495}]}"#,
+        r#"{"version":3,"blocks":[{"type":"table","rows":"x","columns":7}]}"#,
+        r#"{"version":3,"blocks":[{"type":"table","align":"right","indent":3,"text":"a\u001fb","rows":[[1,null,{"text":"a\u001e\tb","runs":[{"len":99,"bold":true}]}],[],"cell"],"columns":[{"width":-5},{"width":"wide","align":"justify"},null]}]}"#,
     ];
     for j in ok {
         let d = Document::from_json(j).unwrap_or_else(|e| panic!("{j}: {e}"));
@@ -1143,9 +1145,9 @@ fn malformed_json_is_repaired_or_rejected() {
         "{}",
         r#"{"blocks":{}}"#,
         r#"{"format":"x","blocks":[]}"#,
-        // Version 2 is the format with images, which this build reads; the
-        // one after it is refused.
-        r#"{"version":3,"blocks":[]}"#,
+        // Version 2 is the format with images and version 3 the one with
+        // tables, which this build reads; the one after it is refused.
+        r#"{"version":4,"blocks":[]}"#,
         "{\"blocks\":[",
     ];
     for j in bad {

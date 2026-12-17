@@ -186,6 +186,12 @@ fn document_chunks(doc: &Document, options: &PlainTextOptions, chunks: &mut Vec<
             // What the picture shows, on a line of its own; nothing for a
             // picture nobody described.
             BlockKind::Image(image) => image.description.trim().to_string(),
+            // The flat text of the table, character for character what
+            // `Document::plain_text` has for it (and so what an agent reads
+            // and what an edit matches): a tab between cells, a line break
+            // between rows, a space for a line break inside a cell. Nothing
+            // is trimmed: an empty cell is an empty cell.
+            BlockKind::Table(_) => block.flat_text().into_owned(),
             BlockKind::CodeBlock { .. } => {
                 let code = block.text().trim_end_matches(['\n', ' ', '\t']);
                 code.split('\n')

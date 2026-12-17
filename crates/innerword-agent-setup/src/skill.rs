@@ -491,6 +491,42 @@ mod tests {
         }
     }
 
+    /// What an agent has to know about tables, whatever the wording: how one reads and
+    /// is written, what the plain text is, what `edit` takes and refuses, how to change a
+    /// table's shape, and that the widths are the writer's (`docs/tables-design.md`, 6.6).
+    #[test]
+    fn the_text_says_how_tables_read_and_are_edited() {
+        let text = spec().render();
+        for needed in [
+            "Tables. A table is a GitHub table in the Markdown you read and write",
+            "A table without a header row has an empty first line (`|  |  |`)",
+            "write a line break inside a cell as `<br>`",
+            "a row is a line, its cells are separated by tabs and a line break inside a cell \
+             reads as a space",
+            "Quote such a line break as that space and it stays wherever `--new` keeps the space; \
+             quote it as `<br>` (as the Markdown has it) and `--new` says what takes its place",
+            "`edit` changes text inside one cell, so `--old` has to stay within one cell",
+            "across cells, from text outside a table into it, out of it, or around a whole table \
+             is refused (exit code 2, `find` marks such a place)",
+            "give the whole table as Markdown as `--old` and the new table as `--new`",
+            "the lines of `--new` become line breaks inside that cell and a tab a space, and the \
+             cells beside it are never touched",
+            "keep the rows and cells you leave as they are, with their colours and comments, while \
+             the table keeps its columns and its header row (rows can come and go, and a column's \
+             alignment can change); a table whose columns or header row change is made anew, and \
+             comments in it lose their place.",
+            "A header row with nothing in it reads `| <!-- header row --> |  |`: keep that mark and \
+             the row stays",
+            "cells quoted with `|` as the Markdown shows them are refused the same way",
+            "A row with more cells than the header line widens the table",
+            "The widths the writer gave the columns are kept while the number of columns stays; \
+             you cannot set them.",
+            "across cells of a table)",
+        ] {
+            assert!(text.contains(needed), "the skill does not say: {needed}");
+        }
+    }
+
     /// What the text says about whiteboards, as the design has it (section 7.8).
     #[test]
     fn the_text_says_what_a_whiteboard_is_and_how_one_is_drawn_on() {

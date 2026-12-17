@@ -444,7 +444,8 @@ impl PrintPass {
         self.hand_out(placed.row_page(0), out);
         // (Blocks come in order: none starts on a page that was handed out.)
         let first_page = placed.row_page(0).max(self.handed);
-        // The rows of each sheet the block is on.
+        // The sheets the block is on (a table's bands, every other
+        // block's rows).
         let starts = placed.segment_starts();
 
         let (Some(block), Some(env)) = (self.document.block(index), self.layout.env()) else {
@@ -467,7 +468,7 @@ impl PrintPass {
                 .is_some_and(|next| matches!(next.kind(), BlockKind::Quote));
 
         let mut sheets: Vec<Sheet> = Vec::with_capacity(starts.len() - 1);
-        for (segment, rows) in starts.windows(2).enumerate() {
+        for segment in 0..starts.len() - 1 {
             let mut sheet = Sheet::default();
             // The block as it lies on this sheet.
             let on_sheet = placed.on_sheet(segment, text_top);
@@ -549,15 +550,37 @@ impl PrintPass {
                 }
             }
 
-            // Rows.
-            for row_ix in rows[0]..rows[1] {
+            // Rows: the rows of the sheet (in a table those of its bands,
+            // which are not a range of rows), and where a table's header
+            // row is drawn again at the top of a later sheet, its rows
+            // there first, as page view draws them.
+            let mut rows: Vec<(usize, Pixels)> = Vec::new();
+            if let Some(copy) = on_sheet
+                .segments()
+                .get(segment)
+                .and_then(|segment| segment.header)
+            {
+                rows.extend(
+                    placed
+                        .header_rows()
+                        .map(|row| (row, copy + layout.rows[row].y)),
+                );
+            }
+            rows.extend(
+                placed
+                    .sheet_rows(segment)
+                    .iter()
+                    .take_while(|row| *row < layout.rows.len())
+                    .map(|row| (row, on_sheet.row_top(row))),
+            );
+            for (row_ix, row_top) in rows {
                 if layout.void {
                     break;
                 }
                 let planned = PlannedRow {
                     layout: layout.clone(),
                     row: row_ix,
-                    origin: view.point(point(layout.text_left, on_sheet.row_top(row_ix))),
+                    origin: view.point(point(layout.text_left, row_top)),
                     zoom: 1.,
                 };
                 planned.for_each_background(|bounds, color, radius| {

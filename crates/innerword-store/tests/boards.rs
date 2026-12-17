@@ -212,7 +212,7 @@ fn a_content_stamp_is_the_first_half_of_the_sha_256_of_the_content() {
 
 #[test]
 fn a_library_stays_at_4_until_its_first_whiteboard() {
-    assert_eq!((OPEN_SCHEMA_VERSION, SCHEMA_VERSION), (4, 5));
+    assert_eq!((OPEN_SCHEMA_VERSION, SCHEMA_VERSION), (4, 6));
     let lib = OnDisk::new();
     let mut store = lib.open();
     assert_eq!(store.schema_version().unwrap(), 4);

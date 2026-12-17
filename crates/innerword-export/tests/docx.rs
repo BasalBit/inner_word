@@ -388,10 +388,26 @@ impl Package {
         );
         for p in body.children().filter(Node::is_element) {
             assert!(
-                p.has_tag_name((W, "p")) || p.has_tag_name((W, "sectPr")),
+                p.has_tag_name((W, "p"))
+                    || p.has_tag_name((W, "tbl"))
+                    || p.has_tag_name((W, "sectPr")),
                 "unexpected {:?} in body",
                 p.tag_name()
             );
+            if p.has_tag_name((W, "tbl")) {
+                check_table(p);
+            }
+        }
+        // Word wants a paragraph after a table, the last thing before the
+        // section's properties included, and between two tables.
+        let elements: Vec<Node<'_, '_>> = body.children().filter(Node::is_element).collect();
+        for pair in elements.windows(2) {
+            if pair[0].has_tag_name((W, "tbl")) {
+                assert!(
+                    pair[1].has_tag_name((W, "p")),
+                    "a table is followed by a paragraph"
+                );
+            }
         }
         // No character XML forbids, anywhere.
         for (name, xml) in &self.parts {
@@ -555,6 +571,43 @@ fn ordinals(doc: &Document) -> Vec<Option<u32>> {
 
 /// A section: `(width, height, orientation, top, right, bottom, left, has a footer)`, lengths in twips.
 type Section = (i32, i32, String, i32, i32, i32, i32, bool);
+
+/// A table in the order the schema has it: properties, grid, rows of cells,
+/// each cell its properties and then at least one paragraph, the last of
+/// its children.
+fn check_table(tbl: Node<'_, '_>) {
+    let names: Vec<&str> = tbl
+        .children()
+        .filter(|n| n.is_element())
+        .map(|n| n.tag_name().name())
+        .collect();
+    assert_eq!(names[..2], ["tblPr", "tblGrid"]);
+    assert!(
+        names[2..].iter().all(|n| *n == "tr") && names.len() > 2,
+        "{names:?}"
+    );
+    let columns = child(tbl, "tblGrid")
+        .unwrap()
+        .children()
+        .filter(|n| n.has_tag_name((W, "gridCol")))
+        .count();
+    for row in tbl.children().filter(|n| n.has_tag_name((W, "tr"))) {
+        let cells: Vec<Node<'_, '_>> = row
+            .children()
+            .filter(|n| n.has_tag_name((W, "tc")))
+            .collect();
+        assert_eq!(cells.len(), columns, "a cell for every column of the grid");
+        for cell in cells {
+            let kids: Vec<&str> = cell
+                .children()
+                .filter(|n| n.is_element())
+                .map(|n| n.tag_name().name())
+                .collect();
+            assert_eq!(kids[0], "tcPr");
+            assert_eq!(*kids.last().unwrap(), "p");
+        }
+    }
+}
 
 fn child<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
     n.children().find(|c| c.has_tag_name((W, name)))
@@ -3877,4 +3930,355 @@ fn every_document_of_a_collection_keeps_its_own_proofing_language() {
         [("val".to_string(), "de-CH".to_string())]
     );
     assert!(run_languages(&alone).iter().all(|(_, l)| l.is_none()));
+}
+
+// ----- tables -----------------------------------------------------------------------------
+
+fn table_block(
+    rows: &[&[&str]],
+    header: bool,
+    aligns: &[Alignment],
+    widths: Option<&[u16]>,
+) -> Block {
+    let mut table = innerword_core::Table::new(aligns.len(), header).with_widths(widths);
+    for (i, a) in aligns.iter().enumerate() {
+        table = table.with_align(i, *a);
+    }
+    Block::table_with_cells(
+        table,
+        rows.iter()
+            .map(|row| row.iter().map(|t| Block::paragraph(t)).collect())
+            .collect(),
+    )
+}
+
+/// The text width of the first section, in twips.
+fn text_width(document: &roxmltree::Document<'_>) -> i32 {
+    let size = document
+        .descendants()
+        .find(|n| n.has_tag_name((W, "pgSz")))
+        .unwrap();
+    let margins = document
+        .descendants()
+        .find(|n| n.has_tag_name((W, "pgMar")))
+        .unwrap();
+    let get = |n: Node<'_, '_>, a: &str| n.attribute((W, a)).unwrap().parse::<i32>().unwrap();
+    get(size, "w") - get(margins, "left") - get(margins, "right")
+}
+
+#[test]
+fn the_docx_has_the_grid_the_header_and_the_borders() {
+    let doc = Document::from_blocks(vec![
+        Block::paragraph("Before"),
+        table_block(
+            &[
+                &["Item", "Price", "Note"],
+                &["Ink", "12", ""],
+                &["Pen", "3", "x"],
+            ],
+            true,
+            &[Alignment::Left, Alignment::Right, Alignment::Center],
+            None,
+        ),
+        Block::paragraph("After"),
+    ]);
+    let package = Package::of(&doc);
+    let xml = package.part(parts::DOCUMENT);
+    let document = roxmltree::Document::parse(xml).unwrap();
+    let body = document
+        .descendants()
+        .find(|n| n.has_tag_name((W, "body")))
+        .unwrap();
+    // The table stands between its two paragraphs, as a block of the body.
+    let order: Vec<&str> = body
+        .children()
+        .filter(|n| n.is_element())
+        .map(|n| n.tag_name().name())
+        .collect();
+    assert_eq!(order, ["p", "tbl", "p", "sectPr"]);
+    let tbl = child(body, "tbl").unwrap();
+    // Properties: the width, the thin rules all round, a fixed layout and the
+    // padding of a cell.
+    let pr = child(tbl, "tblPr").unwrap();
+    let width = text_width(&document);
+    let tbl_w = child(pr, "tblW").unwrap();
+    assert_eq!(tbl_w.attribute((W, "type")), Some("dxa"));
+    assert_eq!(tbl_w.attribute((W, "w")), Some(width.to_string().as_str()));
+    let borders = child(pr, "tblBorders").unwrap();
+    let sides: Vec<&str> = borders
+        .children()
+        .filter(|n| n.is_element())
+        .map(|n| n.tag_name().name())
+        .collect();
+    assert_eq!(
+        sides,
+        ["top", "left", "bottom", "right", "insideH", "insideV"]
+    );
+    for side in borders.children().filter(|n| n.is_element()) {
+        assert_eq!(side.attribute((W, "val")), Some("single"));
+        assert_eq!(side.attribute((W, "sz")), Some("4"));
+        assert_eq!(side.attribute((W, "color")), Some("CDC5B8"));
+    }
+    assert_eq!(val(pr, "tblLayout"), None);
+    assert_eq!(
+        child(pr, "tblLayout").unwrap().attribute((W, "type")),
+        Some("fixed")
+    );
+    let mar = child(pr, "tblCellMar").unwrap();
+    let pads: Vec<(&str, &str)> = mar
+        .children()
+        .filter(|n| n.is_element())
+        .map(|n| (n.tag_name().name(), n.attribute((W, "w")).unwrap()))
+        .collect();
+    assert_eq!(
+        pads,
+        [
+            ("top", "80"),
+            ("left", "120"),
+            ("bottom", "80"),
+            ("right", "120")
+        ]
+    );
+    // The grid: one column each, equal, adding up to the table's width.
+    let grid: Vec<i32> = child(tbl, "tblGrid")
+        .unwrap()
+        .children()
+        .filter(|n| n.has_tag_name((W, "gridCol")))
+        .map(|n| n.attribute((W, "w")).unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(grid.len(), 3);
+    assert_eq!(grid.iter().sum::<i32>(), width);
+    // The table's own equal widths are thousandths, the last taking the rest.
+    assert!(
+        grid.iter().max().unwrap() - grid.iter().min().unwrap() <= width / 100,
+        "{grid:?}"
+    );
+    // Rows: three, none splits over a page, only the first repeats.
+    let rows: Vec<Node<'_, '_>> = tbl
+        .children()
+        .filter(|n| n.has_tag_name((W, "tr")))
+        .collect();
+    assert_eq!(rows.len(), 3);
+    for (i, row) in rows.iter().enumerate() {
+        let pr = child(*row, "trPr").unwrap();
+        assert!(child(pr, "cantSplit").is_some(), "row {i}");
+        assert_eq!(child(pr, "tblHeader").is_some(), i == 0, "row {i}");
+    }
+    // Cells: as wide as their column, each one paragraph with the column's
+    // alignment and no space of its own; a tint and a double rule under the
+    // header, and the same rule over the row below it.
+    let texts = [
+        ["Item", "Price", "Note"],
+        ["Ink", "12", ""],
+        ["Pen", "3", "x"],
+    ];
+    let aligns = [None, Some("right"), Some("center")];
+    for (r, row) in rows.iter().enumerate() {
+        let cells: Vec<Node<'_, '_>> = row
+            .children()
+            .filter(|n| n.has_tag_name((W, "tc")))
+            .collect();
+        assert_eq!(cells.len(), 3);
+        for (c, cell) in cells.iter().enumerate() {
+            let pr = child(*cell, "tcPr").unwrap();
+            let w = child(pr, "tcW").unwrap();
+            assert_eq!(w.attribute((W, "w")), Some(grid[c].to_string().as_str()));
+            let shaded = child(pr, "shd");
+            assert_eq!(shaded.is_some(), r == 0, "cell {r},{c}");
+            if let Some(shd) = shaded {
+                assert_eq!(shd.attribute((W, "fill")), Some("F2EEE7"));
+            }
+            let rule = child(pr, "tcBorders").and_then(|b| b.children().find(|n| n.is_element()));
+            match r {
+                0 => {
+                    let rule = rule.unwrap();
+                    assert_eq!(rule.tag_name().name(), "bottom");
+                    assert_eq!(rule.attribute((W, "val")), Some("double"));
+                }
+                1 => {
+                    let rule = rule.unwrap();
+                    assert_eq!(rule.tag_name().name(), "top");
+                    assert_eq!(rule.attribute((W, "val")), Some("double"));
+                }
+                _ => assert!(rule.is_none()),
+            }
+            let paragraphs: Vec<Node<'_, '_>> = cell
+                .children()
+                .filter(|n| n.has_tag_name((W, "p")))
+                .collect();
+            assert_eq!(paragraphs.len(), 1, "a cell is one paragraph");
+            let p = paragraphs[0];
+            let ppr = child(p, "pPr").unwrap();
+            assert_eq!(val(ppr, "jc"), aligns[c], "cell {r},{c}");
+            let spacing = child(ppr, "spacing").unwrap();
+            assert_eq!(spacing.attribute((W, "before")), Some("0"));
+            assert_eq!(spacing.attribute((W, "after")), Some("0"));
+            let text: String = p
+                .descendants()
+                .filter(|n| n.has_tag_name((W, "t")))
+                .filter_map(|n| n.text())
+                .collect();
+            assert_eq!(text, texts[r][c]);
+        }
+    }
+    // The paragraphs around it are the body's.
+    let ps = package.paragraphs();
+    assert_eq!(
+        ps.iter().map(|p| p.text()).collect::<Vec<_>>(),
+        ["Before", "After"]
+    );
+
+    // Without a header: no repeating row, no tint, no double rule.
+    let doc = Document::from_blocks(vec![table_block(
+        &[&["a", "b"], &["c", "d"]],
+        false,
+        &[Alignment::Left, Alignment::Left],
+        None,
+    )]);
+    let package = Package::of(&doc);
+    let xml = package.part(parts::DOCUMENT);
+    assert!(!xml.contains("tblHeader"), "{xml}");
+    assert!(!xml.contains("w:shd"), "{xml}");
+    assert!(!xml.contains("double"), "{xml}");
+    assert!(xml.contains("cantSplit"));
+    // A table at the end of the body is followed by a paragraph, which the
+    // section's properties need, and two tables are never one.
+    let doc = Document::from_blocks(vec![
+        table_block(&[&["a"]], true, &[Alignment::Left], None),
+        table_block(&[&["b"]], true, &[Alignment::Left], None),
+    ]);
+    let package = Package::of(&doc);
+    let document = roxmltree::Document::parse(package.part(parts::DOCUMENT)).unwrap();
+    let body = document
+        .descendants()
+        .find(|n| n.has_tag_name((W, "body")))
+        .unwrap();
+    let order: Vec<&str> = body
+        .children()
+        .filter(|n| n.is_element())
+        .map(|n| n.tag_name().name())
+        .collect();
+    assert_eq!(order, ["tbl", "p", "tbl", "p", "sectPr"]);
+}
+
+#[test]
+fn the_docx_writes_set_widths_and_equal_ones() {
+    let grid_of = |widths: Option<&[u16]>, columns: usize| {
+        let aligns = vec![Alignment::Left; columns];
+        let row: Vec<&str> = vec!["x"; columns];
+        let doc = Document::from_blocks(vec![table_block(&[&row], true, &aligns, widths)]);
+        let package = Package::of(&doc);
+        let document = roxmltree::Document::parse(package.part(parts::DOCUMENT)).unwrap();
+        let width = text_width(&document);
+        let tbl = document
+            .descendants()
+            .find(|n| n.has_tag_name((W, "tbl")))
+            .unwrap();
+        let grid: Vec<i32> = child(tbl, "tblGrid")
+            .unwrap()
+            .children()
+            .filter(|n| n.has_tag_name((W, "gridCol")))
+            .map(|n| n.attribute((W, "w")).unwrap().parse().unwrap())
+            .collect();
+        let cells: Vec<i32> = tbl
+            .descendants()
+            .filter(|n| n.has_tag_name((W, "tcW")))
+            .map(|n| n.attribute((W, "w")).unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(cells, grid, "a cell is as wide as its column");
+        (width, grid)
+    };
+    // No widths set: equal shares of the text width, however many.
+    for columns in [1usize, 2, 3, 7, 20] {
+        let (width, grid) = grid_of(None, columns);
+        assert_eq!(grid.iter().sum::<i32>(), width, "{columns} columns");
+        let (min, max) = (grid.iter().min().unwrap(), grid.iter().max().unwrap());
+        assert!(max - min <= width / 100, "{columns} columns: {grid:?}");
+    }
+    // Widths set, in thousandths: the shares of the text width.
+    let (width, grid) = grid_of(Some(&[250, 750]), 2);
+    assert_eq!(grid.iter().sum::<i32>(), width);
+    assert_eq!(grid[0], width / 4);
+    let (width, grid) = grid_of(Some(&[100, 300, 600]), 3);
+    assert_eq!(grid.iter().sum::<i32>(), width);
+    assert_eq!(grid[0], width / 10);
+    assert_eq!(grid[1], width * 4 / 10 - width / 10);
+    // The widths in force are written, not the fact that they were set: a
+    // table that has equal ones set and one that has none are the same.
+    let (_, set) = grid_of(Some(&[500, 500]), 2);
+    let (_, unset) = grid_of(None, 2);
+    assert_eq!(set, unset);
+    // The page's own width follows its setup.
+    let wide = Document::from_blocks(vec![table_block(
+        &[&["a", "b"]],
+        true,
+        &[Alignment::Left; 2],
+        None,
+    )])
+    .with_settings(DocumentSettings {
+        page: PageSetup {
+            paper: PaperSize::UsLetter,
+            orientation: Orientation::Landscape,
+            ..PageSetup::default()
+        },
+        ..DocumentSettings::default()
+    });
+    let package = Package::of(&wide);
+    let document = roxmltree::Document::parse(package.part(parts::DOCUMENT)).unwrap();
+    let tbl_w = document
+        .descendants()
+        .find(|n| n.has_tag_name((W, "tblW")))
+        .unwrap();
+    assert_eq!(
+        tbl_w.attribute((W, "w")),
+        Some(text_width(&document).to_string().as_str())
+    );
+}
+
+#[test]
+fn a_comment_and_a_link_in_a_cell_are_marked_inside_that_cell() {
+    let linked = Block::new(BlockKind::Paragraph).with_span("site", link("https://example.com"));
+    let table = Block::table_with_cells(
+        innerword_core::Table::new(2, true),
+        vec![
+            vec![Block::paragraph("Head"), Block::paragraph("Words")],
+            vec![linked, Block::paragraph("a commented word")],
+        ],
+    );
+    let mut ed = EditorState::new(Document::from_blocks(vec![table]));
+    let text = ed.document().blocks()[0].text().to_string();
+    let at = text.find("commented").unwrap();
+    ed.set_selection(Selection::new(
+        Position::new(0, at),
+        Position::new(0, at + "commented".len()),
+    ));
+    ed.add_comment("Which one?", "Ada", 1).unwrap();
+    let package = Package::of(&ed.into_document());
+    let document = roxmltree::Document::parse(package.part(parts::DOCUMENT)).unwrap();
+    let cells: Vec<Node<'_, '_>> = document
+        .descendants()
+        .filter(|n| n.has_tag_name((W, "tc")))
+        .collect();
+    assert_eq!(cells.len(), 4);
+    for (i, cell) in cells.iter().enumerate() {
+        let starts = cell
+            .descendants()
+            .filter(|n| n.has_tag_name((W, "commentRangeStart")))
+            .count();
+        let ends = cell
+            .descendants()
+            .filter(|n| n.has_tag_name((W, "commentRangeEnd")))
+            .count();
+        let links = cell
+            .descendants()
+            .filter(|n| n.has_tag_name((W, "hyperlink")))
+            .count();
+        assert_eq!(
+            (starts, ends),
+            if i == 3 { (1, 1) } else { (0, 0) },
+            "cell {i}"
+        );
+        assert_eq!(links, usize::from(i == 2), "cell {i}");
+    }
+    assert!(package.has(parts::COMMENTS));
 }

@@ -2903,8 +2903,8 @@ run: `mod.rs`, `defaults.rs` for the user defaults, `fake.rs`), `workspace/updat
   (the comment `<!-- sparkle-signatures:` at its end). The public key is
   `SUPublicEDKey` in `packaging/Info.plist`; `bundle.sh` writes `SUFeedURL` only when that
   key is there ("Updates: none in this build" otherwise). A feed whose signature does not
-  match is refused whole. The release owner keeps the private key; the person who
-  notarises keeps the Developer ID: two locks, two people (design 9.1, 9.4a). **The
+  match is refused whole. The person who releases keeps the private key (the login keychain,
+  an encrypted backup offline) and also holds the Developer ID (design 9.1). **The
   download is never an address from the feed**: Download… opens
   `https://github.com/BasalBit/inner_word/releases/latest` (`updates::DOWNLOAD_PAGE`),
   What's New the release page of a version (`updates::release_page`).
@@ -2951,7 +2951,7 @@ run: `mod.rs`, `defaults.rs` for the user defaults, `fake.rs`), `workspace/updat
   ./target/debug/inner-word
   ```
 - **Not in this version**: installing (Sparkle, stage 3), the feeds on innerword.io and
-  the key in `Info.plist` (they need the release owner's key), automatic download, a beta
+  the key in `Info.plist` (they need the update key, which the person who releases makes), automatic download, a beta
   channel, Linux and Windows (their ports; the crate is ready for them).
 
 ## Mouse

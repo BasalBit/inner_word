@@ -44,7 +44,7 @@ What does not change:
 | 5 | Installing | **Only when the writer says so**, and always **through the app's own quit routine**. A new `End::InstallUpdate` of `Workspace::end_then` collects a whiteboard's last gesture and saves everything before Sparkle may quit the app. The app is replaced after it has quit, at the same path (4.5). This version has no automatic install. |
 | 6 | Where the feeds are | `https://innerword.io/updates/<platform>-<flavour>.xml`: `macos-universal` and `macos-arm64` now, later `linux-x86_64`, `windows-x64` and the others. They are files in `site/updates/`, deployed by `site.yml`. **Pushing a feed is what releases an update** (section 9). |
 | 7 | Flavours | Both macOS disk images stay. Each build names its own feed (`SUFeedURL`, written by `scripts/bundle.sh`), so an arm64 install stays arm64. |
-| 8 | Signing | The Ed25519 key is made once by the release owner, on their own Mac, kept in its keychain and backed up. It is **not** made on the Mac that notarises, which is another person's. A new script, `scripts/release-feed.sh`, downloads the published, notarised disk images from the GitHub release, signs each of them and each feed. So it needs neither the Developer ID nor the notary profile. The public key is in `packaging/Info.plist`. Signing moves to CI only when Linux and Windows builds come from there (9.6). |
+| 8 | Signing | The Ed25519 key is made once by the person who releases, on the Mac that notarises, kept in its keychain and backed up offline. That person holds both the update key and the Developer ID (decided on 2026-12-23, 9.1). A new script, `scripts/release-feed.sh`, downloads the published, notarised disk images from the GitHub release, signs each of them and each feed. So it needs neither the Developer ID nor the notary profile. The public key is in `packaging/Info.plist`. Signing moves to CI only when Linux and Windows builds come from there (9.6). |
 | 9 | Builds a package manager updates | A build for a manager that updates it (Flathub, Snap, a distribution, Homebrew) carries **no feed address**. It carries a sentence set when it is built, and Settings > Updates shows that sentence. This is Zed's `ZED_UPDATE_EXPLANATION` (section 7). |
 | 10 | Tests and scripted runs | They never reach the network. Tests install a fake engine; scripted runs and debug builds get none. A debug build reads a local feed named by `INNER_WORD_UPDATE_FEED`; a release build ignores that variable (section 11). |
 | 11 | Linux | Decided with the port. A self-contained download (an AppImage or a folder) gets the Rust check at once, and later an installer of ours over the same feed and key. A package from a manager gets no updater (section 7). |
@@ -62,8 +62,8 @@ What does not change:
      images with `scripts/bundle.sh` (arm64, and `--universal`) on a macOS runner. It
      then writes `SHA256SUMS` and makes a draft release.
   2. The runner has no Developer ID, so those images are signed ad hoc. The notarised
-     images are built on the Mac that signs, which is **another person's Mac, not the
-     release owner's**. There `bundle.sh` signs them with "Developer ID Application:
+     images are built on the Mac that signs, which is the Mac of the person who notarises
+     and releases. There `bundle.sh` signs them with "Developer ID Application:
      BasalBit GmbH (679U5BD77D)", notarises them with the keychain profile
      `innerword-notary` and staples the ticket.
   3. The notarised images replace the ad-hoc ones before the release is published. The
@@ -723,7 +723,7 @@ executables (a certificate or a signing service).
 
 ### 9.1 The key
 
-1. **Made once, by the release owner, on their own Mac.** Sparkle's `generate_keys` (from
+1. **Made once, by the person who releases, on their own Mac.** Sparkle's `generate_keys` (from
    the pinned archive's `bin/`) makes an Ed25519 key pair and keeps the private key in
    the login keychain.
 2. **The public key.** `generate_keys` prints it. It goes into `packaging/Info.plist` as
@@ -731,16 +731,23 @@ executables (a certificate or a signing service).
 3. **The backup.** `generate_keys -x <file>` exports the private key. Keep it offline and
    encrypted, apart from the Mac.
 
-**This is the release owner's step.** Nobody else makes or holds the key, the person who
-notarises included.
+**Who holds it** (decided on 2026-12-23): the person who releases, who also holds the
+Developer ID and notarises. The first plan gave the two to two people, so that neither
+could ship an update alone. With one person holding both, one person can. What keeps the
+key safe instead:
+
+- the private key stays in that Mac's login keychain, and its only other copy is the
+  encrypted offline backup;
+- it never goes into the repository, and not into a CI secret before that is decided
+  again (9.6);
+- the backup is what lets a second person take the key over later, without a new key.
 
 The key and the Developer ID are two separate locks, and Sparkle checks both:
 
 - the update's Ed25519 signature against `SUPublicEDKey`;
 - the update's Apple signature against the installed app's.
 
-Splitting them between two people means neither can ship an update alone. Never change
-both at once: a Mac whose installed app knows neither the new key nor the new Developer
+Never change both at once: a Mac whose installed app knows neither the new key nor the new Developer
 ID cannot be updated.
 
 **A lost key** means updates for the installed apps can no longer be signed with it. **A
@@ -769,7 +776,7 @@ the rest of `site/`.
 
 ### 9.3 `scripts/release-feed.sh <version>`
 
-It runs locally, on the release owner's Mac, which holds the key. It needs neither the
+It runs locally, on the Mac that holds the key: the releasing person's. It needs neither the
 Developer ID nor the notary profile.
 
 1. **Check the images.** It downloads both disk images of the published GitHub release
@@ -792,19 +799,19 @@ Developer ID nor the notary profile.
 ### 9.4 The order of a release
 
 1. Tag the version. `release.yml` makes the draft.
-2. The person who notarises runs `bundle.sh` for both flavours, notarised, on their Mac,
+2. The person who releases runs `bundle.sh` for both flavours, notarised, on their Mac,
    from the tagged commit. From stage 3 on, that `bundle.sh` also embeds and signs
    Sparkle.
 3. Replace the draft's images with the notarised ones (and their `SHA256SUMS`), and
    publish the release.
-4. Use the release on the release owner's Mac for a day.
-5. On the release owner's Mac, run `release-feed.sh`, commit, and push.
+4. Use the release for a day.
+5. On the Mac that holds the key, run `release-feed.sh`, commit, and push.
 
 **Never replace an image that a published feed names.** Its signature would no longer
 match, and Sparkle refuses it. 0.12.1's images were replaced after the release; with a
 feed, a fix has to be a new version.
 
-### 9.4a What the person who notarises keeps doing
+### 9.4a What the person who releases keeps doing
 
 - **Every release is signed with the same Developer ID team, `679U5BD77D`.** Sparkle
   compares the update's Apple signature with the installed app's (9.1). A renewed
@@ -826,11 +833,11 @@ feed, a fix has to be a new version.
 
 ### 9.6 Local now, CI later
 
-Signing the feeds stays on the release owner's Mac, and notarising stays with the person
-who notarises; the runner has neither. When Linux and Windows images come from CI, there
+Signing the feeds and notarising stay on the Mac of the person who releases; the runner
+has neither. When Linux and Windows images come from CI, there
 are two ways:
 
-- the release owner's Mac downloads them, checks them against `SHA256SUMS`, and signs
+- that Mac downloads them, checks them against `SHA256SUMS`, and signs
   their items too;
 - or the private key goes into a CI secret: `sign_update --ed-key-file -` reads it from
   standard input, and `generate_appcast` has the same option.
@@ -938,7 +945,7 @@ A in `/Applications`, publish build B on the staging feed, and check:
 - `site/updates/` with the current version's items.
 - The README, `SECURITY.md` and `CLAUDE.md`.
 
-The feed's signature needs the key, so the user's key step (9.1) comes first. It takes a
+The feed's signature needs the key, so the key step (9.1) comes first. It takes a
 few minutes.
 
 **Stage 2. Publishing.**
@@ -1031,6 +1038,8 @@ way, and why:
 - **A look that failed counts for the day too**: the schedule does not look again within
   it. Only a look that succeeded is kept as the last look (`SULastCheckTime`).
 - **`End::InstallUpdate` is stage 3's.** Stage 1 installs nothing.
+- **Who holds the update key (9.1)** was decided after stage 1 was built: the person who
+  releases, who also holds the Developer ID. The first plan split the two between two people.
 - **Not done in stage 1, because each needs the key or a tool this machine does not
   have:** `site/updates/` (the feeds are signed with the update key, 9.1),
   `SUPublicEDKey` in `packaging/Info.plist` (`bundle.sh` writes `SUFeedURL` only when it

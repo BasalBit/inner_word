@@ -39,7 +39,7 @@ names ("Working rules", "Saved names keep their old spelling").
 | `crates/innerword-library` | GPUI | `Library` model (the single owner of the store, emits change events; `Library::change_outside` is the one way for code that works on the store itself, the app carrying out an agent's request, to make a change and have the same events emitted; `put_image` and `touch_image` store and keep the bytes of images and tell nobody; `create_page`, `save_page` and `put_file` for pages; `create_board` and `save_board`, compare-and-swap, for whiteboards) and the library sidebar panel (rows, the trash and the drag ghost carry the item's `DocumentKind`: a page's row has a globe, a whiteboard's its own icon, `item_icon`; the toast of a folder trashed or duplicated counts what it holds by kind, "1 page", "2 whiteboards", "3 items" when mixed, `rows::items_in`; files dropped on the panel are `LibraryPanelEvent::DropPaths` with the folder under them; New Whiteboard in the library's menu, its + menu and a folder row's, named in place, once the app gave it the scene of an empty one, `set_new_board_content`; `NewBoard`, `new_board_command` and `TREE_KEY_CONTEXT` for its row in the list of shortcuts). |
 | `crates/innerword-keymap` | pure Rust | The keyboard shortcuts as data: keystroke text in one normal form (a key bound in two spellings is one key), the defaults in order, the user's changes as the one stored value, the keymap to install in an order that keeps precedence, guard rails and conflicts as a typed verdict about the rows the app lists (two rows under one place name are in one place; the commands of a part of the app that is not shown hold no key), the shortcuts file (export, and an import plan that says what is wrong with a key it cannot read). |
 | `crates/innerword-keymap-ui` | GPUI | "Keyboard shortcuts" as it is seen (`KeymapView`): the list of every key grouped by place, the search by name, by place and by key, changing a key (it waits for the next keystroke), the verdict in words, the row menu, the import preview. It shows and asks; the app does. |
-| `crates/innerword-app` | GPUI bin `inner-word` | Window and workspace shell, command palette, quick open, library search, settings (the app's and the open document's), version history, the keymap (the defaults every crate bound, the user's changes installed over them, their storage, the rows of "Keyboard shortcuts", the export and import of the shortcuts file), status bar, autosave, export flow (with the PDF export, `pdf_export.rs`: a document or a folder made of the pages Print makes, written into the file chosen first), the zoom of the text (its commands, where it is kept, life size, the pinch), Print (the command, the pages made in slices, where a job goes: the macOS print panel, a recorder in a test, a directory in a scripted run; the same job of pages makes a PDF export), images (the provider the editor gets over the library, with its own connection to `images.db` so that nothing large is read or written on the main thread; the app's look at the system pasteboard; the pictures for the exporters and for a print; the collector of bytes nothing names), the native menu bar, the menus of the title and the status bar, the single-instance guard, the spelling settings and the language picker, the Agents panel, agents that write while the app is open (the listener of `innerword-agent`'s channel, and what a request does in the window), the assistant in the app (whether it is there, its settings, its two chats mounted, what they are given and what is applied to the text, an answer's drawing on the open whiteboard or as a new whiteboard, `workspace/assistant_draw.rs`), pages (an open page is a second kind of open item: WebKit's view above GPUI's view, its focus, keys, overlays, find, zoom, theme, print and export; the page engine, WebKit or the fake of the tests; File > Import Page… and drops, with the note, Cancel and the report), whiteboards (the web item's other half, `PageSession::item`, `WebItem::Board`: Excalidraw in the same view with its bridge, the autosave compare-and-swap, the page asked at every deliberate end, `end_then` and `quit::request`, the recovery file, the shape library, the Add commands and Mermaid, its keys and the fixed bindings that keep GPUI off Excalidraw's, its PDF, Print and its pages in a folder's PDF, an agent's change taken in by the base rule; `boards.rs`, `workspace/board.rs`, `workspace/board_pdf.rs`, `board_steps.rs`). Mounts everything above. |
+| `crates/innerword-app` | GPUI bin `inner-word` | Window and workspace shell, command palette, quick open, library search, settings (the app's and the open document's), version history, the keymap (the defaults every crate bound, the user's changes installed over them, their storage, the rows of "Keyboard shortcuts", the export and import of the shortcuts file), status bar, autosave, export flow (with the PDF export, `pdf_export.rs`: a document or a folder made of the pages Print makes, written into the file chosen first), the zoom of the text (its commands, where it is kept, life size, the pinch), Print (the command, the pages made in slices, where a job goes: the macOS print panel, a recorder in a test, a directory in a scripted run; the same job of pages makes a PDF export), images (the provider the editor gets over the library, with its own connection to `images.db` so that nothing large is read or written on the main thread; the app's look at the system pasteboard; the pictures for the exporters and for a print; the collector of bytes nothing names), the native menu bar, the menus of the title and the status bar, the single-instance guard, the spelling settings and the language picker, the Agents panel, agents that write while the app is open (the listener of `innerword-agent`'s channel, and what a request does in the window), the assistant in the app (whether it is there, its settings, its two chats mounted, what they are given and what is applied to the text, an answer's drawing on the open whiteboard or as a new whiteboard, `workspace/assistant_draw.rs`), pages (an open page is a second kind of open item: WebKit's view above GPUI's view, its focus, keys, overlays, find, zoom, theme, print and export; the page engine, WebKit or the fake of the tests; File > Import Page… and drops, with the note, Cancel and the report), whiteboards (the web item's other half, `PageSession::item`, `WebItem::Board`: Excalidraw in the same view with its bridge, the autosave compare-and-swap, the page asked at every deliberate end, `end_then` and `quit::request`, the recovery file, the shape library, the Add commands and Mermaid, its keys and the fixed bindings that keep GPUI off Excalidraw's, its PDF, Print and its pages in a folder's PDF, an agent's change taken in by the base rule; `boards.rs`, `workspace/board.rs`, `workspace/board_pdf.rs`, `board_steps.rs`), updates (the engine of the run, `updates/`: the Rust check over `innerword-update`, the Mac's user defaults, the fake of the tests; `workspace/updates.rs`: the question at the second launch, the looks, the note, the status bar item and its menu, the three commands, Inner Word > Check for Updates…, Settings > Updates; "Updates"). Mounts everything above. |
 | `crates/innerword-assistant` | pure Rust | The engine of the assistant: the interface to a terminal agent (`Backend`, nothing in it assumes Claude), the Claude Code backend, the fake backend for the tests of every crate, the conversation model (`Transcript`, `ChatSession`), context assembly (`OpenKind::Text`, `Page`, `Board`), the drawings of answers (`drawing`: the fenced `whiteboard` block found and read with `innerword_board::Drawing`, `DrawingTarget`, the line the chat shows in its place), the system prompts (by the open item's `DrawingTarget`), the library's MCP server as read-only tools. |
 | `crates/innerword-assistant-ui` | GPUI | The assistant as it is seen: the shared chat components (message list with streamed, formatted answers, composer, model and effort pickers, the answer actions (Insert at Caret, Replace Selection, Copy, Draw), notices) and the side chat panel (`AssistantPanel`). |
 | `crates/innerword-assistant-quick` | GPUI | The quick chat: a popover at the selection or the caret (`QuickChat`), what it captures and what it does to the text (an answer that names an image of the document brings it back; no answer reads a file). |
@@ -47,6 +47,7 @@ names ("Working rules", "Saved names keep their old spelling").
 | `crates/innerword-mcp` | pure Rust | The MCP protocol layer: a stdio server that only has tools, over a line stream (41 tools, 12 of them read-only; `add_image`, `add_page`, one page a call, and the four of whiteboards, `create_board`, `add_to_board`, `update_board`, `remove_from_board`, are among those that change the library, `list_pages` and `list_boards` are hidden behind `innerword pages` and `innerword boards`, and no tool returns a picture). |
 | `crates/innerword-cli` | pure Rust bin `innerword` | The command line tool for agents and scripts (`innerword image add`, `innerword images`, `innerword page add` with `--list`, `innerword pages`, `innerword board new|add|update|remove`, `innerword boards` among its commands), and `innerword mcp`, the MCP server. WebKit never runs in its process: `innerword __page-check <dir>`, `innerword __page-pdf <dir> <out>` and `innerword __board-pdf <dir> <out>` are its children (`src/page_check.rs`, `src/board_pdf.rs`, not in the help). Ships inside the app bundle at `Contents/MacOS/innerword`. |
 | `crates/innerword-agent-setup` | pure Rust | What is known about the agents on a Mac: how each is detected, where its skills live, how an MCP server is added to it; the text of the skill; installing and removing it. Used by the tool (`innerword agents ...`) and by the app (the Agents panel). |
+| `crates/innerword-update` | pure Rust | Updates, the part every platform shares (`docs/auto-update-design.md`): the feed of versions, Sparkle's appcast, read with `roxmltree` and no DTD (`Feed::read`, 1 MB at most, an item it cannot read left out and named in `skipped`), versions as dotted numbers (`Version`), the item for this system (`System::accepts` by `sparkle:os`, `newest_for`, `sparkle:minimumSystemVersion`, `sparkle:criticalUpdate`), Ed25519 as Sparkle signs a feed (`verify_feed`: the comment `<!-- sparkle-signatures:` at its end, `edSignature` and `length`, only the signed part is read) and a download (`verify`), with the one public key every platform carries (`PublicKey`, `SUPublicEDKey`), the fetch (`Curl`: `/usr/bin/curl -q`, HTTPS only, 30 s, 1 MB, `Inner Word/<version>` and no other header; `local_only` for `file:` and `http://127.0.0.1`; `MapFetcher` for tests), one look (`look`, on a background thread), the schedule (`schedule`: once a day, the first look of a launch 30 to 300 s after it), and what the machine keeps (`Stored`, `MachineSettings`; `FileSettings` for Linux and Windows, the app's user defaults on macOS). Its tests run `curl` against a server on 127.0.0.1 only, and check every published feed (`site/updates/*.xml`) against `SUPublicEDKey` in `packaging/Info.plist`. Depends on nothing of ours. |
 | `scripts/` | shell | `.app` bundling and `.dmg` creation, with the whiteboard's editor in `Contents/Resources/Whiteboard`. Where the keychain holds BasalBit's Developer ID ("Developer ID Application: BasalBit GmbH (679U5BD77D)") both executables are signed with it (hardened runtime, secure timestamp), and the app and then the disk image are notarised with the keychain profile `innerword-notary` (`xcrun notarytool`, which cannot read it while the screen is locked) and stapled; elsewhere (GitHub's runners) they are signed ad hoc and not notarised (`--developer-id` refuses that, `--adhoc` asks for it, `--no-notarize` signs without asking Apple). `packaging/Read Me First.txt` carries both kinds of first launch between `#adhoc-begin`/`#adhoc-end` and `#notarised-begin`/`#notarised-end` lines, and the disk image gets the one its build needs. |
 | `docs/gpui-notes.md` | notes | Verified GPUI API notes for this exact gpui version. Read it before writing GPUI code. |
 
@@ -62,6 +63,7 @@ of an answer's drawing; no GPUI),
 `mcp → agent`, `agent → {store, core, export}`, `app → {agent-setup, agent}`,
 `{app, agent} → image`, `app → print` (`print` depends on nothing of ours: the editor's print pass
 fills its pages, the app has a PDF made of them and hands it to the system),
+`app → update` (`update` depends on nothing of ours and not on GPUI),
 `{app, agent, mcp, cli} → page`, `{app, cli} → web` (`page` and `web` depend on nothing of ours; the
 app and the tool's children map WebKit's check to the bundler's report), `{app, agent, cli} → board`,
 `{app, cli} → board-web` (`board` and `board-web` depend on nothing of ours; `board-web` and `web` have
@@ -87,6 +89,7 @@ CARGO_TARGET_DIR=target-pure cargo test -p innerword-page   # the bundler (no ne
 CARGO_TARGET_DIR=target-pure cargo test -p innerword-web    # WebKit, offscreen, in a program of its own (the real whiteboard bundle too)
 CARGO_TARGET_DIR=target-pure cargo test -p innerword-board  # a whiteboard's scene, the converter, the merge
 CARGO_TARGET_DIR=target-pure cargo test -p innerword-board-web  # dist/ against MANIFEST.json and BUILD-INFO.json
+CARGO_TARGET_DIR=target-pure cargo test -p innerword-update     # updates: the feed, its signature, curl against 127.0.0.1 only
 (cd crates/innerword-board-web/web && node build.mjs --check)   # dist/ is what web/ builds, byte for byte (needs npm ci first)
 INNER_WORD_DATA_DIR=/some/tmp cargo run -p innerword-app   # run against a throwaway library
 CARGO_TARGET_DIR=target-pure cargo build -p innerword-cli   # the `innerword` tool (target-pure/debug/innerword)
@@ -138,7 +141,7 @@ AppKit's own menu: `menukey:Bold`),
 it), `shortcut:<action>=<keys>` and `shortcuts:<what>` (the keyboard shortcuts, see "Changing
 keys"), `agents:<n>[:<ms>]` (waits until agents have made `n` changes through this app,
 the `innerword` tool being run from outside meanwhile; fails after `ms`, 10 s unless given) and
-`agents:on` / `agents:off` (the switch "Agents can make changes while Inner Word is open"), `fake:hold` / `fake:advance:<events>` / `fake:release` (the fake engine of the
+`agents:on` / `agents:off` (the switch "Agents can make changes while Inner Word is open"), `updates:check` (a look for a new version by hand, waited for; see "Updates"), `fake:hold` / `fake:advance:<events>` / `fake:release` (the fake engine of the
 assistant: hold its events back and let them through, for a capture of an answer half
 written), `zoom:<what>` (the zoom of the text, see "Zoom": `zoom:125`, `zoom:in`, `zoom:fit`, `zoom:auto`),
 `print:pdf:<path>` (writes the exact PDF "Print…" would hand to the print panel and says what
@@ -181,7 +184,8 @@ of shortcuts shows while it is open, status bar, the list of fonts of the settin
 is open (`font_list=[target=... query=... rows=N selected=... in_use=... missing=...]`), agents that
 write while the app is open (`live=[channel=open|closed switch=on|off waiting=N changes=N
 last="Claude changed “Chapter 2”" run=N offers=Undo|Open|nothing cost=[save, change, window]]`:
-the last part is what the last change cost on the main thread), the Agents panel while it is
+the last part is what the last change cost on the main thread), updates
+(`updates=[engine=check|fake|none asked=yes|no automatic=on|off last=never|earlier|newest|found-<version>|failed found=<version>|none]`), the Agents panel while it is
 open, and in a run with an engine the assistant: whether it is shown, the quick chat while
 it is open, the side chat while it is in the right panel), `dump` (`dump:<path>`: the whole text in the editor, written to a file), `log:<text>`, `quit`, and for measuring
 `book:<blocks>` (creates and opens a generated document, and says how long it took until
@@ -361,7 +365,11 @@ the side chat over a whiteboard in `assistant.rs`, New Whiteboard in `context_me
 the open whiteboard, its undo, the keyboard, the version, the ids, placement, the palette,
 the answer's menu and button) and `assistant.rs` (`mod drawings`: a new whiteboard from an
 answer over a document and over a page, each item's prompt), an agents' run that loses its Undo to one in
-`live.rs`.
+`live.rs`; `tests/suite/updates.rs` holds updates on the fake engine (`updates::fake`):
+nothing of them without an engine, the question at the second launch with the keyboard
+and the pointer and never again, a look by hand and what it says, the scheduled looks
+after a yes, the status bar item and its menu with the pointer, the commands, Settings >
+Updates, the menu bar, the note after an update.
 
 **Tests never ask the Mac's dictionary** (its answers differ between macOS versions, and
 its learned words are shared with every other app). A workspace checks spelling only when
@@ -404,6 +412,15 @@ it gets the fake engine when `INNER_WORD_ASSISTANT_FAKE` asks for it, and no ass
 otherwise. A real call is made only where a task says so in so many words: a one-line
 prompt, the cheapest model at low effort, session persistence off, never in a loop and
 never from a test that runs by default.
+
+**Tests never look for updates.** A workspace has an updater only when the app was given
+an engine: `main` installs the Rust check of a bundled build
+(`innerword_app::updates::use_this_build`: `SUFeedURL` and `SUPublicEDKey` from its
+`Info.plist`, the answers in the user defaults) in a launch that is not scripted, a debug
+build given `INNER_WORD_UPDATE_FEED` and `INNER_WORD_UPDATE_KEY` looks at that local feed
+(`file:` or `http://127.0.0.1` only; its answers in memory), a test installs the fake
+(`updates::fake::use_fake`), and without one there is nothing of updates at all. The fake
+opens no browser: it records the pages it was asked to open.
 
 ## The assistant
 
@@ -1059,7 +1076,7 @@ open" below).
   depends on GPUI builds in the default `target/`. The pure crates (`innerword-core`,
   `innerword-store`, `innerword-image`, `innerword-export`, `innerword-vim`, `innerword-agent`, `innerword-mcp`, `innerword-cli`,
   `innerword-agent-setup`, `innerword-assistant`, `innerword-keymap`, `innerword-page`, `innerword-web`,
-  `innerword-board`, `innerword-board-web`) build and test with
+  `innerword-board`, `innerword-board-web`, `innerword-update`) build and test with
   `CARGO_TARGET_DIR=target-pure` so they do not queue behind GPUI builds (`innerword-page`,
   `innerword-web` and the two of whiteboards compile again in `target/` when the app links them;
   all are small).
@@ -1503,12 +1520,16 @@ document"). Three crates: `innerword-keymap` knows what a change is,
   (`shortcuts::KEY_GROUPS`, `KEY_TITLES`). **Every key context of the keymap is in exactly
   one row** (`tests/suite/keybindings.rs`,
   `every_key_of_the_keymap_is_a_row_and_an_entry_of_the_file`): a namespace of actions that
-  is bound and not in `KEY_GROUPS` fails that test. With every part of the app shown the
-  list has 458 rows and the shortcuts file 440 entries, one for each key context of a
-  command; without the assistant 427 rows, and the same 440 entries (counted in a
-  scripted run when tables were added, `keys:cmd-/; state` with and without
-  `INNER_WORD_ASSISTANT_FAKE=ready` and the file of "Export…"; held by
-  `the_list_and_the_file_count_the_commands_of_tables`). Tables added 15 rows and 15
+  is bound and not in `KEY_GROUPS` fails that test. With every part of the app shown (the
+  assistant and the updater) the list has 461 rows and the shortcuts file 443 entries,
+  one for each key context of a command; without the assistant 430 rows, without the
+  updater too 427, and the same 443 entries (held by
+  `the_list_and_the_file_count_the_commands_of_tables`). The updater added three rows
+  "Anywhere" without keys while a run has one ("Check for updates", "Download update…",
+  "What's new in Inner Word", category "Updates") and three entries always. Before it
+  the list had 458 rows and the file 440 entries; without the assistant 427 rows
+  (counted in a scripted run when tables were added, `keys:cmd-/; state` with and without
+  `INNER_WORD_ASSISTANT_FAKE=ready` and the file of "Export…"). Tables added 15 rows and 15
   entries, their fifteen commands "In the text"; the five commands whose keys do something
   else in a table keep their rows, retitled for both (Indent, Outdent, the two moves of a
   block, Page break); the alignment rows keep their titles. Before tables: 443 rows and 425 entries,
@@ -2866,12 +2887,80 @@ the shape library, closing and quitting), `workspace/board_pdf.rs` (its PDF),
   the sessions that built this ("could not create image from window": the screen
   recording permission), so no scripted picture of the canvas was looked at.
 
+## Updates
+
+Inner Word tells the writer when a newer version is out, and the writer downloads it. The
+design, with its reasons, its stages and what stage 1 built, is
+`docs/auto-update-design.md` (section 15 says where the build went its own way). Stage 1
+is the Rust check on every macOS; Sparkle, which installs, is stage 3 and not built yet.
+Where it lives: `crates/innerword-update` (the feed, the signature, the fetch, the
+schedule, what the machine keeps), `crates/innerword-app/src/updates/` (the engine of the
+run: `mod.rs`, `defaults.rs` for the user defaults, `fake.rs`), `workspace/updates.rs`
+(what the window shows and asks), `scripts/bundle.sh` (`SUFeedURL`).
+
+- **The feed.** One Sparkle appcast per platform and flavour,
+  `https://innerword.io/updates/macos-<universal|arm64>.xml`, signed with one Ed25519 key
+  (the comment `<!-- sparkle-signatures:` at its end). The public key is
+  `SUPublicEDKey` in `packaging/Info.plist`; `bundle.sh` writes `SUFeedURL` only when that
+  key is there ("Updates: none in this build" otherwise). A feed whose signature does not
+  match is refused whole. The release owner keeps the private key; the person who
+  notarises keeps the Developer ID: two locks, two people (design 9.1, 9.4a). **The
+  download is never an address from the feed**: Download… opens
+  `https://github.com/BasalBit/inner_word/releases/latest` (`updates::DOWNLOAD_PAGE`),
+  What's New the release page of a version (`updates::release_page`).
+- **The question** comes at the second launch (the first one has enough to show): "Check
+  for new versions automatically?", Check Automatically (`enter`) or Don't Check
+  (`escape`); a click outside is a no. It is asked once per Mac and not over another
+  dialog (then the next launch asks). Nothing is looked for before a yes, except by hand.
+- **Looking**: after a yes, the first look of a launch 30 to 300 s after it, then once a
+  day (a look that failed counts for the day); a scheduled look that fails says nothing
+  (stderr). By hand: "Check for updates" (palette, Inner Word > Check for Updates…, the
+  status bar item's menu, Settings > Updates > Check Now) says what it found in a toast,
+  also "Inner Word 0.13.0 is the newest version." and "Could not look for a new version:
+  <why>.". A look sends one request with `Inner Word/<version>` and nothing else
+  (`/usr/bin/curl`, HTTPS only, 30 s, 1 MB).
+- **Telling**: a note "Inner Word 0.14.0 is out. You have 0.13.0." (or "… is out and
+  fixes a security problem.") with Download…, once per version per launch; the status bar
+  item "0.14.0 available" before the sparkle (a click downloads, a right-click opens
+  Download…, What's New, Check for Updates); the command "Download update…" while a
+  version is found. The first launch of a newer version says "Updated to Inner Word
+  0.14.0." with What's New.
+- **What is kept is the Mac's, not the library's** (the user defaults of the app):
+  `SUEnableAutomaticChecks` (the answer; absent until answered), `SULastCheckTime`,
+  `InnerWordUpdatesLaunches`, `InnerWordLastRunVersion`. Settings > Updates has the switch
+  "Check for new versions automatically" and "Check now", which says the version that
+  runs and the last look.
+- **Which run has an updater** ("Tests never look for updates" in "Build and test"): a
+  launch of a bundled build that is not scripted; a debug build given a local feed; a
+  test with the fake. Without one there is no command, no row, no menu bar item and no
+  status bar item. A build that something else updates (a package manager, later) can be
+  built with `INNER_WORD_UPDATE_EXPLANATION`, a sentence Settings shows in place of the
+  section.
+- **Scripted runs**: `updates:check` looks by hand and prints `[automation] updates:
+  engine=check asked=no automatic=off last=found-99.0.0 found=99.0.0 (You have Inner
+  Word 0.13.0. Checked Today 22:42: Inner Word 99.0.0 is out.)`; `state` has `updates=[…]`.
+  A local feed is signed with a throwaway key (OpenSSL 3 or later: `openssl genpkey
+  -algorithm ed25519`, the public key is the last 32 bytes of `openssl pkey -pubout
+  -outform DER` in base64, the signature `openssl pkeyutl -sign -rawin` of the bytes
+  before the comment):
+
+  ```bash
+  INNER_WORD_DATA_DIR=/some/tmp \
+  INNER_WORD_UPDATE_FEED=file:///some/tmp/feed.xml INNER_WORD_UPDATE_KEY=<base64> \
+  INNER_WORD_AUTOMATION="wait:1200; updates:check; state; menukey:Check for Updates…; quit" \
+  ./target/debug/inner-word
+  ```
+- **Not in this version**: installing (Sparkle, stage 3), the feeds on innerword.io and
+  the key in `Info.plist` (they need the release owner's key), automatic download, a beta
+  channel, Linux and Windows (their ports; the crate is ready for them).
+
 ## Mouse
 
 Every feature is reachable with the mouse alone (product rule 1). How it fits together:
 
 - **The menu bar** (`crates/innerword-app/src/menus.rs`) is the complete map: Inner Word (with
-  the keyboard shortcuts: the list, import, export, reset all), File (New Whiteboard,
+  Check for Updates… after About in a run that has an updater, and the keyboard shortcuts:
+  the list, import, export, reset all), File (New Whiteboard,
   Export…, Export as PDF… and Cancel PDF Export, Print… and Cancel Printing), Edit (with Spelling), Format (with Turn Into, Align, Image and Table), Insert (with Image…, Table and Whiteboard), View (with
   Theme), Help. While the
   assistant is shown it has its items too (Edit > Ask the Assistant…; View > Show or Hide

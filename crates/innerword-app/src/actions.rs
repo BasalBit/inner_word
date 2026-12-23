@@ -174,6 +174,34 @@ pub const CATEGORY_PAGES: &str = "Pages";
 /// assistant is shown (its engine is installed and the setting is on):
 /// see [`crate::commands::set_category_hidden`].
 pub const CATEGORY_ASSISTANT: &str = "Assistant";
+/// Category of the commands of updates. They are listed only in a run that has an
+/// updater: see [`crate::updates`].
+pub const CATEGORY_UPDATES: &str = "Updates";
+
+/// The commands of updates (docs/auto-update-design.md, 4.3). None has a default key;
+/// the list of shortcuts has them "Anywhere".
+pub fn update_commands() -> Vec<CommandDescriptor> {
+    use crate::updates::{CheckForUpdates, DownloadUpdate, WhatsNew};
+    vec![
+        CommandDescriptor::new("Check for updates", CATEGORY_UPDATES, CheckForUpdates).keywords([
+            "new version",
+            "upgrade",
+            "update",
+            "latest",
+        ]),
+        CommandDescriptor::new("Download update…", CATEGORY_UPDATES, DownloadUpdate).keywords([
+            "new version",
+            "upgrade",
+            "install",
+        ]),
+        CommandDescriptor::new("What's new in Inner Word", CATEGORY_UPDATES, WhatsNew).keywords([
+            "release notes",
+            "changes",
+            "version",
+            "changelog",
+        ]),
+    ]
+}
 
 /// The app's context-free key bindings.
 pub fn key_bindings() -> Vec<KeyBinding> {

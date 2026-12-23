@@ -95,6 +95,7 @@ mod session;
 mod shortcuts;
 mod spelling;
 mod tables;
+mod updates;
 mod zoom;
 
 use std::time::Duration;
@@ -194,6 +195,7 @@ pub use tables::{
     A_TABLE_IS_NOT_JUSTIFIED, A_TABLE_IS_NOT_TURNED_INTO, PUT_THE_CARET_IN_A_TABLE,
     is_column_alignment, is_table_command, is_turn_into,
 };
+pub use updates::{UPDATE_ITEM_SELECTOR, last_look_sentence};
 pub use zoom::ZOOM_STORE_DELAY;
 
 /// The key context of the workspace root element.
@@ -313,6 +315,8 @@ pub struct Workspace {
     pub(crate) print: print::PrintState,
     /// The pages that are being added (`page_import.rs`).
     pub(crate) adding: page_import::AddingState,
+    /// Updates: the scheduled looks, the question, the note (`updates.rs`).
+    pub(crate) updates: updates::UpdatesState,
     /// Where the pictures of the documents are: the provider the editor
     /// has, which a print and an export ask too.
     pub(crate) images: std::rc::Rc<crate::images::LibraryImages>,
@@ -585,6 +589,7 @@ impl Workspace {
             zoom,
             print: print::PrintState::default(),
             adding: page_import::AddingState::default(),
+            updates: updates::UpdatesState::default(),
             images,
             _subscriptions: subscriptions,
         };
@@ -594,6 +599,7 @@ impl Workspace {
         this.restore_session(window, cx);
         this.report_unread_shortcuts(cx);
         this.offer_agents_hint(cx);
+        this.start_updates(window, cx);
         this.sync_right_panel(cx);
         this.look_for_assistant(cx);
         this.apply_vim_setting(cx);
@@ -1148,6 +1154,10 @@ impl Workspace {
         if crate::pages::engine(cx).is_none() {
             left_out.push(gpui::Action::name(&ImportPage));
             left_out.push(gpui::Action::name(&NewBoard));
+        }
+        // Download update… only once a version has been found.
+        if !crate::updates::engine(cx).is_some_and(|engine| engine.found.is_some()) {
+            left_out.push(gpui::Action::name(&crate::updates::DownloadUpdate));
         }
         // An answer's drawing, only where one can be applied: not with
         // nothing open, without a page engine, or on a whiteboard that

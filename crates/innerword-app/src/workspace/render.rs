@@ -674,6 +674,8 @@ impl Workspace {
             counts.push(elements);
         }
         let zoom = self.render_zoom_item(tips, cx);
+        // A version found and not installed: what the note said, where it stays.
+        let update = self.render_updates_item(tips, cx);
         let statistics = (!counts.is_empty()).then(|| {
             self.status_item(
                 MenuKind::Statistics,
@@ -738,6 +740,7 @@ impl Workspace {
             .children(page)
             .children(statistics)
             .children(zoom)
+            .children(update)
             .children(assistant);
 
         div()
@@ -1019,6 +1022,7 @@ impl Render for Workspace {
         // "Print" while there is a document and somewhere for the job to
         // go, "Cancel printing" while pages are being prepared.
         root = self.print_actions(root, cx);
+        root = self.updates_actions(root, cx);
         // "Export as PDF…" while there is a document (or a page shown),
         // "Cancel PDF export" while its pages are being prepared.
         root = self.pdf_export_actions(root, cx);

@@ -83,6 +83,7 @@ jobs:
           -p innerword-mcp
           -p innerword-agent-setup
           -p innerword-assistant
+          -p innerword-update
       - name: Test innerword-agent (its suite runs twice, the second time through a stand-in app)
         run: cargo test --no-fail-fast --lib --tests -p innerword-agent
       - name: Test innerword-cli (runs the built tool, with the real WebKit check)

@@ -55,6 +55,10 @@ innerword-board = { path = "crates/innerword-board" }
 # Whiteboards: the real Excalidraw built into one offline folder (`dist/`, committed), the
 # glue around it, and the Rust half of its contract (no GPUI; depends on nothing of ours).
 innerword-board-web = { path = "crates/innerword-board-web" }
+# Updates: the feed of versions read and its signature checked, which version is newer
+# for this system, when to look, the look through curl, what the machine keeps (no GPUI;
+# depends on nothing of ours; docs/auto-update-design.md).
+innerword-update = { path = "crates/innerword-update" }
 
 # Shared third-party crates. Crate-specific dependencies are declared in the
 # crate's own Cargo.toml, not here.

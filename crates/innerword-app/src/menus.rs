@@ -673,11 +673,21 @@ pub fn native_menu_binding<'a>(
     first
 }
 
+/// The menus [`install`] gives the menu bar in this run: the assistant's items while it
+/// is shown, Check for Updates… while the run has an updater.
+pub fn installed_menus(cx: &App) -> Vec<Menu> {
+    let mut menus = app_menus_with(assistant_shown(cx));
+    if updates_shown(cx) {
+        add_updates_item(&mut menus);
+    }
+    menus
+}
+
 /// Installs the menu bar. Call after the key bindings are in place: the
 /// shortcuts in the menus are read from the keymap at this moment.
 pub fn install(cx: &mut App) {
-    let assistant = assistant_shown(cx);
-    cx.set_menus(app_menus_with(assistant));
+    let menus = installed_menus(cx);
+    cx.set_menus(menus);
     // A new menu bar has new items: their check marks go on again.
     apply_check_marks(cx);
 }
@@ -715,6 +725,45 @@ pub fn set_open_item(kind: OpenItemKind, cx: &mut App) {
     cx.set_global(OpenItem(kind));
     crate::keymap::reinstall(cx);
     install(cx);
+}
+
+// ----- updates -------------------------------------------------------------------
+
+/// Whether the menu bar has Check for Updates….
+#[derive(Default)]
+struct UpdatesItem(bool);
+
+impl gpui::Global for UpdatesItem {}
+
+/// Whether the menu bar has Check for Updates… right now: in a run that has an updater.
+pub fn updates_shown(cx: &App) -> bool {
+    cx.try_global::<UpdatesItem>().is_some_and(|item| item.0)
+}
+
+/// Gives the menu bar Check for Updates… or takes it out (`crate::updates`, when an
+/// engine is installed or removed), and builds the menu bar again when that changed.
+pub fn set_updates_shown(shown: bool, cx: &mut App) {
+    if updates_shown(cx) == shown {
+        return;
+    }
+    cx.set_global(UpdatesItem(shown));
+    install(cx);
+}
+
+/// Inner Word > Check for Updates…, right after About, where every Mac app has it.
+fn add_updates_item(menus: &mut [Menu]) {
+    let Some(menu) = menus.first_mut() else {
+        return;
+    };
+    let at = menu
+        .items
+        .iter()
+        .position(|item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == "About Inner Word"))
+        .map_or(0, |about| about + 1);
+    menu.items.insert(
+        at,
+        MenuItem::action("Check for Updates…", crate::updates::CheckForUpdates),
+    );
 }
 
 // ----- the assistant's items -----------------------------------------------------

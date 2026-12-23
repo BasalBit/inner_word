@@ -1434,8 +1434,10 @@ fn the_list_of_shortcuts_has_the_rows_of_pages(cx: &mut TestAppContext) {
             innerword_app::workspace::shortcuts_file_catalogue(cx)
                 .entries()
                 .len(),
-            // and the fifteen of tables, each in the text's key context.
-            410 + 2 + 1 + 1 + 6 + 1 + 3 + 1 + 15
+            // and the fifteen of tables, each in the text's key context; and the
+            // updater's three (Check for updates, Download update…, What's new in
+            // Inner Word), there although this run has no updater.
+            410 + 2 + 1 + 1 + 6 + 1 + 3 + 1 + 15 + 3
         );
     });
 }

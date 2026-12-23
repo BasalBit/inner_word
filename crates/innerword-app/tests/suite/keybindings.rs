@@ -2717,6 +2717,10 @@ fn workspace_with_the_assistant(
     init(cx);
     let backend = std::sync::Arc::new(innerword_assistant::FakeBackend::new());
     cx.update(|cx| innerword_app::assistant::set_backend(backend, cx));
+    // Every part of the app shown: the updater's commands too.
+    cx.update(|cx| {
+        innerword_app::updates::fake::use_fake(Default::default(), cx);
+    });
     let library = library(cx);
     add_document(
         &library,
@@ -4313,17 +4317,33 @@ fn a_whiteboard_key_given_to_a_command_is_said_and_given_up(cx: &mut TestAppCont
 /// deletions, Header Row, the three widths, Select Table and the two
 /// paragraphs beside a table; none of them has a default key). The four
 /// keys that do something else in a table keep their rows and are named
-/// for both. So: 458 rows with the assistant, 427 without, 440 entries
-/// in the file either way.
+/// for both. So, before updates: 458 rows with the assistant, 427 without, 440
+/// entries in the file either way. The updater (docs/auto-update-design.md, 4.5) adds
+/// three commands "Anywhere" without a key, three rows while it is there and three
+/// entries always: 461 rows with the assistant and the updater, 430 without the
+/// assistant, 443 entries.
 #[gpui::test]
 fn the_list_and_the_file_count_the_commands_of_tables(cx: &mut TestAppContext) {
     let out = tempfile::tempdir().expect("a temporary directory");
     let (_library, workspace, vcx) = workspace_with_the_assistant(cx);
     let exported = export_to(&out.path().join("Inner Word Shortcuts.json"), vcx);
     let entries = exported["shortcuts"].as_array().unwrap();
-    assert_eq!(entries.len(), 440);
+    assert_eq!(entries.len(), 443);
     let rows = vcx.update(|_, cx| collect_shortcuts(cx));
-    assert_eq!(rows.len(), 458);
+    assert_eq!(rows.len(), 461);
+    let updates: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.category.as_ref() == "Updates")
+        .map(|row| row.title.as_ref())
+        .collect();
+    assert_eq!(
+        updates,
+        [
+            "Check for updates",
+            "Download update…",
+            "What's new in Inner Word"
+        ]
+    );
     let tables: Vec<(String, Place)> = rows
         .iter()
         .filter(|row| row.category.as_ref() == "Table")
@@ -4360,7 +4380,15 @@ fn the_list_and_the_file_count_the_commands_of_tables(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(!workspace.read_with(vcx, |workspace, _| workspace.assistant_shown()));
     let rows = vcx.update(|_, cx| collect_shortcuts(cx));
-    assert_eq!(rows.len(), 427);
+    assert_eq!(rows.len(), 430);
     let exported = export_to(&out.path().join("Without.json"), vcx);
-    assert_eq!(exported["shortcuts"].as_array().unwrap().len(), 440);
+    assert_eq!(exported["shortcuts"].as_array().unwrap().len(), 443);
+
+    // Without the updater: its three rows go, the file keeps its entries.
+    vcx.update(|_, cx| innerword_app::updates::fake::remove(cx));
+    vcx.run_until_parked();
+    let rows = vcx.update(|_, cx| collect_shortcuts(cx));
+    assert_eq!(rows.len(), 427);
+    let exported = export_to(&out.path().join("Neither.json"), vcx);
+    assert_eq!(exported["shortcuts"].as_array().unwrap().len(), 443);
 }

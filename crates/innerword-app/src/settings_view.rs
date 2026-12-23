@@ -203,6 +203,10 @@ pub enum SettingRow {
     DocumentParagraphSpacing,
     /// This document: the language its spelling is checked in.
     DocumentSpellingLanguage,
+    /// Updates: look for a new version once a day (the answer to the question).
+    UpdatesAutomatic,
+    /// Updates: look now; it says what the last look found.
+    UpdatesCheckNow,
 }
 
 impl SettingRow {
@@ -237,6 +241,11 @@ impl SettingRow {
         SettingRow::AssistantSideModel,
         SettingRow::AssistantSideEffort,
     ];
+
+    /// The rows about updates, in order. Listed in a run that has an updater
+    /// (`crate::updates::engine`).
+    pub const UPDATES: [SettingRow; 2] =
+        [SettingRow::UpdatesAutomatic, SettingRow::UpdatesCheckNow];
 
     /// The rows about the open document, in order. Listed while a document
     /// is open; the two sizes of a custom sheet only while the paper is
@@ -298,6 +307,7 @@ impl SettingRow {
             | SettingRow::AssistantQuickEffort
             | SettingRow::AssistantSideModel
             | SettingRow::AssistantSideEffort => ASSISTANT_SECTION,
+            SettingRow::UpdatesAutomatic | SettingRow::UpdatesCheckNow => UPDATES_SECTION,
             _ => "This document",
         }
     }
@@ -321,6 +331,8 @@ impl SettingRow {
             SettingRow::StatusWords => "Word count",
             SettingRow::StatusCharacters => "Character count",
             SettingRow::StatusReadingTime => "Reading time",
+            SettingRow::UpdatesAutomatic => "Check for new versions automatically",
+            SettingRow::UpdatesCheckNow => "Check now",
             SettingRow::KeyboardShortcuts => "Keyboard shortcuts",
             SettingRow::Assistant => "Assistant",
             SettingRow::AssistantQuickModel => "Quick chat model",
@@ -369,6 +381,12 @@ impl SettingRow {
             SettingRow::StatusWords => "Words in the document, or in the selection.",
             SettingRow::StatusCharacters => "Characters, spaces included.",
             SettingRow::StatusReadingTime => "Minutes at an unhurried pace.",
+            SettingRow::UpdatesAutomatic => {
+                "Once a day Inner Word asks innerword.io whether a newer version is out, and \
+                 tells you. It sends which version you have and nothing else."
+            }
+            // The version and the last look: see `SettingsView::description`.
+            SettingRow::UpdatesCheckNow => "",
             // How many are changed is added: see `SettingsView::description`.
             SettingRow::KeyboardShortcuts => {
                 "Every key of the app in one list: look one up, give a command another key, \
@@ -403,6 +421,9 @@ impl SettingRow {
 
 /// The heading of the assistant's section.
 pub const ASSISTANT_SECTION: &str = "Assistant";
+
+/// The heading of the section of updates.
+pub const UPDATES_SECTION: &str = "Updates";
 
 /// How a row's value is shown and changed.
 #[derive(Clone, Debug, PartialEq)]
@@ -465,6 +486,8 @@ pub enum SettingsEvent {
     ChooseFont(FontTarget),
     /// Open the list of keyboard shortcuts in the place of the settings.
     OpenKeyboardShortcuts,
+    /// Look for a new version now.
+    CheckForUpdates,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -565,6 +588,7 @@ impl SettingsView {
         for row in SettingRow::APP
             .into_iter()
             .chain(SettingRow::ASSISTANT)
+            .chain(SettingRow::UPDATES)
             .chain(SettingRow::DOCUMENT)
         {
             let handle = match row {
@@ -686,6 +710,9 @@ impl SettingsView {
                         .filter(|row| *row != SettingRow::Assistant),
                 );
             }
+        }
+        if crate::updates::engine(cx).is_some() {
+            rows.extend(SettingRow::UPDATES);
         }
         if let Some(document) = self.document_settings(cx) {
             let custom = matches!(document.page.paper, PaperSize::Custom { .. });
@@ -863,6 +890,7 @@ impl SettingsView {
                 };
                 format!("{says}{}", whole_list_sentence(cx)).into()
             }
+            SettingRow::UpdatesCheckNow => crate::workspace::last_look_sentence(cx).into(),
             SettingRow::KeyboardShortcuts => {
                 let changed = crate::workspace::changed_command_count(cx);
                 match crate::workspace::own_keys_sentence(changed) {
@@ -1082,6 +1110,12 @@ impl SettingsView {
             SettingRow::StatusWords => Control::Switch(settings.status_words),
             SettingRow::StatusCharacters => Control::Switch(settings.status_characters),
             SettingRow::StatusReadingTime => Control::Switch(settings.status_reading_time),
+            SettingRow::UpdatesAutomatic => {
+                Control::Switch(crate::updates::engine(cx).is_some_and(|engine| engine.automatic()))
+            }
+            SettingRow::UpdatesCheckNow => Control::Open {
+                label: "Check Now".into(),
+            },
             SettingRow::Assistant => Control::Switch(settings.assistant.enabled),
             SettingRow::AssistantQuickModel
             | SettingRow::AssistantQuickEffort
@@ -1211,7 +1245,16 @@ impl SettingsView {
                     self.write(keys::SPELLING_LANGUAGE, language.as_setting_str(), cx);
                 }
             }
-            SettingRow::Author | SettingRow::KeyboardShortcuts => {}
+            SettingRow::Author | SettingRow::KeyboardShortcuts | SettingRow::UpdatesCheckNow => {}
+            // The Mac's, not the library's: kept by the engine (`crate::updates`).
+            SettingRow::UpdatesAutomatic => {
+                if crate::updates::engine(cx).is_some() {
+                    cx.update_global(|engine: &mut crate::updates::UpdateEngine, _| {
+                        engine.set_automatic(index != 0)
+                    });
+                    cx.notify();
+                }
+            }
             SettingRow::Font => {
                 let current = self.font_of(row, cx);
                 if let Some(font) = settings::font_step(&self.font_list, &current, index) {
@@ -1396,6 +1439,10 @@ impl SettingsView {
             cx.emit(SettingsEvent::OpenKeyboardShortcuts);
             return;
         }
+        if row == SettingRow::UpdatesCheckNow {
+            cx.emit(SettingsEvent::CheckForUpdates);
+            return;
+        }
         match self.control(row, cx) {
             Control::Switch(on) => self.choose(row, usize::from(!on), cx),
             Control::Segments { options, selected } => {
@@ -1451,6 +1498,8 @@ impl SettingsView {
             "Whole list"
         } else if self.on_row(&|row| row == SettingRow::KeyboardShortcuts, window) {
             "Open"
+        } else if self.on_row(&|row| row == SettingRow::UpdatesCheckNow, window) {
+            "Check now"
         } else {
             "Switch"
         };
@@ -1771,7 +1820,15 @@ impl Render for SettingsView {
         // Leave room for the modal's top offset and a margin below.
         let list_height = (f32::from(window.viewport_size().height) * 0.80 - 150.).max(160.);
         // The row that opens the keyboard shortcuts has nothing to step.
-        let opens = self.on_row(&|row| row == SettingRow::KeyboardShortcuts, window);
+        let opens = self.on_row(
+            &|row| {
+                matches!(
+                    row,
+                    SettingRow::KeyboardShortcuts | SettingRow::UpdatesCheckNow
+                )
+            },
+            window,
+        );
         let activate_hint = self.activate_hint(window, cx);
 
         // A scroll position asked for before the list was ever drawn is
@@ -1827,6 +1884,17 @@ impl Render for SettingsView {
                     "Status bar" => self
                         .assistant_missing_note(cx)
                         .map(|note| (Some(ASSISTANT_SECTION), note, "assistant-missing-note")),
+                    // A build that something else updates has no updater: its
+                    // sentence stands in place of the section.
+                    "Keyboard" => crate::updates::EXPLANATION
+                        .filter(|_| crate::updates::engine(cx).is_none())
+                        .map(|sentence| {
+                            (
+                                Some(UPDATES_SECTION),
+                                sentence.to_string(),
+                                "updates-explanation-note",
+                            )
+                        }),
                     _ => None,
                 }
             } else {

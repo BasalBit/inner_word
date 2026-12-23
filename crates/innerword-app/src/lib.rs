@@ -86,6 +86,7 @@ pub mod shortcuts;
 pub mod signals;
 pub mod single_instance;
 pub mod spelling;
+pub mod updates;
 pub mod version_history;
 pub mod view_memory;
 pub mod welcome;
@@ -222,6 +223,9 @@ fn register_commands(cx: &mut App) {
         cx,
     );
     commands::set_category_hidden(actions::CATEGORY_ASSISTANT, true, cx);
+    // Updates: listed only in a run that has an updater (`updates::engine`).
+    commands::register(actions::update_commands(), cx);
+    commands::set_category_hidden(actions::CATEGORY_UPDATES, true, cx);
     commands::register(
         innerword_vim_mode::commands()
             .into_iter()

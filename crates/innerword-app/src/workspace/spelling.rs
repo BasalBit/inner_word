@@ -359,6 +359,12 @@ impl Workspace {
             SettingsEvent::OpenKeyboardShortcuts => {
                 self.show_shortcuts(window, cx);
             }
+            // The settings stay open; the row says what the look found.
+            SettingsEvent::CheckForUpdates => {
+                if let Some(look) = self.look_for_updates(true, cx) {
+                    look.detach();
+                }
+            }
         }
     }
 

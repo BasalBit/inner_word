@@ -52,10 +52,14 @@ each in detail.
   process the agent asked (the tool or the MCP server), never by the app; the MCP server
   reads whole paths only. A way to make the app read a file an agent or a document names
   is in scope.
-- **The builds.** Releases are signed ad hoc and not notarised, and the first launch needs
-  the user's approval. A problem in how `scripts/bundle.sh` builds, signs or packages the
-  app is in scope. That macOS warns about an unnotarised app is expected and not a
-  vulnerability.
+- **The builds and updates.** Releases are signed with BasalBit's Developer ID and
+  notarised by Apple. The feed of versions (`https://innerword.io/updates/`) and every
+  update are signed with an Ed25519 key, whose public half the app carries; the app checks
+  the feed's signature before it reads the feed, and an update's before it installs it. A
+  problem in how `scripts/bundle.sh` builds, signs or packages the app is in scope, and so
+  are a way to make the app install something that is not signed with that key and a way
+  to make it read another feed. A build from source, or one signed ad hoc, is not
+  notarised, and that macOS warns about it is expected.
 
 Problems in GPUI, WebKit, SQLite, Claude Code or another agent itself belong to their own
 projects. If Inner Word makes one reachable, report it here too.

@@ -76,6 +76,15 @@ path = "LICENSE.md"
 license = "BSD-3-Clause"
 checksum = "97e4d3aa7a9e8ac31979c16ca8bb2b628a9cb72c3362185ad2bf4ad77f43551f"
 
+# Two BSD-3-Clause texts in one file: the crate's, and that of the Go code parts of it came
+# from.
+[curve25519-dalek.clarify]
+license = "BSD-3-Clause"
+[[curve25519-dalek.clarify.files]]
+path = "LICENSE"
+license = "BSD-3-Clause"
+checksum = "cca0bd3c4fcdba74145ef9d49c62337e2c9fbf9368288f11d0547f1b0273219f"
+
 # BSD-3-Clause for the crate, and MIT for src/simd.rs, in one file.
 [sha1_smol.clarify]
 license = "BSD-3-Clause"

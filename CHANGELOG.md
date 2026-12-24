@@ -7,6 +7,47 @@ The Writer.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-24
+
+Inner Word can tell you when a newer version is out, and two faults are fixed.
+
+### Added
+
+- A check for new versions. At its second launch Inner Word asks once whether it may look
+  once a day. It looks for nothing before you say yes, and Settings > Updates has a switch
+  to change the answer. "Check for Updates…" in the Inner Word menu, "Check for updates" in
+  the palette and "Check now" in the settings look at once, whatever you answered.
+- When a newer version is out, a note says so and the status bar shows it ("0.14.0
+  available"). Download… opens the page of the release on GitHub. Inner Word downloads and
+  installs nothing by itself: you put the new app in the place of the old one, as before.
+  "What's new in Inner Word" in the palette opens the notes of the version you have.
+- What a check sends: one request to innerword.io that says which version you have and which
+  of the two downloads (universal or Apple silicon), and nothing about you or your library.
+  The answer is a small file signed with a key of ours, and Inner Word believes no other.
+
+### Changed
+
+- The list of keyboard shortcuts has three more rows, "Anywhere", and the shortcuts file
+  three more entries: Check for updates, Download update… and What's new in Inner Word. None
+  has a key until you give it one.
+
+### Fixed
+
+- Renaming a document or a folder, moving it up or down among its neighbours, or deleting a
+  document for good could fail with "database error: database is locked", with nothing
+  changed, when it met an autosave or another write to the library at the same moment. It
+  now waits for that write to end, which takes a fraction of a second.
+- A document with a large table that has formatting in its cells took long to open and to
+  save, and four times as long for twice as many rows. With 1,000 rows and 20 columns and a
+  bold word in every cell, reading the table took a third of a second and writing it as
+  long; it now takes 18 and 2.5 thousandths of a second (measured on a Mac with Apple
+  silicon).
+
+### Repository
+
+- The design of updates, with what this version has and what is still to be built, is in
+  `docs/auto-update-design.md`.
+
 ## [0.13.0] - 2026-12-17
 
 Tables in documents.
@@ -378,7 +419,8 @@ The first public release of Inner Word.
   comments, Vim mode, find and replace, the command palette, export to Markdown, DOCX and
   plain text, and an ad-hoc signed disk image.
 
-[Unreleased]: https://github.com/BasalBit/inner_word/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/BasalBit/inner_word/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/BasalBit/inner_word/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/BasalBit/inner_word/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/BasalBit/inner_word/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/BasalBit/inner_word/compare/v0.11.0...v0.12.0

@@ -71,6 +71,7 @@ innerword-board.workspace = true
 # Whiteboards: the bundle of Excalidraw (its files, the bridge's messages,
 # the calls, the whiteboard's own keys).
 innerword-board-web.workspace = true
+innerword-update.workspace = true
 # A picture pasted on a whiteboard arrives as a data URL.
 base64 = "0.22"
 # A snapshot of a page (BGRA pixels) made into what GPUI paints, as the

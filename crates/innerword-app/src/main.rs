@@ -101,6 +101,13 @@ fn main() {
                 );
                 innerword_app::assistant::use_claude_code(cx);
             }
+            // Updates (docs/auto-update-design.md, 3.3): a debug build given a local feed
+            // looks there, its settings in memory; a real launch of a bundled build looks
+            // at the feed its Info.plist names, its settings in the user defaults. Any
+            // other run has no updater.
+            if !innerword_app::updates::use_local_feed(cx) && script.is_none() {
+                innerword_app::updates::use_this_build(cx);
+            }
             // A scripted run stays in the background, also when it finds
             // another copy running.
             let may_activate = script.is_none() || automation::foreground_requested();

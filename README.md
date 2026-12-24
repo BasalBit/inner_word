@@ -91,8 +91,8 @@ Both are optional. Inner Word works fully without either.
 
 ## Privacy and network
 
-Inner Word has no account, no telemetry, no update check and no crash reports. It reaches
-the network only in these cases, each one started by you or by something you installed:
+Inner Word has no account, no telemetry and no crash reports. It reaches the network only in
+these cases, each one started or agreed to by you or by something you installed:
 
 1. **Adding a page.** When you add a page (File > Import Page..., a drop, or an agent's
    `innerword page add`), `/usr/bin/curl` fetches the public addresses the page names, once.
@@ -103,9 +103,14 @@ the network only in these cases, each one started by you or by something you ins
    a message.
 3. **Links.** A link in a text or a page, a page's address, or a documentation link in the
    Agents panel opens in your default browser, only on a click or a command.
-4. **Shown pages are offline.** WebKit's content rules and a Content-Security-Policy block
+4. **Updates.** If you agree when Inner Word asks (at its second launch), or switch it on in
+   Settings > Updates, it fetches a small file from innerword.io once a day to see whether a
+   newer version is out. The request says which version you have and nothing about you, your
+   Mac or your library. A new version is downloaded from GitHub and installed only when you
+   say so. Inner Word > Check for Updates... works either way.
+5. **Shown pages are offline.** WebKit's content rules and a Content-Security-Policy block
    every request from a page to the network.
-5. **Spelling** uses the macOS spell checker on your Mac.
+6. **Spelling** uses the macOS spell checker on your Mac.
 
 Your library is in `~/Library/Application Support/Inner Word`: `library.db` holds the
 documents, `images.db` the pictures and the files of pages. Removing the app does not remove

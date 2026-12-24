@@ -51,7 +51,8 @@
 //! | `screenshot:<path>`   | captures only this window to a PNG (waits for a fresh frame) |
 //! | `log:<text>`          | prints the text                                              |
 //! | `info`                | prints window bounds, scale factor, appearance, theme, focus |
-//! | `state`               | prints the workspace state: document, save state, modal, open context menu, focus, the caret's table (`table=[row=2/5 column=1/3 covered=2x1 header=on widths=equal]`, `widths=300,700` once they are set, `covered=none` for a caret, or `table=[none]`), printing (`print=[idle]`, `print=[preparing 40%]` while the pages of a print are made, `print=[panel]` while the job is in the print panel), the PDF export (`export=[idle]`, `export=[preparing 40%]` while its pages are made, `export=[writing]` while the file is written), images (`images=N`: how many the document holds, and while the caret is on one `image=[block=3 width=50% natural=1600x1067@144 align=center ready]`: its block counted from 0, its width as a share of the text column, its pixel size and the density its file declares, its alignment, and `ready`, `loading`, `missing` or `broken` for its picture, then `alt="..."` when it has a description), spelling (on or off, the language and whose it is, marked words, blocks still to check), the zoom of the view (`zoom=[page 177% fit-width life=177%]`: the view, the percentage it is drawn at, `fit-width`, `fit-page` or `fit-width-up-to-N` when it follows the window, `sideways=<offset>/<most>` while a sheet is wider than its room, life size on this display), the keyboard shortcuts (how many commands have other keys than their defaults and, while the list is open, what it shows: its mode, the selected row with its keys, the open question with its choices), the open page (`web=[id=12 state=loaded zoom=100% overlay=none\|holes:N\|dimmed:N\|covered:N focus=page\|find\|elsewhere responder=web\|gpui\|none find="q":found missing=0]`, or `web=[none]`), the pages being added (`adding=[2/3 "Orbitarium" fetching]` with `fetching`, `checking` or `storing`, or `adding=[idle]`), agents that write while the app is open (`live=[channel=open\|closed switch=on\|off waiting=N changes=N last="..." run=N offers=Undo\|Open\|nothing cost=[save .. ms, change .. ms, window .. ms]]`: whether the channel is open, the owner's switch, requests that wait, how many changed something, what the note about the last of them says, how many it counts, what its button offers, and what the last change cost on the main thread: saving the open document first, the change in the library, bringing the window up to date), status bar |
+//! | `state`               | prints the workspace state: document, save state, modal, open context menu, focus, the caret's table (`table=[row=2/5 column=1/3 covered=2x1 header=on widths=equal]`, `widths=300,700` once they are set, `covered=none` for a caret, or `table=[none]`), printing (`print=[idle]`, `print=[preparing 40%]` while the pages of a print are made, `print=[panel]` while the job is in the print panel), the PDF export (`export=[idle]`, `export=[preparing 40%]` while its pages are made, `export=[writing]` while the file is written), images (`images=N`: how many the document holds, and while the caret is on one `image=[block=3 width=50% natural=1600x1067@144 align=center ready]`: its block counted from 0, its width as a share of the text column, its pixel size and the density its file declares, its alignment, and `ready`, `loading`, `missing` or `broken` for its picture, then `alt="..."` when it has a description), spelling (on or off, the language and whose it is, marked words, blocks still to check), the zoom of the view (`zoom=[page 177% fit-width life=177%]`: the view, the percentage it is drawn at, `fit-width`, `fit-page` or `fit-width-up-to-N` when it follows the window, `sideways=<offset>/<most>` while a sheet is wider than its room, life size on this display), the keyboard shortcuts (how many commands have other keys than their defaults and, while the list is open, what it shows: its mode, the selected row with its keys, the open question with its choices), the open page (`web=[id=12 state=loaded zoom=100% overlay=none\|holes:N\|dimmed:N\|covered:N focus=page\|find\|elsewhere responder=web\|gpui\|none find="q":found missing=0]`, or `web=[none]`), the pages being added (`adding=[2/3 "Orbitarium" fetching]` with `fetching`, `checking` or `storing`, or `adding=[idle]`), agents that write while the app is open (`live=[channel=open\|closed switch=on\|off waiting=N changes=N last="..." run=N offers=Undo\|Open\|nothing cost=[save .. ms, change .. ms, window .. ms]]`: whether the channel is open, the owner's switch, requests that wait, how many changed something, what the note about the last of them says, how many it counts, what its button offers, and what the last change cost on the main thread: saving the open document first, the change in the library, bringing the window up to date), updates (`updates=[engine=check\|fake\|none asked=yes\|no automatic=on\|off last=never\|earlier\|newest\|found-<version>\|failed found=<version>\|none]`), status bar |
+//! | `updates:check`       | looks for a new version by hand, waits for the answer and prints the state's part and what Settings > Updates says of it (the reason of a refusal among it); only in a run that has an updater (a debug build: `INNER_WORD_UPDATE_FEED`, a `file:` or `http://127.0.0.1` address, and `INNER_WORD_UPDATE_KEY`, the feed's public key) |
 //! | `dump`                | prints the start of the text in the editor                   |
 //! | `dump:<path>`         | writes the whole text in the editor to a file, its blocks one to a line as the document model joins them: what the writer has on screen, to hold against what the library has |
 //! | `book:<blocks>`       | creates a generated document of that many blocks and opens it |
@@ -191,6 +192,8 @@ pub enum Step {
     Log(String),
     Info,
     State,
+    /// `updates:check`: a look by hand, waited for.
+    UpdatesCheck,
     Dump,
     Text(PathBuf),
     Book(usize),
@@ -577,6 +580,10 @@ fn parse_step(name: &str, arg: &str) -> Result<Step> {
         "log" | "echo" => Step::Log(unescape(arg)),
         "info" => Step::Info,
         "state" => Step::State,
+        "updates" => match arg {
+            "check" => Step::UpdatesCheck,
+            other => bail!("unknown updates step {other:?} (only updates:check)"),
+        },
         "dump" => {
             if arg.is_empty() {
                 Step::Dump
@@ -1081,6 +1088,27 @@ async fn execute(
                 describe_state(workspace, window, cx)
             })?;
             eprintln!("[automation] state: {state}");
+        }
+        Step::UpdatesCheck => {
+            let look = workspace_handle(window, cx)?
+                .update(cx, |workspace, _, cx| workspace.look_for_updates(true, cx))?;
+            let Some(look) = look else {
+                bail!(
+                    "updates:check: this run has no updater (a debug build looks only at a local \
+                     feed: {} and {})",
+                    crate::updates::FEED_ENV,
+                    crate::updates::KEY_ENV
+                );
+            };
+            look.await;
+            let (said, sentence) =
+                workspace_handle(window, cx)?.update(cx, |workspace, _, cx| {
+                    (
+                        workspace.describe_updates(cx),
+                        crate::workspace::last_look_sentence(cx),
+                    )
+                })?;
+            eprintln!("[automation] updates: {said} ({sentence})");
         }
         Step::Dump => {
             let text = workspace_handle(window, cx)?.update(cx, |workspace, _, cx| {
@@ -2068,6 +2096,8 @@ pub fn describe_state(
         None => "none".to_string(),
     };
     let zoom = workspace.describe_zoom(cx);
+    // Updates: the engine, the answer, the last look, the version found.
+    let updates = workspace.describe_updates(cx);
     let print = workspace.describe_printing();
     let export = workspace.describe_pdf_export();
     let images = workspace.describe_images(cx);
@@ -2082,7 +2112,7 @@ pub fn describe_state(
          vim=[{vim}] tool=[{tool}] bar=[{bar}] comments=[{comments}] spelling=[{spelling}] \
          keys=[{shortcuts}] words={:?} characters={:?} \
          page={:?} \
-         limit={:?} web=[{web}] board=[{board}] adding=[{adding}] live=[{live}]{agents}{assistant}{font_list}",
+         limit={:?} web=[{web}] board=[{board}] adding=[{adding}] live=[{live}] updates=[{updates}]{agents}{assistant}{font_list}",
         workspace.open_item_id().map(|id| id.0),
         workspace
             .document_title()

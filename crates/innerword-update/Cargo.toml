@@ -1,0 +1,31 @@
+[package]
+name = "innerword-update"
+description = "Updates for Inner Word: the feed of versions (Sparkle's appcast) read and its signature checked, which version is newer for this system, when to look, the look itself through curl, and what the machine keeps about it. Shared by every platform; the installers are the platforms' (docs/auto-update-design.md)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+# No GPUI: a pure crate (`CARGO_TARGET_DIR=target-pure`), used by the app. It depends on
+# nothing of ours.
+[lib]
+# Every test is in tests/main.rs (one test binary); the library has no unit tests and
+# no examples in its docs.
+test = false
+doctest = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# The feed: Sparkle's appcast, an RSS file (already in the workspace through
+# innerword-export). No DTD is allowed.
+roxmltree = "0.20"
+# The feed's signature and, later, a download's: Ed25519 as Sparkle's generate_keys and
+# sign_update make them (a 32-byte public key and 64-byte signatures, in base64).
+ed25519-dalek = "2"
+base64 = "0.22"
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -351,6 +351,19 @@ cp "$PLIST_SRC" "$STAGE_APP/Contents/Info.plist"
 printf 'APPL????' > "$STAGE_APP/Contents/PkgInfo"
 "$PLISTBUDDY" -c "Set :CFBundleShortVersionString $VERSION" "$STAGE_APP/Contents/Info.plist"
 "$PLISTBUDDY" -c "Set :CFBundleVersion $VERSION" "$STAGE_APP/Contents/Info.plist"
+# Updates (docs/auto-update-design.md, 3.3 and 5.3): the feed of this flavour, and the
+# key its signature is checked with, which packaging/Info.plist carries once the release
+# owner made it (9.1). Without the key the build has no feed, and so no updater.
+UPDATE_KEY="$("$PLISTBUDDY" -c 'Print :SUPublicEDKey' "$PLIST_SRC" 2>/dev/null || true)"
+if [[ -n "$UPDATE_KEY" ]]; then
+    [[ "$UPDATE_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
+        || die "SUPublicEDKey in $PLIST_SRC is not an Ed25519 public key in base64"
+    FEED_URL="https://innerword.io/updates/macos-$ARCH_LABEL.xml"
+    "$PLISTBUDDY" -c "Add :SUFeedURL string $FEED_URL" "$STAGE_APP/Contents/Info.plist"
+    echo "Updates: $FEED_URL"
+else
+    echo "Updates: none in this build (packaging/Info.plist has no SUPublicEDKey yet)"
+fi
 plutil -lint "$STAGE_APP/Contents/Info.plist" >/dev/null
 [[ "$("$PLISTBUDDY" -c 'Print :CFBundleIdentifier' "$STAGE_APP/Contents/Info.plist")" == "$BUNDLE_ID" ]] \
     || die "Info.plist does not carry the bundle id $BUNDLE_ID"

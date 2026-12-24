@@ -396,8 +396,8 @@ them.
 Privacy and network
 -------------------
 
-Inner Word has no account. It sends no usage data, does not check for
-updates and sends no crash reports. It reaches the network only here:
+Inner Word has no account. It sends no usage data and no crash reports.
+It reaches the network only here:
 
 - Adding a page (File > Import Page..., a drop, or an agent's "innerword
   page add") downloads the pieces on the web that the page names, once,
@@ -408,6 +408,12 @@ updates and sends no crash reports. It reaches the network only here:
   at launch and when the settings open.
 - A link opens in your browser only when you click it, or choose a command
   that opens it.
+- Updates: if you agree when Inner Word asks (at its second launch), or
+  switch it on in Settings > Updates, it fetches a small file from
+  innerword.io once a day to see whether a newer version is out. The request
+  says which version you have and nothing about you, your Mac or your
+  library. A new version is downloaded from GitHub and installed only when
+  you say so. Inner Word > Check for Updates... works either way.
 - A page shown in Inner Word has the network blocked: it shows what was
   stored when it was added, and nothing else.
 - A whiteboard is drawn with Excalidraw, which is inside the app, with the

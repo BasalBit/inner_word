@@ -26,6 +26,7 @@ mod spelling;
 mod story;
 mod tables;
 mod units;
+mod updates;
 mod versions;
 mod zoom;
 

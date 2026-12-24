@@ -5,6 +5,7 @@ mod published;
 mod schedule;
 mod settings;
 mod signature;
+mod sparkle;
 mod support;
 mod system;
 mod version;

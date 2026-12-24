@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Inner Word</title>
+    <link>https://innerword.io/</link>
+    <description>New versions of Inner Word for macOS (universal).</description>
+    <language>en</language>
+    <item>
+      <title>Version 0.13.10</title>
+      <link>https://github.com/BasalBit/inner_word/releases/tag/v0.13.10</link>
+      <pubDate>Fri, 25 Dec 2026 12:00:00 +0000</pubDate>
+      <sparkle:version>0.13.10</sparkle:version>
+      <sparkle:shortVersionString>0.13.10</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.7</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[### Added
+
+- Notes with “quotes”, an ellipsis…, `code`, a [link](https://example.com/?a=1&b=2), 5 < 6 & 7 > 6, é, 漢字.
+
+### Fixed
+
+- A second list.]]></description>
+      <enclosure url="https://github.com/BasalBit/inner_word/releases/download/v0.13.10/Inner-Word-0.13.10-universal.dmg" length="300000" type="application/octet-stream" sparkle:os="macos" sparkle:edSignature="aILnmi9GvBQ03WIfc/zb7XCnYZmXwoqwXudxsTojcAAsJR3Q3S+mOqxIySjDfNWOcla5gYDFrm1n7nRgtlRQBA=="></enclosure>
+    </item>
+    <item>
+      <title>Version 0.13.9</title>
+      <link>https://github.com/BasalBit/inner_word/releases/tag/v0.13.9</link>
+      <pubDate>Fri, 25 Dec 2026 12:00:00 +0000</pubDate>
+      <sparkle:version>0.13.9</sparkle:version>
+      <sparkle:shortVersionString>0.13.9</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.7</sparkle:minimumSystemVersion>
+      <sparkle:criticalUpdate></sparkle:criticalUpdate>
+      <description sparkle:format="markdown"><![CDATA[- One.]]></description>
+      <enclosure url="https://github.com/BasalBit/inner_word/releases/download/v0.13.9/Inner-Word-0.13.9-universal.dmg" length="300000" type="application/octet-stream" sparkle:os="macos" sparkle:edSignature="aILnmi9GvBQ03WIfc/zb7XCnYZmXwoqwXudxsTojcAAsJR3Q3S+mOqxIySjDfNWOcla5gYDFrm1n7nRgtlRQBA=="></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: ZJ0I7+fmoJKOeocNaVMzBzbcglBTH7JhoPo8cV6Qku+JqymoEeJG3yFUDOo1lxFvJhN5y/HgOU+wppxayuQyCQ==
+length: 2355
+-->

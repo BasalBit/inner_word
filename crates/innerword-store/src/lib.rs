@@ -92,7 +92,10 @@
 //! [`Clock::manual`] to control time.
 //!
 //! The store is `Send` (not `Sync`): move it to a background thread or wrap it in a
-//! `Mutex`. Reads take `&self`, writes take `&mut self` and run in a transaction.
+//! `Mutex`. Reads take `&self`, writes take `&mut self` and run in a transaction. That
+//! transaction is an immediate one, so that a write waits for the one of another
+//! connection (the autosave's, a tool's) for up to the busy timeout of five seconds: a
+//! deferred one that reads before it writes is refused at once (`tests/waiting.rs`).
 //!
 //! ```
 //! use innerword_store::{DocumentContent, Store};

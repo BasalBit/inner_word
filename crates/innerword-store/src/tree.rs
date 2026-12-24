@@ -116,6 +116,7 @@ impl Store {
     /// Loads the whole live library as a nested tree in one call (two queries, one read
     /// transaction). Content is not loaded.
     pub fn library_tree(&self) -> Result<LibraryTree> {
+        // Deferred: it only reads, both queries of one state, and waits for no writer.
         let tx = self.conn.unchecked_transaction()?;
         let folders: Vec<Folder> = {
             let mut stmt = tx.prepare_cached(&format!(

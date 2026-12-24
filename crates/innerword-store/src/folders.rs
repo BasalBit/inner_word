@@ -228,7 +228,9 @@ impl Store {
     pub fn rename_folder(&mut self, id: FolderId, name: &str) -> Result<()> {
         let name = clean_name(name)?;
         let now = self.now();
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         require_live_folder(&tx, id)?;
         tx.execute(
             "UPDATE folders SET name = ?2, updated_at = ?3 WHERE id = ?1",
@@ -359,7 +361,9 @@ impl Store {
     /// Moves a live folder to `index` among its live sibling folders (0 = first; an index
     /// past the end places it last). Does not bump `updated_at`.
     pub fn reorder_folder(&mut self, id: FolderId, index: usize) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         require_live_folder(&tx, id)?;
         let folder = load_folder(&tx, id)?;
         place_at(&tx, Siblings::Folders, folder.parent_id, id.0, index)?;

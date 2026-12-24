@@ -386,6 +386,7 @@ fn named_in(database: &Path) -> Result<Named> {
     // A library of a newer version may name images or files in ways this scan does not
     // know.
     schema::inspect(&library)?;
+    // Deferred: it only reads (the connection cannot write), and waits for no writer.
     let tx = library.unchecked_transaction()?;
     let named = scan::referenced_all(&tx)?;
     tx.commit()?;

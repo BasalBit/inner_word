@@ -196,7 +196,9 @@ impl Store {
     /// documents too). Does not prune.
     pub fn create_snapshot(&mut self, document: DocumentId) -> Result<SnapshotMeta> {
         let now = self.now();
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let meta = insert_snapshot(&tx, document, now)?;
         tx.commit()?;
         Ok(meta)
@@ -215,7 +217,9 @@ impl Store {
         label: &str,
     ) -> Result<SnapshotMeta> {
         let now = self.now();
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let meta = insert_snapshot(&tx, document, now)?;
         if label.trim().is_empty() {
             tx.execute("DELETE FROM settings WHERE key = ?1", [label_key(meta.id)])?;
@@ -234,7 +238,9 @@ impl Store {
     /// took it a moment ago, and an agent is about to change the text it holds.
     pub fn label_snapshot(&mut self, id: SnapshotId, label: &str) -> Result<()> {
         let now = self.now();
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let meta = tx
             .query_row(
                 &format!("SELECT {SNAPSHOT_COLS} FROM snapshots WHERE id = ?1"),
@@ -364,7 +370,9 @@ impl Store {
         policy: &SnapshotPolicy,
     ) -> Result<usize> {
         let now = self.now();
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = prune(&tx, document, policy, now)?;
         tx.commit()?;
         Ok(n)

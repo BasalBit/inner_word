@@ -521,7 +521,9 @@ impl Store {
     /// so a caller that derives the title from content should save content instead.
     pub fn rename_document(&mut self, id: DocumentId, title: &str) -> Result<()> {
         let now = self.now();
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         require_live_document(&tx, id)?;
         tx.execute(
             "UPDATE documents SET title = ?2, updated_at = ?3 WHERE id = ?1",
@@ -585,7 +587,9 @@ impl Store {
     /// Moves a live document to `index` among its live sibling documents (clamped). Does not
     /// bump `updated_at`.
     pub fn reorder_document(&mut self, id: DocumentId, index: usize) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let meta = require_live_document(&tx, id)?;
         place_at(&tx, Siblings::Documents, meta.folder_id, id.0, index)?;
         tx.commit()?;

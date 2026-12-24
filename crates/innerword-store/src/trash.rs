@@ -250,7 +250,9 @@ impl Store {
 
     /// Permanently deletes a top-level trashed document and its snapshots.
     pub fn purge_document(&mut self, id: DocumentId) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         require_trash_document(&tx, id)?;
         tx.execute("DELETE FROM documents WHERE id = ?1", [id])?;
         tx.commit()?;

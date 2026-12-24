@@ -135,12 +135,17 @@ pub struct UpdateEngine {
     opener: Opener,
     /// What the machine keeps, as last read or written.
     stored: Stored,
+    /// The library of this launch is open: the launch was counted.
+    launched: bool,
     /// The question is to be asked in this launch, and was not yet.
     question_pending: bool,
     /// This launch is the first of a newer version than the last that ran here.
     updated_from: Option<String>,
     /// A look is under way.
     pub looking: bool,
+    /// The writer asked for it, at its start or while it was under way: it says what it
+    /// found whatever that is.
+    pub asked_by_hand: bool,
     /// The newer version found, while it is not installed.
     pub found: Option<Found>,
     /// The version the note was shown for in this launch.
@@ -157,30 +162,48 @@ impl UpdateEngine {
         settings: Arc<dyn MachineSettings>,
         opener: Opener,
     ) -> UpdateEngine {
-        // A launch: counted until the question is answered, and the version that runs
-        // kept, so that the next one knows whether it was updated.
-        let mut stored = settings.read();
-        stored.count_launch();
-        let running = running_version().to_string();
-        let updated_from = match stored.last_run_version.as_deref().and_then(Version::parse) {
-            Some(last) if last < running_version() => stored.last_run_version.clone(),
-            _ => None,
-        };
-        stored.last_run_version = Some(running);
-        settings.write(&stored);
         UpdateEngine {
             kind,
             looker,
+            stored: settings.read(),
             settings,
             opener,
-            question_pending: stored.question_due(),
-            stored,
-            updated_from,
+            launched: false,
+            question_pending: false,
+            updated_from: None,
             looking: false,
+            asked_by_hand: false,
             found: None,
             told: None,
             last: None,
         }
+    }
+
+    /// The library is open: this is a launch. It is counted until the question is answered,
+    /// and the version that runs is kept, so that the next launch knows whether the app was
+    /// updated. A run that opens no library (another copy has it, a library that cannot be
+    /// read) shows neither the question nor "Updated to …", and must not use them up.
+    pub fn launched(&mut self) {
+        if std::mem::replace(&mut self.launched, true) {
+            return;
+        }
+        let running = running_version();
+        self.updated_from = self.change(|stored| {
+            stored.count_launch();
+            let last = stored.last_run_version.replace(running.to_string());
+            last.filter(|last| Version::parse(last).is_some_and(|last| last < running))
+        });
+        self.question_pending = self.stored.question_due();
+    }
+
+    /// Changes one thing of what the machine keeps. It is read again first: two running
+    /// copies of the app (each with a library of its own) share it, and the answer given in
+    /// the other one must not be written over by what this one read when it started.
+    fn change<T>(&mut self, change: impl FnOnce(&mut Stored) -> T) -> T {
+        self.stored = self.settings.read();
+        let result = change(&mut self.stored);
+        self.settings.write(&self.stored);
+        result
     }
 
     pub fn looker(&self) -> Arc<dyn Looker> {
@@ -204,17 +227,12 @@ impl UpdateEngine {
     /// The writer's answer, from the question or the settings.
     pub fn set_automatic(&mut self, on: bool) {
         self.question_pending = false;
-        if self.stored.automatic == Some(on) {
-            return;
-        }
-        self.stored.automatic = Some(on);
-        self.settings.write(&self.stored);
+        self.change(|stored| stored.automatic = Some(on));
     }
 
     /// A look that succeeded: kept, so that the schedule counts from it.
     pub fn looked(&mut self, at: SystemTime) {
-        self.stored.set_last_look(at);
-        self.settings.write(&self.stored);
+        self.change(|stored| stored.set_last_look(at));
     }
 
     /// Takes the question of this launch, once.

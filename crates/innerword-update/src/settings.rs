@@ -40,10 +40,11 @@ impl Stored {
         self.automatic == Some(true)
     }
 
-    /// The last look that succeeded, as a time.
+    /// The last look that succeeded, as a time. A number no clock can show (a damaged file
+    /// or user default) is none.
     pub fn last_look_time(&self) -> Option<SystemTime> {
         self.last_look
-            .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds))
+            .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
     }
 
     /// Keeps `time` as the last look that succeeded.

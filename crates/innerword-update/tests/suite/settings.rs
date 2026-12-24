@@ -41,6 +41,16 @@ fn the_last_look_is_kept_in_seconds() {
 }
 
 #[test]
+fn a_kept_time_no_clock_can_show_counts_as_none() {
+    // A damaged file or user default must not stop a launch.
+    let stored = Stored {
+        last_look: Some(u64::MAX),
+        ..Stored::default()
+    };
+    assert_eq!(stored.last_look_time(), None);
+}
+
+#[test]
 fn settings_in_memory_are_what_was_written() {
     let settings = MemorySettings::default();
     assert_eq!(settings.read(), Stored::default());

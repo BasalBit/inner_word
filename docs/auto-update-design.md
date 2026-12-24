@@ -1057,7 +1057,23 @@ way, and why:
   dialog's, so the workspace watches the layer: a question gone without an answer is a
   no.
 - **A look that failed counts for the day too**: the schedule does not look again within
-  it. Only a look that succeeded is kept as the last look (`SULastCheckTime`).
+  it. Only a look that succeeded is kept as the last look (`SULastCheckTime`). A time in
+  the future (the clock was set back since) counts as none, the kept look and the last try
+  each by itself, and two scheduled looks are never less than an hour apart
+  (`schedule::wait_before_look`, `LEAST_BETWEEN`). A wait is made in steps of an hour,
+  because a timer stands still while the Mac sleeps (`schedule::still_to_wait`).
+- **What the feed's reader takes and leaves (9.2).** Copies of a version read our feeds for
+  as long as they are installed, so the reader follows Sparkle where a feed of ours may one
+  day go: an item with a `sparkle:channel` is offered to nobody (a beta channel would need
+  it), one whose `sparkle:maximumSystemVersion` is older than the Mac's is not offered, one
+  with a page and no file is told of (`sparkle:informationalUpdate`), and a file's length
+  that is no number hides nothing, because stage 1 downloads nothing. The test of the
+  published feeds is stricter than the reader (`published.rs`, `faults`): no item left
+  out, a length, a signature, `sparkle:os`, and the file of this version and this build.
+- **A run that opens no library is no launch (4.1, 4.3)**: the window that says another copy
+  has it counts nothing and does not use up "Updated to …" (`UpdateEngine::launched`,
+  called when the workspace opens). What the Mac keeps is read again before one thing of it
+  is changed, so two running copies do not write over each other's answer.
 - **`End::InstallUpdate` is stage 3's.** Stage 1 installs nothing.
 - **Who holds the update key (9.1)** was decided after stage 1 was built: the person who
   releases, who also holds the Developer ID. The first plan split the two between two people.
@@ -1074,8 +1090,8 @@ way, and why:
   holds the length and the signature of the published image. Until the feeds are on
   innerword.io a look by hand says "Could not look for a new version", and a scheduled one
   says nothing.
-- **Checked:** the tests of `innerword-update` (38), `tests/suite/updates.rs` (11) and the
-  whole suite of the app; scripted runs of the debug app against feeds signed with a
+- **Checked:** the tests of `innerword-update` (48, among them a feed signed by Sparkle's
+  own `sign_update` 2.11.1), `tests/suite/updates.rs` (17) and the whole suite of the app; scripted runs of the debug app against feeds signed with a
   throwaway key: a newer version found, the newest, a feed changed after signing
   (refused: "the signature does not match: it was not made with the key for updates."),
   an address on the web (refused), and the menu bar item in AppKit's own menu.

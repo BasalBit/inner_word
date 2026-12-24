@@ -410,6 +410,143 @@ fn scheduled_looks_come_after_a_yes_and_tell_once(cx: &mut TestAppContext) {
     assert_eq!(fake.looks(), 3);
 }
 
+/// Now, `days` later or earlier, as the settings keep a time.
+fn in_days(days: i64) -> u64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs() as i64;
+    (now + days * 24 * 60 * 60) as u64
+}
+
+#[gpui::test]
+fn a_look_kept_from_a_wrong_clock_makes_no_looks_without_end(cx: &mut TestAppContext) {
+    // The last look was made while the clock was a month ahead; it is right again, and
+    // there is no network.
+    let ahead = Stored {
+        last_look: Some(in_days(30)),
+        ..answered(true)
+    };
+    let (fake, _workspace, vcx) = launch(ahead, cx);
+    fake.answer_failure("no network");
+    vcx.executor().advance_clock(Duration::from_secs(301));
+    vcx.run_until_parked();
+    assert_eq!(fake.looks(), 1, "one look after the launch");
+    vcx.executor()
+        .advance_clock(Duration::from_secs(23 * 60 * 60));
+    vcx.run_until_parked();
+    assert_eq!(fake.looks(), 1, "none within the day");
+    vcx.executor()
+        .advance_clock(Duration::from_secs(2 * 60 * 60));
+    vcx.run_until_parked();
+    assert_eq!(fake.looks(), 2);
+}
+
+thread_local! {
+    /// The app and its window, for what a test does in the middle of a look: the fake calls
+    /// from inside the look, on the test's own thread.
+    static DURING: std::cell::RefCell<Option<(TestAppContext, gpui::AnyWindowHandle)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `act` in the window in the middle of the next look.
+fn during_next_look(
+    fake: &FakeUpdates,
+    cx: &mut VisualTestContext,
+    act: fn(&mut gpui::Window, &mut gpui::App),
+) {
+    let window = cx.update(|window, _| window.window_handle());
+    DURING.with(|during| *during.borrow_mut() = Some((cx.cx.clone(), window)));
+    fake.during_next_look(move || {
+        let (mut cx, window) = DURING.with(|during| during.take()).expect("put there");
+        cx.update_window(window, |_, window, cx| act(window, cx))
+            .expect("the window is open");
+    });
+}
+
+#[gpui::test]
+fn a_look_under_way_ends_though_the_switch_goes_off_meanwhile(cx: &mut TestAppContext) {
+    let (fake, workspace, vcx) = launch(answered(true), cx);
+    during_next_look(&fake, vcx, |_, cx| {
+        assert!(updates::engine(cx).unwrap().looking);
+        cx.update_global(|engine: &mut updates::UpdateEngine, _| engine.set_automatic(false));
+    });
+    vcx.executor().advance_clock(Duration::from_secs(301));
+    vcx.run_until_parked();
+    assert_eq!(fake.looks(), 1);
+    assert_eq!(fake.stored().automatic, Some(false));
+    // The look is over, and one by hand is made.
+    assert!(vcx.update(|_, cx| !updates::engine(cx).unwrap().looking));
+    fake.answer_newer("99.0.0", false);
+    vcx.dispatch_action(CheckForUpdates);
+    vcx.run_until_parked();
+    assert_eq!(fake.looks(), 2);
+    assert!(state(&workspace, vcx).ends_with("last=found-99.0.0 found=99.0.0"));
+}
+
+#[gpui::test]
+fn a_look_by_hand_during_a_scheduled_one_gets_its_answer(cx: &mut TestAppContext) {
+    let (fake, workspace, vcx) = launch(answered(true), cx);
+    during_next_look(&fake, vcx, |window, cx| {
+        window.dispatch_action(Box::new(CheckForUpdates), cx)
+    });
+    // A second at a time, so that the note is seen before it goes.
+    let mut waited = 0;
+    while fake.looks() == 0 {
+        assert!(waited < 300, "no look within 300 s of the launch");
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.run_until_parked();
+        waited += 1;
+    }
+    assert_eq!(fake.looks(), 1, "one look for both");
+    let newest = format!("Inner Word {RUNNING} is the newest version.");
+    assert!(
+        toasts(&workspace, vcx).contains(&newest),
+        "{:?}",
+        toasts(&workspace, vcx)
+    );
+}
+
+#[gpui::test]
+fn what_another_running_copy_answered_is_not_written_over(cx: &mut TestAppContext) {
+    let (fake, workspace, vcx) = launch(answered(true), cx);
+    // A second copy, with another library: its writer switched the checks off.
+    fake.store_from_elsewhere(&answered(false));
+    vcx.dispatch_action(CheckForUpdates);
+    vcx.run_until_parked();
+    assert_eq!(fake.looks(), 1);
+    assert_eq!(fake.stored().automatic, Some(false), "the answer stays");
+    assert!(fake.stored().last_look.is_some(), "and the look is kept");
+    assert!(state(&workspace, vcx).contains("automatic=off"));
+    vcx.executor()
+        .advance_clock(Duration::from_secs(48 * 60 * 60));
+    vcx.run_until_parked();
+    assert_eq!(fake.looks(), 1, "no scheduled look after its no");
+}
+
+#[gpui::test]
+fn a_run_that_opens_no_library_is_no_launch(cx: &mut TestAppContext) {
+    init(cx);
+    let before = Stored {
+        launches: 1,
+        last_run_version: Some("0.1.0".to_string()),
+        ..Stored::default()
+    };
+    // The window that says another copy has the library: the engine is there, no workspace.
+    let fake = cx.update(|cx| fake::use_fake(before.clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(fake.stored(), before);
+    // The next one opens the library: it says that the app was updated, and asks.
+    cx.update(|cx| fake::relaunch(&fake, cx));
+    let library = library(cx);
+    let (workspace, vcx) = open_workspace(&library, cx);
+    vcx.run_until_parked();
+    assert_eq!(fake.stored().launches, 2);
+    assert_eq!(fake.stored().last_run_version.as_deref(), Some(RUNNING));
+    assert!(toasts(&workspace, vcx).contains(&format!("Updated to Inner Word {RUNNING}.")));
+    assert!(workspace.read_with(vcx, |w, _| w.update_question_open()));
+}
+
 #[gpui::test]
 fn settings_have_a_section_of_updates(cx: &mut TestAppContext) {
     let (fake, workspace, vcx) = launch(answered(false), cx);
@@ -526,12 +663,11 @@ fn the_first_launch_of_a_newer_version_says_so_once(cx: &mut TestAppContext) {
             )
         });
         vcx.update(|_, cx| {
-            assert!(
-                cx.update_global(|engine: &mut updates::UpdateEngine, _| engine.take_updated_from())
-                    .is_none(),
-                "{last}"
-            )
+            cx.update_global(|engine: &mut updates::UpdateEngine, _| {
+                engine.launched();
+                assert!(engine.take_updated_from().is_none(), "{last}");
+            })
         });
-        let _ = fake;
+        assert_eq!(fake.stored().last_run_version.as_deref(), Some(RUNNING));
     }
 }

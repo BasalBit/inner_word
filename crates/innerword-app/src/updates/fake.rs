@@ -15,9 +15,17 @@ use super::{EngineKind, Looker, Opener, UpdateEngine};
 pub struct FakeUpdates {
     answer: Mutex<Result<Outcome, LookError>>,
     looks: Mutex<usize>,
+    /// Run once inside the next look, before it answers.
+    during: Mutex<Option<DuringLook>>,
     opened: Arc<Mutex<Vec<String>>>,
     settings: Arc<MemorySettings>,
 }
+
+type DuringLook = Box<dyn FnOnce() + Send>;
+
+/// More looks than any test makes: a schedule that never waits ends the test here, not
+/// never.
+const TOO_MANY_LOOKS: usize = 200;
 
 impl FakeUpdates {
     /// The next looks find this version.
@@ -49,6 +57,11 @@ impl FakeUpdates {
         *self.looks.lock().expect("not poisoned")
     }
 
+    /// Runs `act` in the middle of the next look: what happens while curl is out.
+    pub fn during_next_look(&self, act: impl FnOnce() + Send + 'static) {
+        *self.during.lock().expect("not poisoned") = Some(Box::new(act));
+    }
+
     /// Every page the engine was asked to open.
     pub fn opened(&self) -> Vec<String> {
         self.opened.lock().expect("not poisoned").clone()
@@ -58,11 +71,25 @@ impl FakeUpdates {
     pub fn stored(&self) -> Stored {
         self.settings.read()
     }
+
+    /// Another running copy of the app writes the "Mac's" settings.
+    pub fn store_from_elsewhere(&self, stored: &Stored) {
+        self.settings.write(stored);
+    }
 }
 
 impl Looker for FakeUpdates {
     fn look(&self) -> Result<Outcome, LookError> {
-        *self.looks.lock().expect("not poisoned") += 1;
+        let looks = {
+            let mut looks = self.looks.lock().expect("not poisoned");
+            *looks += 1;
+            *looks
+        };
+        assert!(looks < TOO_MANY_LOOKS, "looks that never wait");
+        let act = self.during.lock().expect("not poisoned").take();
+        if let Some(act) = act {
+            act();
+        }
         self.answer.lock().expect("not poisoned").clone()
     }
 }
@@ -74,6 +101,7 @@ pub fn use_fake(stored: Stored, cx: &mut App) -> Arc<FakeUpdates> {
     let fake = Arc::new(FakeUpdates {
         answer: Mutex::new(Ok(Outcome::Newest)),
         looks: Mutex::new(0),
+        during: Mutex::new(None),
         opened: Arc::new(Mutex::new(Vec::new())),
         settings: Arc::new(MemorySettings::new(stored)),
     });

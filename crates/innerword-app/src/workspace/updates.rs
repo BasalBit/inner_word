@@ -54,8 +54,10 @@ impl Workspace {
             this.sync_update_schedule(cx);
             cx.notify();
         }));
-        let updated_from =
-            cx.update_global(|engine: &mut UpdateEngine, _| engine.take_updated_from());
+        let updated_from = cx.update_global(|engine: &mut UpdateEngine, _| {
+            engine.launched();
+            engine.take_updated_from()
+        });
         if updated_from.is_some() {
             let version = updates::running_version();
             let page = updates::release_page(&version);
@@ -134,34 +136,43 @@ impl Workspace {
             .duration_since(UNIX_EPOCH)
             .map(|since| u64::from(since.subsec_nanos()))
             .unwrap_or_default();
-        let mut after_launch = schedule::launch_delay(seed);
+        let mut at_least = schedule::launch_delay(seed);
         self.updates.schedule = Some(cx.spawn(async move |this, cx| {
-            let mut attempted: Option<SystemTime> = None;
+            // A look that failed counts for the day too: no look again within it.
+            let mut last_try: Option<SystemTime> = None;
             loop {
-                let last = cx
-                    .update(|cx| {
-                        updates::engine(cx).and_then(|engine| engine.stored().last_look_time())
-                    })
-                    .ok()
-                    .flatten();
-                // A look that failed counts for the day too: no look again within it.
-                let last = last.max(attempted);
-                let wait = schedule::wait_before_look(last, SystemTime::now(), after_launch);
-                cx.background_executor().timer(wait).await;
-                after_launch = Duration::ZERO;
-                attempted = Some(SystemTime::now());
+                let wait = |at_least| {
+                    let last_look = cx
+                        .update(|cx| {
+                            updates::engine(cx).and_then(|engine| engine.stored().last_look_time())
+                        })
+                        .ok()
+                        .flatten();
+                    schedule::wait_before_look(last_look, last_try, SystemTime::now(), at_least)
+                };
+                let mut left = wait(at_least);
+                while !left.is_zero() {
+                    let step = left.min(schedule::STEP);
+                    cx.background_executor().timer(step).await;
+                    left = schedule::still_to_wait(left, step, wait(Duration::ZERO));
+                }
+                at_least = schedule::LEAST_BETWEEN;
+                last_try = Some(SystemTime::now());
                 let Ok(look) = this.update(cx, |this, cx| this.look_for_updates(false, cx)) else {
                     return;
                 };
+                // Not awaited here: this task ends when the checks are switched off, and a
+                // look dropped half way would be "under way" until the app is quit.
                 if let Some(look) = look {
-                    look.await;
+                    look.detach();
                 }
             }
         }));
     }
 
     /// A look, on a background thread. By hand it says what it found whatever that is;
-    /// scheduled it says only a version found. `None` while a look is under way.
+    /// scheduled it says only a version found. `None` while a look is under way, which then
+    /// says what it found as one by hand does.
     pub(crate) fn look_for_updates(
         &mut self,
         by_hand: bool,
@@ -170,27 +181,27 @@ impl Workspace {
         let engine = updates::engine(cx)?;
         if engine.looking {
             if by_hand {
+                cx.update_global(|engine: &mut UpdateEngine, _| engine.asked_by_hand = true);
                 self.show_toast(Toast::new("Inner Word is looking for a new version."), cx);
             }
             return None;
         }
         let looker = engine.looker();
-        cx.update_global(|engine: &mut UpdateEngine, _| engine.looking = true);
+        cx.update_global(|engine: &mut UpdateEngine, _| {
+            engine.looking = true;
+            engine.asked_by_hand = by_hand;
+        });
         let answer = cx.background_executor().spawn(async move { looker.look() });
         Some(cx.spawn(async move |this, cx| {
             let result = answer.await;
-            this.update(cx, |this, cx| this.took_a_look(result, by_hand, cx))
+            this.update(cx, |this, cx| this.took_a_look(result, cx))
                 .ok();
         }))
     }
 
-    fn took_a_look(
-        &mut self,
-        result: Result<Outcome, LookError>,
-        by_hand: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn took_a_look(&mut self, result: Result<Outcome, LookError>, cx: &mut Context<Self>) {
         let now = SystemTime::now();
+        let by_hand = updates::engine(cx).is_some_and(|engine| engine.asked_by_hand);
         let last = match &result {
             Ok(Outcome::Newest) => LastResult::Newest,
             Ok(Outcome::Newer(found)) => LastResult::Found(found.version.clone()),

@@ -159,7 +159,8 @@ impl Fetcher for Curl {
     }
 }
 
-/// curl's own sentence, without "curl: (6) ".
+/// What went wrong, in words where it is known, else curl's own sentence without
+/// "curl: (6) ".
 fn curl_reason(code: i32, stderr: &str, limit: Duration) -> String {
     let last = stderr
         .lines()
@@ -172,6 +173,13 @@ fn curl_reason(code: i32, stderr: &str, limit: Duration) -> String {
         _ => last.to_string(),
     };
     match code {
+        22 => match sentence.split("error: ").nth(1).map(str::trim) {
+            Some(status) if status.starts_with("404") || status.starts_with("410") => {
+                format!("the server has no list of versions ({status})")
+            }
+            Some(status) => format!("the server answered with an error ({status})"),
+            None => "the server answered with an error".to_string(),
+        },
         6 => "no network: the address could not be resolved".to_string(),
         7 => format!("no connection: {sentence}"),
         28 => format!("it took longer than {} s", limit.as_secs().max(1)),

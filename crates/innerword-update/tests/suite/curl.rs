@@ -41,8 +41,16 @@ fn an_error_of_the_server_says_so() {
     let served = serve("404 Not Found", b"Not found".to_vec(), Duration::ZERO);
     let address = format!("http://127.0.0.1:{}/feed.xml", served.port);
     let error = local().fetch(&address).unwrap_err();
-    assert!(error.reason.contains("404"), "{}", error.reason);
+    assert_eq!(error.reason, "the server has no list of versions (404)");
     assert_eq!(error.address, address);
+}
+
+#[test]
+fn another_error_of_the_server_is_named_by_its_number() {
+    let served = serve("503 Service Unavailable", Vec::new(), Duration::ZERO);
+    let address = format!("http://127.0.0.1:{}/feed.xml", served.port);
+    let error = local().fetch(&address).unwrap_err();
+    assert_eq!(error.reason, "the server answered with an error (503)");
 }
 
 #[test]

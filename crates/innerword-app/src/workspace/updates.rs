@@ -15,7 +15,8 @@ use gpui::{
 };
 use innerword_ui::toast::ToastId;
 use innerword_ui::{
-    ActiveTheme, ConfirmDialog, ConfirmDialogEvent, ContextMenu, ContextMenuItem, Toast, Tooltip,
+    ActiveTheme, ConfirmDialog, ConfirmDialogEvent, ContextMenu, ContextMenuItem, DismissedByUser,
+    Toast, Tooltip,
 };
 use innerword_update::{LookError, Outcome, schedule};
 
@@ -35,8 +36,9 @@ pub const UPDATE_ITEM_SELECTOR: &str = "status-update";
 pub(crate) struct UpdatesState {
     /// The scheduled looks, while they are on.
     schedule: Option<Task<()>>,
-    /// The question's dialog, while it is open: its id, the answer and the layer watched.
-    question: Option<(gpui::EntityId, [Subscription; 2])>,
+    /// The question's dialog, while it is open: its id, and what its answer, a click outside
+    /// and its going are heard by.
+    question: Option<(gpui::EntityId, [Subscription; 3])>,
     /// The note of the version found, while it is up.
     note: Option<ToastId>,
     /// The engine's changes: the schedule follows, the status bar is drawn again.
@@ -78,8 +80,9 @@ impl Workspace {
     }
 
     /// The question (4.1): `enter` or Check Automatically is yes; `escape`, Don't Check
-    /// or a click outside is no. Both are kept. Over another dialog it is not asked: the
-    /// next launch asks again.
+    /// or a click outside is no. Both are kept. Over another dialog it is not asked, and
+    /// one that went without an answer (a key of the window opened something else, the app
+    /// was quit) has none: the next launch asks again.
     fn ask_about_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal_layer.read(cx).has_modal() {
             return;
@@ -94,26 +97,27 @@ impl Workspace {
             cx.update_global(|engine: &mut UpdateEngine, _| engine.set_automatic(yes));
         });
         // A click outside closes the dialog through the modal layer, without an event of
-        // the dialog's: the layer is watched, and a question gone without an answer is a
-        // no.
-        let closed = cx.observe(&self.modal_layer, |this, layer, cx| {
-            let Some((dialog, _)) = &this.updates.question else {
-                return;
-            };
-            let dialog = *dialog;
+        // the dialog's.
+        let id = dialog.entity_id();
+        let dismissed = cx.subscribe(
+            &self.modal_layer,
+            move |_, _, event: &DismissedByUser, cx| {
+                if event.0 == id {
+                    cx.update_global(|engine: &mut UpdateEngine, _| engine.set_automatic(false));
+                }
+            },
+        );
+        let closed = cx.observe(&self.modal_layer, move |this, layer, cx| {
             let shown = layer
                 .read(cx)
                 .active::<ConfirmDialog>()
-                .is_some_and(|active| active.entity_id() == dialog);
-            if shown {
-                return;
-            }
-            this.updates.question = None;
-            if updates::engine(cx).is_some_and(|engine| !engine.answered()) {
-                cx.update_global(|engine: &mut UpdateEngine, _| engine.set_automatic(false));
+                .is_some_and(|active| active.entity_id() == id);
+            let ours = this.updates.question.as_ref();
+            if !shown && ours.is_some_and(|(question, _)| *question == id) {
+                this.updates.question = None;
             }
         });
-        self.updates.question = Some((dialog.entity_id(), [answered, closed]));
+        self.updates.question = Some((id, [answered, dismissed, closed]));
         ConfirmDialog::show(dialog, &self.modal_layer, window, cx);
     }
 

@@ -200,6 +200,58 @@ fn escape_is_no_and_so_is_a_click_outside(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_question_gone_without_an_answer_is_no_answer(cx: &mut TestAppContext) {
+    let second = Stored {
+        launches: 1,
+        ..Stored::default()
+    };
+    let (_, workspace, vcx) = launch(answered(false), cx);
+    // Keys of the window take the dialog away: the palette's, the list of documents, a new
+    // document, the settings, the text. None of them says yes or no.
+    for keys in ["cmd-shift-p", "cmd-p", "cmd-n", "cmd-,", "cmd-1"] {
+        let fake = vcx.update(|_, cx| fake::use_fake(second.clone(), cx));
+        workspace.update_in(vcx, |workspace, window, cx| {
+            workspace.start_updates(window, cx)
+        });
+        vcx.run_until_parked();
+        assert!(
+            workspace.read_with(vcx, |w, _| w.update_question_open()),
+            "{keys}"
+        );
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        assert!(
+            !workspace.read_with(vcx, |w, _| w.update_question_open()),
+            "{keys} leaves the question"
+        );
+        assert_eq!(fake.stored().automatic, None, "{keys}");
+        while workspace.read_with(vcx, |w, cx| w.modal_layer().read(cx).has_modal()) {
+            vcx.simulate_keystrokes("escape");
+            vcx.run_until_parked();
+        }
+        assert_eq!(
+            fake.stored().automatic,
+            None,
+            "{keys}: escape closed another dialog"
+        );
+
+        // The next launch asks again.
+        vcx.update(|_, cx| fake::relaunch(&fake, cx));
+        workspace.update_in(vcx, |workspace, window, cx| {
+            workspace.start_updates(window, cx)
+        });
+        vcx.run_until_parked();
+        assert!(
+            workspace.read_with(vcx, |w, _| w.update_question_open()),
+            "{keys}"
+        );
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        assert_eq!(fake.stored().automatic, Some(false), "{keys}");
+    }
+}
+
+#[gpui::test]
 fn the_question_waits_behind_another_dialog(cx: &mut TestAppContext) {
     init(cx);
     let library = library(cx);

@@ -13,8 +13,8 @@ Inner Word can tell you when a newer version is out, and two faults are fixed.
 
 ### Added
 
-- A check for new versions. At its second launch Inner Word asks once whether it may look
-  once a day. It looks for nothing before you say yes, and Settings > Updates has a switch
+- A check for new versions. At its second launch Inner Word asks whether it may look once
+  a day. It looks for nothing before you say yes, and Settings > Updates has a switch
   to change the answer. "Check for Updates…" in the Inner Word menu, "Check for updates" in
   the palette and "Check now" in the settings look at once, whatever you answered.
 - When a newer version is out, a note says so and the status bar shows it ("0.14.0

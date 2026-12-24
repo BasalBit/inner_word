@@ -33,14 +33,16 @@
 //!
 //! `escape` inside the layer dismisses the modal unless the modal handles
 //! `escape` itself (binding `modal::Dismiss` in the `"ModalLayer"` context). A
-//! click on the backdrop dismisses too.
+//! click on the backdrop dismisses too. Both are the user's own way out of whatever is
+//! open, and the layer says so with [`DismissedByUser`]; a modal that is closed because
+//! something else took the keyboard or its place says nothing.
 
 use std::{any::TypeId, cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyView, Bounds, Context, DismissEvent, Entity, EntityId, Focusable, KeyBinding, ManagedView,
-    MouseButton, Pixels, Subscription, WeakFocusHandle, Window, actions, div, prelude::*, px,
-    relative,
+    AnyView, Bounds, Context, DismissEvent, Entity, EntityId, EventEmitter, Focusable, KeyBinding,
+    ManagedView, MouseButton, Pixels, Subscription, WeakFocusHandle, Window, actions, div,
+    prelude::*, px, relative,
 };
 
 use crate::theme::ActiveTheme;
@@ -85,6 +87,13 @@ pub struct ModalLayer {
     /// Where the modal was drawn in the last frame, with the modal it was.
     drawn: Rc<Cell<Option<(EntityId, Bounds<Pixels>)>>>,
 }
+
+/// The user closed the modal by a click outside it or by the layer's own `escape`: emitted
+/// just before it goes, with the modal's id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DismissedByUser(pub EntityId);
+
+impl EventEmitter<DismissedByUser> for ModalLayer {}
 
 impl ModalLayer {
     pub fn new() -> Self {
@@ -190,6 +199,13 @@ impl ModalLayer {
     }
 
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismissed_by_user(window, cx);
+    }
+
+    fn dismissed_by_user(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(active) = &self.active {
+            cx.emit(DismissedByUser(active.view.entity_id()));
+        }
         self.dismiss(window, cx);
     }
 }
@@ -217,7 +233,7 @@ impl Render for ModalLayer {
             .bg(backdrop)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+                cx.listener(|this, _, window, cx| this.dismissed_by_user(window, cx)),
             )
             .flex()
             .flex_col()

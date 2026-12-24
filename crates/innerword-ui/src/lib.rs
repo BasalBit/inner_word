@@ -62,7 +62,7 @@ pub use context_menu::{ContextMenu, ContextMenuItem, ContextMenuLayer, MenuAncho
 pub use icon::{Icon, IconName};
 pub use key_hint::{KeyHint, KeyLabel};
 pub use label::{Divider, HighlightedLabel, SectionLabel};
-pub use modal::{ModalLayer, ModalPlacement};
+pub use modal::{DismissedByUser, ModalLayer, ModalPlacement};
 pub use picker::{Picker, PickerDelegate, PickerEntry, PickerItem};
 pub use segmented::SegmentedControl;
 pub use text_field::{FieldAppearance, TextField, TextFieldEvent};

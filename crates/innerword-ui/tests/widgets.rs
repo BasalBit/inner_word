@@ -9,8 +9,8 @@ use gpui::{
     VisualTestContext, Window, actions, div, point, prelude::*, px,
 };
 use innerword_ui::{
-    ConfirmDialog, ConfirmDialogEvent, KeyHint, ModalLayer, Picker, PickerDelegate, PickerEntry,
-    PickerItem, TextField, TextFieldEvent, Toast, ToastLayer,
+    ConfirmDialog, ConfirmDialogEvent, DismissedByUser, KeyHint, ModalLayer, Picker,
+    PickerDelegate, PickerEntry, PickerItem, TextField, TextFieldEvent, Toast, ToastLayer,
     fuzzy::{StringMatch, match_strings},
     theme::{self, ThemeMode},
 };
@@ -947,6 +947,52 @@ fn modal_layer_escape_fallback_for_any_view(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     layer.read_with(cx, |layer, _| assert!(!layer.has_modal()));
     assert!(editor_focused(&root, cx));
+}
+
+/// A click outside and the layer's own `escape` are the user's; a modal closed or replaced
+/// by the program is not, and the layer tells the two apart.
+#[gpui::test]
+fn the_modal_layer_says_when_the_user_closed_what_is_open(cx: &mut TestAppContext) {
+    let (root, cx) = root_window(cx);
+    let layer = root.read_with(cx, |root, _| root.layer.clone());
+    let said: Rc<RefCell<Vec<gpui::EntityId>>> = Rc::default();
+    let events = said.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&layer, move |_, event: &DismissedByUser, _| {
+            events.borrow_mut().push(event.0)
+        })
+        .detach()
+    });
+    let show = |cx: &mut VisualTestContext| {
+        let id = cx.update(|window, cx| {
+            let dialog = cx.new(|cx| ConfirmDialog::new("Restore?", "It is kept.", cx));
+            let id = dialog.entity_id();
+            ConfirmDialog::show(dialog, &layer, window, cx);
+            id
+        });
+        cx.run_until_parked();
+        id
+    };
+
+    let first = show(cx);
+    let second = show(cx);
+    assert!(said.borrow().is_empty(), "replaced, not closed by the user");
+    cx.simulate_click(point(px(4.), px(4.)), Modifiers::default());
+    layer.read_with(cx, |layer, _| assert!(!layer.has_modal()));
+    assert_eq!(*said.borrow(), [second]);
+    assert_ne!(first, second);
+
+    // The program closes it.
+    show(cx);
+    cx.update(|window, cx| layer.update(cx, |layer, cx| layer.dismiss(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(said.borrow().len(), 1);
+
+    // The layer's own way out.
+    let third = show(cx);
+    cx.dispatch_action(innerword_ui::modal::Dismiss);
+    layer.read_with(cx, |layer, _| assert!(!layer.has_modal()));
+    assert_eq!(*said.borrow(), [second, third]);
 }
 
 #[gpui::test]

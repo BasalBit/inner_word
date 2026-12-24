@@ -327,7 +327,8 @@ say so."
 - `escape`, **Don't Check** or a click outside means no.
 
 Both are answers. They are kept and the question never comes again; Settings > Updates
-changes the answer.
+changes the answer. A dialog that goes any other way (a key of the window opens something
+else, the app is quit) has no answer, and the next launch asks again.
 
 **Sparkle's own prompt is off.** `updaterShouldPromptForPermissionToCheckForUpdates:`
 answers NO. The answer goes to Sparkle as `automaticallyChecksForUpdates`, which Sparkle
@@ -1052,10 +1053,11 @@ way, and why:
   (`updates::use_local_feed`), for scripted runs. Without them a debug build has no
   updater. An `https` address in a debug build is refused by the fetch ("only a file:
   address or http://127.0.0.1 is looked at in this run.").
-- **The question over another dialog is not asked (4.1)**: the next launch asks again. A
-  click outside closes the dialog through the modal layer without an event of the
-  dialog's, so the workspace watches the layer: a question gone without an answer is a
-  no.
+- **The question over another dialog is not asked (4.1)**: the next launch asks again. So
+  it does when the dialog went without an answer. A click outside closes it through the
+  modal layer without an event of the dialog's, so the layer says when it was the writer
+  who closed what is open (`innerword_ui::DismissedByUser`). Until the review of 0.13.1
+  every closing was a no for good, also `cmd-p` or `cmd-n` pressed while it was up.
 - **A look that failed counts for the day too**: the schedule does not look again within
   it. Only a look that succeeded is kept as the last look (`SULastCheckTime`). A time in
   the future (the clock was set back since) counts as none, the kept look and the last try

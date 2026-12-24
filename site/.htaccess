@@ -18,7 +18,8 @@ Options -Indexes
 </IfModule>
 
 # Caching. Pictures change rarely; styles.css and script.js have no hash in their
-# names, so they are asked again after an hour; the page itself every time.
+# names, so they are asked again after an hour; the page itself every time, and so
+# are the feeds of versions (updates/*.xml): an old copy would hide a new version.
 <IfModule mod_expires.c>
   ExpiresActive On
   ExpiresByType image/webp "access plus 7 days"
@@ -33,7 +34,7 @@ Options -Indexes
   <FilesMatch "\.(css|js)$">
     Header set Cache-Control "public, max-age=3600, must-revalidate"
   </FilesMatch>
-  <FilesMatch "\.html$">
+  <FilesMatch "\.(html|xml)$">
     Header set Cache-Control "no-cache"
   </FilesMatch>
 

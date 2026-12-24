@@ -119,6 +119,13 @@ release:
    404, so check both after publishing.
 3. If the release changes what the page says (requirements, features, the first-launch
    steps in `packaging/Read Me First.txt`), change the text too.
+4. Last, and only once the release is published: the two feeds that tell installed copies of
+   the version, `updates/macos-universal.xml` and `updates/macos-arm64.xml`
+   (`docs/auto-update-design.md`, 9.2). They hold the length and the signature of the
+   published disk images and are signed at their end by whoever has the update key, so
+   nothing in them may change afterwards, not even a line end, and an image they name is
+   never replaced. Before the commit, `CARGO_TARGET_DIR=target-pure cargo test -p
+   innerword-update published` checks them against the key in `packaging/Info.plist`.
 
 With JavaScript, a click on a download button also scrolls to the first-launch steps
 (`#install`). On a phone or a tablet

@@ -737,11 +737,14 @@ executables (a certificate or a signing service).
 
 1. **Made once, by the person who releases, on their own Mac.** Sparkle's `generate_keys` (from
    the pinned archive's `bin/`) makes an Ed25519 key pair and keeps the private key in
-   the login keychain.
+   the login keychain. Inner Word's was made under the account name `innerword`
+   (`generate_keys --account innerword`), so **every command that uses it is given
+   `--account innerword`**: without it Sparkle's tools look for the account `ed25519`, which
+   is another key or none.
 2. **The public key.** `generate_keys` prints it. It goes into `packaging/Info.plist` as
    `SUPublicEDKey`, and later into the Linux and Windows builds.
-3. **The backup.** `generate_keys -x <file>` exports the private key. Keep it offline and
-   encrypted, apart from the Mac.
+3. **The backup.** `generate_keys --account innerword -x <file>` exports the private key.
+   Keep it offline and encrypted, apart from the Mac.
 
 **Who holds it** (decided on 2026-12-23): the person who releases, who also holds the
 Developer ID and notarises. The first plan gave the two to two people, so that neither
@@ -799,7 +802,7 @@ Developer ID nor the notary profile.
    `SHA256SUMS`, with `stapler validate`, and with `spctl` (notarised, and from team
    `679U5BD77D`). So a feed signs exactly what writers download, and only an image that
    the Developer ID signed.
-2. **Sign each image** with `sign_update` (the key from the keychain), which gives
+2. **Sign each image** with `sign_update --account innerword` (9.1), which gives
    `edSignature` and `length`.
 3. **Write the feeds.** It adds the item at the top of each feed, keeps the last five
    items, and signs each feed.

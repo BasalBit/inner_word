@@ -484,10 +484,15 @@ impl Piece {
         self.push(&other.text, &other.runs);
     }
 
+    /// Appends `text` with its `runs`. Both sides are normalized (a piece's runs are always),
+    /// so only the junction can merge: the result is what `runs::normalize` of the whole
+    /// would give, without walking the runs already there (a row of many extra cells joined
+    /// one by one walked them for every cell).
     fn push(&mut self, text: &str, runs: &[Run]) {
         self.text.push_str(text);
-        self.runs.extend(runs.iter().cloned());
-        runs::normalize(&mut self.runs);
+        for r in runs {
+            runs::append(&mut self.runs, r.len, &r.attrs);
+        }
     }
 
     /// Inserts `other` at byte `offset` (clamped to a character boundary),
@@ -832,13 +837,15 @@ impl Block {
     /// The cells of a table as pieces, row by row.
     fn pieces(&self) -> Vec<Vec<Piece>> {
         let mut grid: Vec<Vec<Piece>> = Vec::new();
+        // (The cells come in order: the runs are walked once, `runs::Slicer`.)
+        let mut slicer = runs::Slicer::new(&self.runs);
         for (cell, range) in self.cells() {
             if cell.column == 0 {
                 grid.push(Vec::new());
             }
             grid.last_mut().expect("a row").push(Piece {
                 text: self.text[range.clone()].to_string(),
-                runs: runs::slice(&self.runs, range),
+                runs: slicer.slice(range),
             });
         }
         grid

@@ -971,3 +971,139 @@ fn the_shape_changes_keep_every_invariant_and_every_cells_text() {
     assert!(!pt.header(), "the header row is not among them");
     part.check().unwrap();
 }
+
+/// A table of `rows` rows and `columns` columns, a bold word and a plain one in every cell.
+fn a_bold_word_in_every_cell(rows: usize, columns: usize) -> Block {
+    let bold = InlineAttrs::default().with(crate::InlineStyle::Bold);
+    let cells: Vec<Vec<Block>> = (0..rows)
+        .map(|r| {
+            (0..columns)
+                .map(|c| {
+                    Block::new(BlockKind::Paragraph)
+                        .with_span("Row", bold.clone())
+                        .with_span(&format!(" {r}.{c}"), InlineAttrs::default())
+                })
+                .collect()
+        })
+        .collect();
+    let table = Block::table_with_cells(Table::new(columns, false), cells);
+    assert_eq!(table.runs().len(), 2 * rows * columns);
+    table
+}
+
+/// A table of many cells with formatting in every cell is read and written in time linear in
+/// its cells and runs. Cutting it into cells walked the runs from the start for every cell,
+/// at every load (`repair_table`) and every JSON save (`cell_runs_of`): 50,000 cells of
+/// 100,000 runs were saved in 13.2 s and loaded in 13.5 s in a debug build, 0.1 s and 0.3 s
+/// since they are walked once.
+#[test]
+fn a_table_of_many_cells_with_marks_loads_and_saves_in_linear_time() {
+    let table = a_bold_word_in_every_cell(2_500, 20);
+    let d = Document::from_blocks(vec![Block::paragraph("before"), table]);
+    let t = std::time::Instant::now();
+    let json = d.to_json();
+    let saved = t.elapsed();
+    let t = std::time::Instant::now();
+    let back = Document::from_json(&json).expect("loads");
+    let loaded = t.elapsed();
+    eprintln!("saved in {saved:?}, loaded in {loaded:?}");
+    assert_eq!(back.blocks()[1].text(), d.blocks()[1].text());
+    assert_eq!(back.blocks()[1].runs(), d.blocks()[1].runs());
+    assert!(
+        saved < std::time::Duration::from_secs(5) && loaded < std::time::Duration::from_secs(5),
+        "saved in {saved:?}, loaded in {loaded:?}"
+    );
+}
+
+/// A row of many more cells than its table has columns, each with a mark, is joined into its
+/// last cell in linear time (each join normalized every run already there).
+#[test]
+fn many_extra_cells_with_marks_are_joined_in_linear_time() {
+    let bold = InlineAttrs::default().with(crate::InlineStyle::Bold);
+    let n = 30_000;
+    let row: Vec<Block> = (0..n)
+        .map(|_| Block::new(BlockKind::Paragraph).with_span("x", bold.clone()))
+        .collect();
+    let t = std::time::Instant::now();
+    let b = Block::table_with_cells(Table::new(2, false), vec![row]);
+    let took = t.elapsed();
+    eprintln!("joined in {took:?}");
+    // The second cell holds every extra cell, a plain space between two.
+    let run = |attrs: &InlineAttrs| crate::Run {
+        len: 1,
+        attrs: attrs.clone(),
+    };
+    let plain = InlineAttrs::default();
+    let mut text = format!("x{CELL_END}x");
+    let mut runs = vec![run(&bold), run(&plain), run(&bold)];
+    for _ in 2..n {
+        text.push_str(" x");
+        runs.push(run(&plain));
+        runs.push(run(&bold));
+    }
+    assert_eq!(b.text(), text);
+    assert_eq!(b.runs(), runs);
+    b.check().expect("a whole table");
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "joined in {took:?}"
+    );
+}
+
+/// A block built span by span (an answer with formatting, a cell an agent rewrites) takes
+/// time linear in its spans: each one normalized every run already there.
+#[test]
+fn a_block_of_many_spans_is_built_in_linear_time() {
+    let bold = InlineAttrs::default().with(crate::InlineStyle::Bold);
+    let n = 30_000;
+    let t = std::time::Instant::now();
+    let mut b = Block::new(BlockKind::Paragraph);
+    for i in 0..n {
+        let attrs = if i % 2 == 0 {
+            &bold
+        } else {
+            &InlineAttrs::default()
+        };
+        b = b.with_span("x", attrs.clone());
+    }
+    let took = t.elapsed();
+    eprintln!("built in {took:?}");
+    assert_eq!(b.runs().len(), n);
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "built in {took:?}"
+    );
+}
+
+/// What the load and the JSON save of the largest table the app makes cost, a bold word in
+/// every cell: `cargo test --release -p innerword-core -- --ignored --nocapture
+/// the_load_and_the_save_of_a_large_table`.
+#[test]
+#[ignore = "a measurement, for a release build"]
+fn the_load_and_the_save_of_a_large_table() {
+    for (rows, columns) in [(250, 20), (500, 20), (1_000, 20)] {
+        let table = a_bold_word_in_every_cell(rows, columns);
+        let d = Document::from_blocks(vec![Block::paragraph("before"), table]);
+        let json = d.to_json();
+        let median = |f: &dyn Fn()| {
+            let mut times: Vec<_> = (0..7)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .collect();
+            times.sort();
+            times[3]
+        };
+        let saved = median(&|| assert_eq!(d.to_json().len(), json.len()));
+        let loaded = median(&|| {
+            Document::from_json(&json).expect("loads");
+        });
+        eprintln!(
+            "{rows} x {columns}, {} runs, {} bytes: saved in {saved:.1?}, loaded in {loaded:.1?}",
+            d.blocks()[1].runs().len(),
+            json.len()
+        );
+    }
+}

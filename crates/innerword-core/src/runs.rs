@@ -87,6 +87,21 @@ pub(crate) fn insert(runs: &mut Vec<Run>, offset: usize, len: usize, attrs: &Inl
     normalize(runs);
 }
 
+/// Appends `len` bytes with `attrs` after the last run: what [`insert`] at the end of
+/// normalized runs leaves, without walking them.
+pub(crate) fn append(runs: &mut Vec<Run>, len: usize, attrs: &InlineAttrs) {
+    if len == 0 {
+        return;
+    }
+    match runs.last_mut() {
+        Some(last) if last.attrs == *attrs => last.len += len,
+        _ => runs.push(Run {
+            len,
+            attrs: attrs.clone(),
+        }),
+    }
+}
+
 /// Inserts a sequence of runs at `offset`.
 pub(crate) fn insert_runs(runs: &mut Vec<Run>, offset: usize, new: &[Run]) {
     if new.is_empty() {
@@ -128,6 +143,57 @@ pub(crate) fn slice(runs: &[Run], range: Range<usize>) -> Vec<Run> {
         }
     }
     out
+}
+
+/// [`slice`] for ranges asked in order (each starting at or after the start of the one
+/// before, as a table's cells come): the runs are walked once in all, not once per range. A
+/// large table with formatting in its cells was cut in time of its cells times its runs.
+pub(crate) struct Slicer<'a> {
+    runs: &'a [Run],
+    /// The first run that does not end before the last range asked, and where it starts.
+    at: usize,
+    pos: usize,
+}
+
+impl<'a> Slicer<'a> {
+    pub(crate) fn new(runs: &'a [Run]) -> Slicer<'a> {
+        Slicer {
+            runs,
+            at: 0,
+            pos: 0,
+        }
+    }
+
+    /// What `slice(runs, range)` gives.
+    pub(crate) fn slice(&mut self, range: Range<usize>) -> Vec<Run> {
+        // (The runs that end at or before the range's start give nothing to it or to any
+        // range after it.)
+        while let Some(r) = self.runs.get(self.at) {
+            if self.pos + r.len > range.start {
+                break;
+            }
+            self.pos += r.len;
+            self.at += 1;
+        }
+        let mut out = Vec::new();
+        let mut pos = self.pos;
+        for r in &self.runs[self.at.min(self.runs.len())..] {
+            let end = pos + r.len;
+            let s = pos.max(range.start);
+            let e = end.min(range.end);
+            if s < e {
+                out.push(Run {
+                    len: e - s,
+                    attrs: r.attrs.clone(),
+                });
+            }
+            pos = end;
+            if pos >= range.end {
+                break;
+            }
+        }
+        out
+    }
 }
 
 /// Applies `f` to the attributes of every byte in `range`.
@@ -223,6 +289,64 @@ mod tests {
         assert_eq!(runs, vec![plain(4)]);
         remove(&mut runs, 0..4);
         assert!(runs.is_empty());
+    }
+
+    #[test]
+    fn the_slicer_is_slice() {
+        // Runs of lengths 0 to 3 with three attributes, and ranges in order (empty ones,
+        // ones that start where the one before started, ones past the end).
+        let a = InlineAttrs::default();
+        let b = InlineAttrs::default().with(crate::InlineStyle::Bold);
+        let c = InlineAttrs::default().with(crate::InlineStyle::Italic);
+        let mut seed = 7u64;
+        let mut next = |m: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % m
+        };
+        for _ in 0..500 {
+            let runs: Vec<Run> = (0..next(12))
+                .map(|_| Run {
+                    len: next(4) as usize,
+                    attrs: [&a, &b, &c][next(3) as usize].clone(),
+                })
+                .collect();
+            let total: usize = runs.iter().map(|r| r.len).sum();
+            let mut slicer = Slicer::new(&runs);
+            let mut start = 0;
+            for _ in 0..8 {
+                start += next(3) as usize;
+                let end = start + next(4) as usize;
+                assert_eq!(
+                    slicer.slice(start..end),
+                    slice(&runs, start..end),
+                    "{runs:?} {start}..{end} of {total}"
+                );
+            }
+        }
+    }
+
+    /// `append` leaves what `insert` at the end leaves, on normalized runs.
+    #[test]
+    fn append_is_insert_at_the_end() {
+        let kinds = [InlineAttrs::default(), bold(), {
+            let mut a = bold();
+            a.italic = true;
+            a
+        }];
+        let mut a: Vec<Run> = Vec::new();
+        let mut b: Vec<Run> = Vec::new();
+        let mut len = 0;
+        for k in 0..200usize {
+            let attrs = &kinds[(k * 7 + k / 3) % 3];
+            let n = k % 4;
+            append(&mut a, n, attrs);
+            insert(&mut b, len, n, attrs);
+            len += n;
+            assert_eq!(a, b, "after {k}");
+            assert!(is_normalized(&a, len));
+        }
     }
 
     #[test]

@@ -862,14 +862,20 @@ impl Block {
                 text
             };
         let offset = text::floor_char_boundary(&self.text, offset);
+        // At the end (a block built span by span): the runs are normalized (the block's
+        // invariant), so only the last can merge, and nothing walks them. A block of many
+        // spans was built in time of the square of them.
+        let appending = offset == self.text.len();
         self.text.insert_str(offset, text);
-        if self.kind.is_code() {
-            runs::insert(
-                &mut self.runs,
-                offset,
-                text.len(),
-                &attrs.code_block_subset(),
-            );
+        let subset;
+        let attrs = if self.kind.is_code() {
+            subset = attrs.code_block_subset();
+            &subset
+        } else {
+            attrs
+        };
+        if appending {
+            runs::append(&mut self.runs, text.len(), attrs);
         } else {
             runs::insert(&mut self.runs, offset, text.len(), attrs);
         }

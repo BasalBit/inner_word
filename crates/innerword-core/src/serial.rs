@@ -378,7 +378,9 @@ fn cell_runs_of(blocks: &[Block]) -> Vec<Vec<Vec<Run>>> {
         .iter()
         .map(|b| {
             if b.kind.is_table() {
-                b.cells().map(|(_, r)| runs::slice(&b.runs, r)).collect()
+                // (The cells come in order: the runs are walked once, `runs::Slicer`.)
+                let mut slicer = runs::Slicer::new(&b.runs);
+                b.cells().map(|(_, r)| slicer.slice(r)).collect()
             } else {
                 Vec::new()
             }

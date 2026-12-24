@@ -9,7 +9,7 @@
 //! (`INNER_WORD_UPDATE_FEED` and `INNER_WORD_UPDATE_KEY`) gets the Rust check against it
 //! with its settings in memory, scripted or not ([`use_local_feed`]); a test gets the fake
 //! where it installs it ([`fake::use_fake`]). Every other run has none, and then nothing
-//! of updates is shown: no command, no settings rows, a greyed menu item.
+//! of updates is shown: no command, no settings rows, no menu bar item.
 //!
 //! **Nothing opens a browser but [`open`]**, which the fake records instead.
 
@@ -373,8 +373,8 @@ pub fn failed_sentence(reason: &str) -> String {
 /// The words of the question (4.1).
 pub const QUESTION_TITLE: &str = "Check for new versions automatically?";
 pub const QUESTION_TEXT: &str = "Once a day Inner Word can ask innerword.io whether a newer \
-     version is out. The request says which version you have, and nothing about you, this \
-     Mac or your library. When one is out, Inner Word tells you, and opens the download \
-     page when you say so.";
+     version is out. The request says which version and which download you have, and \
+     nothing about you or your library. When one is out, Inner Word tells you, and opens \
+     the download page when you say so.";
 pub const QUESTION_YES: &str = "Check Automatically";
 pub const QUESTION_NO: &str = "Don't Check";

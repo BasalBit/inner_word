@@ -8,6 +8,10 @@
   value. 10.15.7 is what gpui 0.2.2 targets (its build.rs compiles the Metal shaders with
   -mmacosx-version-min=10.15.7; newer APIs are behind runtime version checks). Apple
   Silicon builds can never run below macOS 11.0, whatever this says.
+  SUPublicEDKey is the public half of the Ed25519 key the feeds of versions are signed with
+  (docs/auto-update-design.md, 9.1). The person who releases has the private half. Installed
+  copies believe only a feed signed with this key, so it changes only as that section says.
+  bundle.sh writes SUFeedURL beside it, the feed of the build's architecture.
 -->
 <plist version="1.0">
 <dict>
@@ -51,5 +55,7 @@
 	<true/>
 	<key>NSRequiresAquaSystemAppearance</key>
 	<false/>
+	<key>SUPublicEDKey</key>
+	<string>7d0Lo7CRVrrVIOQQj6NTe4sAIga/1NZdz1m7q9Bl5L8=</string>
 </dict>
 </plist>

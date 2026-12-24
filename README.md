@@ -105,9 +105,12 @@ these cases, each one started or agreed to by you or by something you installed:
    Agents panel opens in your default browser, only on a click or a command.
 4. **Updates.** If you agree when Inner Word asks (at its second launch), or switch it on in
    Settings > Updates, it fetches a small file from innerword.io once a day to see whether a
-   newer version is out. The request says which version you have and nothing about you, your
-   Mac or your library. A new version is downloaded from GitHub and installed only when you
-   say so. Inner Word > Check for Updates... works either way.
+   newer version is out. The request says which version you have and which of the two
+   downloads (universal or Apple silicon), and nothing about you or your library. As with
+   any request, the server sees the internet address it comes from. When a newer version is
+   out, Inner Word tells you and downloads nothing by itself: Download... opens the page of
+   the release on GitHub, and you put the new app in the place of the old one. Inner Word >
+   Check for Updates... works either way.
 5. **Shown pages are offline.** WebKit's content rules and a Content-Security-Policy block
    every request from a page to the network.
 6. **Spelling** uses the macOS spell checker on your Mac.

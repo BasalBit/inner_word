@@ -1,10 +1,18 @@
 # Updating the app: design
 
-Inner Word does not look for new versions today. The README promises "no update check"
-(`README.md:94`). A new version reaches a writer only when they look at innerword.io or
-the GitHub releases, download the disk image and drag the app over the old one.
+> **Status, 2026-12-24.** Stage 1 is built and ships in **0.13.1**: the app looks for a
+> newer version, tells the writer and opens the download page; the writer installs it by
+> hand (section 15). 0.13.1 is the first version that carries the update key
+> (`SUPublicEDKey`), so installed copies can be told of a later version only through a feed
+> signed with that key. **Stages 2 and 3 are not built**: there is no
+> `scripts/release-feed.sh`, so the first feeds are written by hand as 9.2 says, and there
+> is no Sparkle, so nothing is installed by the app.
 
-With this design the app updates itself:
+Before 0.13.1 Inner Word did not look for new versions. The README promised "no update
+check". A new version reached a writer only when they looked at innerword.io or the GitHub
+releases, downloaded the disk image and dragged the app over the old one.
+
+With this design, once all three stages are built, the app updates itself:
 
 - With the writer's consent, it asks innerword.io once a day whether a newer version is
   out.
@@ -49,9 +57,11 @@ What does not change:
 | 10 | Tests and scripted runs | They never reach the network. Tests install a fake engine; scripted runs and debug builds get none. A debug build reads a local feed named by `INNER_WORD_UPDATE_FEED`; a release build ignores that variable (section 11). |
 | 11 | Linux | Decided with the port. A self-contained download (an AppImage or a folder) gets the Rust check at once, and later an installer of ours over the same feed and key. A package from a manager gets no updater (section 7). |
 | 12 | Windows | Decided with the port. The lean is an installer of ours on the same feed and key, staged and swapped by a helper after the app quits, as Zed does. WinSparkle is the fallback (section 8). |
-| 13 | Stages | 1: the shared core and the Rust check on every macOS, with the interface. 2: publishing (the key, the feeds, the script). 3: Sparkle on macOS 12 and later, then a rehearsal from one notarised build to the next. All three ship together in one release. Linux and Windows come with their ports (section 12). |
+| 13 | Stages | 1: the shared core and the Rust check on every macOS, with the interface. 2: publishing (the key, the feeds, the script). 3: Sparkle on macOS 12 and later, then a rehearsal from one notarised build to the next. The plan was to ship all three together; stage 1 ships alone, in 0.13.1 (section 12). Linux and Windows come with their ports. |
 
 ## 1. Where things stand
+
+(As they stood on 2026-12-22, before stage 1.)
 
 - **No code looks for versions.** `git grep` on main finds no appcast, no Sparkle and no
   update check. "Privacy and network" in the README (`README.md:92`) lists every use of
@@ -81,7 +91,8 @@ What does not change:
   makes updating part of security. `SECURITY.md:55` still says that releases are signed
   ad hoc; that line is out of date and is fixed with this work.
 - **Writers on 0.13.0 and earlier have no updater.** They install the first version that
-  has one by hand.
+  has one by hand. That is 0.13.1, which tells of later versions and installs none: until a
+  version with stage 3, each one is installed by hand.
 
 ## 2. What every updater here must respect
 
@@ -304,8 +315,8 @@ window is up and no other modal is open. Otherwise it waits for the next launch.
 
 > **Check for new versions automatically?**
 > Once a day Inner Word can ask innerword.io whether a newer version is out. The request
-> says which version you have, and nothing about you, this Mac or your library. When one
-> is out, Inner Word tells you, and installs it only when you say so.
+> says which version and which download you have, and nothing about you or your library.
+> When one is out, Inner Word tells you, and installs it only when you say so.
 
 On the Rust check the last sentence is "…tells you, and opens the download page when you
 say so."
@@ -776,6 +787,9 @@ the rest of `site/`.
 
 ### 9.3 `scripts/release-feed.sh <version>`
 
+Not written yet (stage 2). Until it is, the person who releases does its steps by hand, in
+this order, and step 4 is the check that nothing went wrong.
+
 It runs locally, on the Mac that holds the key: the releasing person's. It needs neither the
 Developer ID nor the notary profile.
 
@@ -853,6 +867,10 @@ That choice is the user's, when the time comes.
   - the request carries the version you have;
   - a new version is downloaded from GitHub and installed only when you say so;
   - checking by hand works either way.
+
+  The third point waits for stage 3. While only stage 1 is out, the README, the disk image's
+  read-me and `SECURITY.md` say that the app tells, that it opens the page of the release and
+  that the writer installs it, and nothing of an update's own signature being checked.
 - **`SECURITY.md:55` is rewritten.** It says that releases are signed with the Developer
   ID and notarised, and that updates and their feed are signed with Ed25519. Two things
   come into scope: a way to make the app install something that is not signed with the
@@ -959,9 +977,11 @@ few minutes.
 - `updates/sparkle.rs`, and Sparkle's half of `End::InstallUpdate`.
 - The rehearsal of section 11.
 
-**All three ship together, in the next release.** Writers install that release by hand
-once, and from then on Sparkle installs. Stage 1 can ship alone if stage 3 slips: Macs on
-it are then told about the next version and download it.
+**Stage 1 ships alone, in 0.13.1.** The plan was one release with all three, which writers
+install by hand once and after which Sparkle installs. Stage 1 can stand alone: Macs on
+0.13.1 are told about the next version and download it, the one with stage 3 among them.
+Of stage 2 the first release does what it cannot do without, by hand: the key (9.1), the
+two feeds (9.2) and the check of what is published (`innerword-update`'s test `published`).
 
 **Later:**
 
@@ -983,8 +1003,8 @@ it are then told about the next version and download it.
    - a phased rollout is available;
    - the lazy schema steps keep the library readable by the version before.
 5. **The key, lost or leaked** (9.1).
-6. **Privacy.** innerword.io's host sees, once a day, the address and the app version of
-   every Mac that agreed. The README says so.
+6. **Privacy.** innerword.io's host sees, once a day, the internet address, the app version
+   and the flavour (the feed's name) of every Mac that agreed. The README says so.
 7. **innerword.io is down.** No note appears. "Check for Updates…" says it could not
    reach it.
 8. **Sparkle raises its floor again.** The floor is read from the framework (3.3). An
@@ -1005,7 +1025,8 @@ it are then told about the next version and download it.
 
 ## 15. As built: stage 1
 
-Stage 1 was built on the branch `auto-update` from 0.13.0. Where the build went its own
+Stage 1 was built on the branch `auto-update` from 0.13.0 (pull request #2) and ships in
+0.13.1. Where the build went its own
 way, and why:
 
 - **The menu bar item is absent without an engine, not greyed (4.3).** Every item of the
@@ -1040,14 +1061,19 @@ way, and why:
 - **`End::InstallUpdate` is stage 3's.** Stage 1 installs nothing.
 - **Who holds the update key (9.1)** was decided after stage 1 was built: the person who
   releases, who also holds the Developer ID. The first plan split the two between two people.
-- **Not done in stage 1, because each needs the key or a tool this machine does not
-  have:** `site/updates/` (the feeds are signed with the update key, 9.1),
-  `SUPublicEDKey` in `packaging/Info.plist` (`bundle.sh` writes `SUFeedURL` only when it
-  is there, and says "Updates: none in this build" otherwise), and
-  `THIRD-PARTY-LICENSES.txt` made again with cargo-about for the crates
-  `innerword-update` brought in (`ed25519-dalek` and its dependencies; `about.toml`
-  accepts their licences already). `bundle.sh` refuses a licence file made from another
-  `Cargo.lock`, so it is made again before the next bundle.
+- **The words of the request name the download too (4.1, 4.4).** The feed's address says
+  whether a copy is the universal or the arm64 one, so the question, the settings row and
+  the README say "which version and which download you have" where they said that nothing
+  about the Mac is sent.
+- **Done while 0.13.1 was prepared, after the pull request:** `SUPublicEDKey` in
+  `packaging/Info.plist` (`bundle.sh` writes `SUFeedURL` only when it is there, and says
+  "Updates: none in this build" otherwise) and `THIRD-PARTY-LICENSES.txt` made again with
+  cargo-about for the crates `innerword-update` brought in (`ed25519-dalek` and its
+  dependencies).
+- **Done after the disk images of 0.13.1 are published:** `site/updates/`, because a feed
+  holds the length and the signature of the published image. Until the feeds are on
+  innerword.io a look by hand says "Could not look for a new version", and a scheduled one
+  says nothing.
 - **Checked:** the tests of `innerword-update` (38), `tests/suite/updates.rs` (11) and the
   whole suite of the app; scripted runs of the debug app against feeds signed with a
   throwaway key: a newer version found, the newest, a feed changed after signing

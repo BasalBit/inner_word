@@ -383,7 +383,8 @@ impl SettingRow {
             SettingRow::StatusReadingTime => "Minutes at an unhurried pace.",
             SettingRow::UpdatesAutomatic => {
                 "Once a day Inner Word asks innerword.io whether a newer version is out, and \
-                 tells you. It sends which version you have and nothing else."
+                 tells you. It sends which version and which download you have, and \
+                 nothing else."
             }
             // The version and the last look: see `SettingsView::description`.
             SettingRow::UpdatesCheckNow => "",

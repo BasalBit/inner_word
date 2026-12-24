@@ -2914,11 +2914,14 @@ run: `mod.rs`, `defaults.rs` for the user defaults, `fake.rs`), `workspace/updat
   What's New the release page of a version (`updates::release_page`).
 - **The question** comes at the second launch (the first one has enough to show): "Check
   for new versions automatically?", Check Automatically (`enter`) or Don't Check
-  (`escape`); a click outside is a no. It is asked once per Mac and not over another
-  dialog (then the next launch asks). Nothing is looked for before a yes, except by hand.
+  (`escape`); a click outside is a no. It is asked until this Mac has an answer: over
+  another dialog it is not asked, and one that a key of the window took away has no answer
+  (`innerword_ui::DismissedByUser` tells the writer's own closing from any other), so the
+  next launch asks. Nothing is looked for before a yes, except by hand.
 - **Looking**: after a yes, the first look of a launch 30 to 300 s after it, then once a
-  day (a look that failed counts for the day); a scheduled look that fails says nothing
-  (stderr). By hand: "Check for updates" (palette, Inner Word > Check for Updates…, the
+  day (a look that failed counts for the day; a kept time in the future counts as none, and
+  two scheduled looks are never within an hour, so a clock that was wrong cannot make them
+  run on end); a scheduled look that fails says nothing (stderr). By hand: "Check for updates" (palette, Inner Word > Check for Updates…, the
   status bar item's menu, Settings > Updates > Check Now) says what it found in a toast,
   also "Inner Word 0.13.0 is the newest version." and "Could not look for a new version:
   <why>.". A look sends one request with `Inner Word/<version>` to the feed's address,
@@ -2932,7 +2935,9 @@ run: `mod.rs`, `defaults.rs` for the user defaults, `fake.rs`), `workspace/updat
   0.14.0." with What's New.
 - **What is kept is the Mac's, not the library's** (the user defaults of the app):
   `SUEnableAutomaticChecks` (the answer; absent until answered), `SULastCheckTime`,
-  `InnerWordUpdatesLaunches`, `InnerWordLastRunVersion`. Settings > Updates has the switch
+  `InnerWordUpdatesLaunches`, `InnerWordLastRunVersion`; read again before one of them is
+  changed (`UpdateEngine::change`), because two running copies share them. A run that opens
+  no library is no launch (`UpdateEngine::launched`). Settings > Updates has the switch
   "Check for new versions automatically" and "Check now", which says the version that
   runs and the last look.
 - **Which run has an updater** ("Tests never look for updates" in "Build and test"): a

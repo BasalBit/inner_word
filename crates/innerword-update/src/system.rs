@@ -64,21 +64,33 @@ impl System {
         }
     }
 
-    /// Whether this system is recent enough for the item.
+    /// Whether this system is recent enough for the item, and not too recent. A system
+    /// whose version is not known runs everything.
     pub fn runs(&self, item: &Item) -> bool {
-        match (&item.minimum_system, &self.os_version) {
-            (Some(minimum), Some(this)) => this >= minimum,
-            _ => true,
-        }
+        let Some(this) = &self.os_version else {
+            return true;
+        };
+        item.minimum_system
+            .as_ref()
+            .is_none_or(|minimum| this >= minimum)
+            && item
+                .maximum_system
+                .as_ref()
+                .is_none_or(|maximum| this <= maximum)
     }
 }
 
 /// The newest item of the feed that is for this system and newer than the running
-/// version; none when the running version is the newest there is for it.
+/// version; none when the running version is the newest there is for it. An item of a
+/// channel (`sparkle:channel`) is for those who asked for that channel, and nobody can here.
 pub fn newest_for<'a>(feed: &'a Feed, running: &Version, system: &System) -> Option<&'a Item> {
     feed.items
         .iter()
-        .filter(|item| system.accepts(item.enclosure.os.as_deref()))
+        .filter(|item| item.channel.is_none())
+        .filter(|item| {
+            let file = item.enclosure.as_ref();
+            system.accepts(file.and_then(|file| file.os.as_deref()))
+        })
         .filter(|item| system.runs(item))
         .filter(|item| &item.version > running)
         .max_by(|a, b| a.version.cmp(&b.version))

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use innerword_update::{Feed, PublicKey, verify_feed};
 
+use super::support::{feed, item};
+
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -64,25 +66,83 @@ fn every_published_feed_is_signed_with_the_apps_key_and_reads_whole() {
             .unwrap_or_else(|error| panic!("{}: {}", path.display(), error.reason()));
         let feed = Feed::read(signed)
             .unwrap_or_else(|error| panic!("{}: {}", path.display(), error.reason()));
-        assert!(
-            feed.skipped.is_empty(),
-            "{}: {:?}",
-            path.display(),
-            feed.skipped
-        );
-        for item in &feed.items {
-            assert!(
-                item.enclosure.os.is_some(),
-                "{}: {} names no sparkle:os, which Sparkle and WinSparkle read differently",
-                path.display(),
-                item.version
-            );
-            assert!(
-                item.enclosure.ed_signature.is_some(),
-                "{}: {} has no sparkle:edSignature",
-                path.display(),
-                item.version
-            );
+        let name = path.file_name().expect("a name").to_string_lossy();
+        let faults = faults(&name, &feed);
+        assert!(faults.is_empty(), "{}: {faults:#?}", path.display());
+    }
+}
+
+/// What is wrong with a feed of ours that would be read all the same. A copy of the app
+/// passes over an item it cannot read and says "you have the newest version", so a slip of
+/// the pen has to be found here.
+fn faults(name: &str, feed: &Feed) -> Vec<String> {
+    let mut faults = feed.skipped.clone();
+    if feed.items.is_empty() {
+        faults.push("it has no item".to_string());
+    }
+    // `macos-universal.xml` has the files `Inner-Word-<version>-universal.dmg`.
+    let build = name
+        .strip_prefix("macos-")
+        .and_then(|rest| rest.strip_suffix(".xml"));
+    for item in &feed.items {
+        let version = &item.version;
+        let Some(file) = &item.enclosure else {
+            continue;
+        };
+        if file.os.is_none() {
+            faults.push(format!(
+                "{version} names no sparkle:os, which Sparkle and WinSparkle read differently"
+            ));
         }
+        if file.ed_signature.as_deref().unwrap_or("").is_empty() {
+            faults.push(format!("{version} has no sparkle:edSignature"));
+        }
+        if file.length.is_none_or(|length| length == 0) {
+            faults.push(format!("{version} has no length that is a number"));
+        }
+        if let Some(build) = build {
+            let expected = format!("/v{version}/Inner-Word-{version}-{build}.dmg");
+            if !(file.url.starts_with("https://") && file.url.ends_with(&expected)) {
+                faults.push(format!(
+                    "{version} names the file {}, not one that ends in {expected}",
+                    file.url
+                ));
+            }
+        }
+    }
+    faults
+}
+
+#[test]
+fn a_slip_in_a_feed_to_publish_is_found() {
+    let good = item("0.14.0", "macos", "10.15.7");
+    let read = |items: &[String]| Feed::read(feed(items).as_bytes()).expect("a feed");
+    let name = "macos-universal.xml";
+    assert_eq!(
+        faults(name, &read(std::slice::from_ref(&good))),
+        Vec::<String>::new()
+    );
+    assert_eq!(faults(name, &read(&[])).len(), 1, "no item");
+    for (from, to) in [
+        ("length=\"31457280\"", "length=\"31,457,280\""),
+        ("length=\"31457280\" ", ""),
+        ("sparkle:os=\"macos\"", ""),
+        (
+            "sparkle:edSignature=\"c2lnbmF0dXJl\"",
+            "sparkle:edSignature=\"\"",
+        ),
+        ("0.14.0-universal.dmg", "0.14.0-arm64.dmg"),
+        ("download/v0.14.0", "download/v0.13.1"),
+        (
+            "<sparkle:version>0.14.0<",
+            "<sparkle:version>0.14.0-beta.1<",
+        ),
+    ] {
+        let slipped = good.replace(from, to);
+        assert_ne!(slipped, good, "{from}");
+        assert!(
+            !faults(name, &read(&[slipped])).is_empty(),
+            "{from} -> {to}"
+        );
     }
 }

@@ -21,18 +21,11 @@ fn a_feed_as_the_release_script_writes_it_is_read_whole() {
         newest.link.as_deref(),
         Some("https://github.com/BasalBit/inner_word/releases/tag/v0.14.0")
     );
-    assert_eq!(newest.enclosure.os.as_deref(), Some("macos"));
-    assert_eq!(newest.enclosure.length, Some(31_457_280));
-    assert_eq!(
-        newest.enclosure.ed_signature.as_deref(),
-        Some("c2lnbmF0dXJl")
-    );
-    assert!(
-        newest
-            .enclosure
-            .url
-            .ends_with("Inner-Word-0.14.0-universal.dmg")
-    );
+    let file = newest.enclosure.as_ref().expect("a file");
+    assert_eq!(file.os.as_deref(), Some("macos"));
+    assert_eq!(file.length, Some(31_457_280));
+    assert_eq!(file.ed_signature.as_deref(), Some("c2lnbmF0dXJl"));
+    assert!(file.url.ends_with("Inner-Word-0.14.0-universal.dmg"));
 }
 
 #[test]
@@ -46,7 +39,7 @@ fn an_older_feed_with_the_version_on_its_enclosure_is_read_too() {
     assert_eq!(read.items.len(), 1);
     assert_eq!(read.items[0].version, v("0.12.0"));
     assert_eq!(read.items[0].shown_version, "0.12");
-    assert_eq!(read.items[0].enclosure.os, None);
+    assert_eq!(read.items[0].enclosure.as_ref().expect("a file").os, None);
 }
 
 #[test]
@@ -56,7 +49,7 @@ fn an_item_that_cannot_be_read_is_left_out_and_said_and_the_others_stay() {
             .to_string(),
         r#"<item><sparkle:version>0.21.0-beta</sparkle:version><enclosure url="https://example.com/b.dmg"/></item>"#
             .to_string(),
-        r#"<item><sparkle:version>0.22.0</sparkle:version><enclosure url="https://example.com/c.dmg" length="many"/></item>"#
+        r#"<item><sparkle:version>0.22.0</sparkle:version><sparkle:minimumSystemVersion>new</sparkle:minimumSystemVersion><enclosure url="https://example.com/c.dmg"/></item>"#
             .to_string(),
         item("0.14.0", "macos", "10.15.7"),
     ]);
@@ -66,7 +59,7 @@ fn an_item_that_cannot_be_read_is_left_out_and_said_and_the_others_stay() {
     assert_eq!(read.skipped.len(), 3);
     assert!(read.skipped[0].contains("index 0") && read.skipped[0].contains("no enclosure"));
     assert!(read.skipped[1].contains("0.21.0-beta"));
-    assert!(read.skipped[2].contains("\"many\""));
+    assert!(read.skipped[2].contains("\"new\""));
 }
 
 #[test]

@@ -32,12 +32,18 @@ pub struct Item {
     pub shown_version: String,
     /// `sparkle:minimumSystemVersion`: the oldest version of the system it runs on.
     pub minimum_system: Option<Version>,
+    /// `sparkle:maximumSystemVersion`: the newest version of the system it runs on.
+    pub maximum_system: Option<Version>,
+    /// `sparkle:channel`: who the version is for ("beta"). None, or an empty name, is
+    /// everybody.
+    pub channel: Option<String>,
     /// `sparkle:criticalUpdate`.
     pub critical: Critical,
     /// The item's `link`: the page of the release.
     pub link: Option<String>,
-    /// The file the version is downloaded as.
-    pub enclosure: Enclosure,
+    /// The file the version is downloaded as. None for a version that has a page and no
+    /// file (Sparkle's `sparkle:informationalUpdate`): it is told of and never installed.
+    pub enclosure: Option<Enclosure>,
 }
 
 /// Whether an item fixes something that must not wait.
@@ -55,6 +61,7 @@ pub enum Critical {
 #[derive(Clone, Debug)]
 pub struct Enclosure {
     pub url: String,
+    /// Its size in bytes; none when the feed gives none or what is no number.
     pub length: Option<u64>,
     /// `sparkle:os`: `macos`, `windows`, `windows-x64`, …; none means the feed's own
     /// platform (feeds are per platform).
@@ -132,55 +139,35 @@ impl Feed {
 }
 
 fn read_item(item: roxmltree::Node) -> Result<Item, String> {
-    let enclosure_node = child(item, "enclosure", false).ok_or("it has no enclosure")?;
-    let url = enclosure_node
-        .attribute("url")
-        .map(str::trim)
-        .filter(|url| !url.is_empty())
-        .ok_or("its enclosure has no url")?
-        .to_string();
-    let length = match enclosure_node.attribute("length") {
-        None => None,
-        Some(text) => Some(
-            text.trim()
-                .parse::<u64>()
-                .map_err(|_| format!("its enclosure's length \"{text}\" is not a number"))?,
-        ),
+    let link = plain_text(item, "link");
+    let enclosure_node = child(item, "enclosure", false);
+    let enclosure = match enclosure_node {
+        Some(node) => Some(read_enclosure(node)?),
+        // A page is enough to tell of a version, as it is for Sparkle.
+        None if link.is_some() => None,
+        None => return Err("it has no enclosure and no link".to_string()),
     };
-    let enclosure = Enclosure {
-        url,
-        length,
-        os: enclosure_node
-            .attribute((SPARKLE_NS, "os"))
-            .map(|os| os.trim().to_ascii_lowercase()),
-        ed_signature: enclosure_node
-            .attribute((SPARKLE_NS, "edSignature"))
-            .map(|signature| signature.trim().to_string()),
+    let on_enclosure = |name: &str| {
+        enclosure_node
+            .and_then(|node| node.attribute((SPARKLE_NS, name)))
+            .map(str::to_string)
     };
 
     // Sparkle reads the version from the element, and from the enclosure's attribute in
     // older feeds.
     let version_text = text_of(item, "version")
-        .or_else(|| {
-            enclosure_node
-                .attribute((SPARKLE_NS, "version"))
-                .map(str::to_string)
-        })
+        .or_else(|| on_enclosure("version"))
         .ok_or("it has no sparkle:version")?;
     let version = Version::parse(&version_text)
         .ok_or_else(|| format!("its version \"{version_text}\" is not dotted numbers"))?;
     let shown_version = text_of(item, "shortVersionString")
-        .or_else(|| {
-            enclosure_node
-                .attribute((SPARKLE_NS, "shortVersionString"))
-                .map(str::to_string)
-        })
+        .or_else(|| on_enclosure("shortVersionString"))
         .unwrap_or_else(|| version.to_string());
-    let minimum_system = match text_of(item, "minimumSystemVersion") {
-        None => None,
-        Some(text) => Some(Version::parse(&text).ok_or_else(|| {
-            format!("its minimum system version \"{text}\" is not dotted numbers")
-        })?),
+    let system = |name: &str, what: &str| match text_of(item, name) {
+        None => Ok(None),
+        Some(text) => Version::parse(&text)
+            .map(Some)
+            .ok_or_else(|| format!("its {what} system version \"{text}\" is not dotted numbers")),
     };
     let critical = match child(item, "criticalUpdate", true) {
         None => Critical::No,
@@ -195,10 +182,35 @@ fn read_item(item: roxmltree::Node) -> Result<Item, String> {
         title: plain_text(item, "title"),
         version,
         shown_version,
-        minimum_system,
+        minimum_system: system("minimumSystemVersion", "minimum")?,
+        maximum_system: system("maximumSystemVersion", "maximum")?,
+        channel: text_of(item, "channel"),
         critical,
-        link: plain_text(item, "link"),
+        link,
         enclosure,
+    })
+}
+
+fn read_enclosure(node: roxmltree::Node) -> Result<Enclosure, String> {
+    let url = node
+        .attribute("url")
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .ok_or("its enclosure has no url")?
+        .to_string();
+    Ok(Enclosure {
+        url,
+        // A length that is no number must not hide the version: whoever downloads the file
+        // holds it to its signature, and looking needs no length.
+        length: node
+            .attribute("length")
+            .and_then(|text| text.trim().parse::<u64>().ok()),
+        os: node
+            .attribute((SPARKLE_NS, "os"))
+            .map(|os| os.trim().to_ascii_lowercase()),
+        ed_signature: node
+            .attribute((SPARKLE_NS, "edSignature"))
+            .map(|signature| signature.trim().to_string()),
     })
 }
 

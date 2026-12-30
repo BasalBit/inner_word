@@ -261,3 +261,19 @@ what a later version would compare between two Macs.
 ## 10. As built
 
 (filled in by the builders)
+
+### The foundations (`innerword-book`, `innerword-store`)
+
+- A zipped FB2 (`.fbz`, `.fb2.zip`) is a kind of its own, `fbz`: the view has to be told to unzip it.
+  Refused with a sentence of their own besides those of section 3: Topaz, CB7, DjVu, archives with a
+  password, Readium LCP and `.acsm` tickets. Numbers out of range in a place or a note are brought into
+  range, a quote is cut; only what cannot be read at all is an error.
+- The index of the notes has `kind` as its last column, so that the counts of the list of books read no
+  stroke. A changed note moves the document's `updated_at`; a place, an opening and "finished" write
+  `book_reading` alone. The words of a book are 0.
+- A copy of a book (of the item, or with its folder) has its place, and its notes under uids of their own.
+- The collector and the copy of the pictures wrote every row of a run in one transaction. A stamp
+  rewrites a whole piece, so they now write 32 MB at a time and let others in between, and free pages are
+  given back 16 MB at a time. Measured with 512 MB in release: the import 2.3 s, the first copy 3.0 s, the
+  stamps of a deleted book 3.6 s, its collection 10.7 s; the longest a small file waited beside them was
+  0.7 s, a save of a text 10 ms. A place is written in 0.04 ms, a note in 0.17 ms.

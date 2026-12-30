@@ -788,7 +788,7 @@ pub fn collect_in_background(library: &Entity<Library>, cx: &mut App) {
 /// in `images.db`; the copy is what brings back one that file loses.
 pub fn copy_not_updated(error: &str) -> String {
     format!(
-        "The backup copy of the pictures could not be brought up to date, and is tried again later ({error})."
+        "The backup copy of pictures and books could not be brought up to date, and is tried again later ({error})."
     )
 }
 

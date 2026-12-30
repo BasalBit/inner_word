@@ -160,9 +160,10 @@ pub use crate::error::{ItemKind, Result, StoreError};
 pub use crate::folders::Folder;
 pub use crate::ids::{DocumentId, FolderId, SnapshotId};
 pub use crate::images::{
-    FileId, FileInfo, IMAGE_BACKUP_SLICE_BYTES, IMAGE_RETENTION_MS, ImageFile, ImageFormat,
-    ImageId, ImageInfo, ImagesBackedUp, ImagesCollected, NewBookFile, NewImage, back_up_all_images,
-    back_up_images, collect_unused_images, images_moved_aside, mark_unused_images,
+    COPY_LEAVES_FREE, FileId, FileInfo, IMAGE_BACKUP_SLICE_BYTES, IMAGE_RETENTION_MS, ImageFile,
+    ImageFormat, ImageId, ImageInfo, ImagesBackedUp, ImagesCollected, NewBookFile, NewImage,
+    back_up_all_images, back_up_images, collect_unused_images, images_moved_aside,
+    mark_unused_images,
 };
 pub use crate::paths::{
     BACKUPS_DIR_NAME, DATA_DIR_ENV, DATA_DIR_NAME, DATABASE_FILE_NAME, IMAGES_FILE_NAME,

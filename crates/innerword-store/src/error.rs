@@ -125,6 +125,10 @@ pub enum StoreError {
         /// The stamp of the content the row has now.
         stored: ContentStamp,
     },
+    /// The copy of the pictures and files among the backups would leave the disk with nothing
+    /// for the texts ([`crate::back_up_images`]): it waits until there is room.
+    #[error("the disk is almost full")]
+    AlmostFull,
 }
 
 impl StoreError {
@@ -141,6 +145,7 @@ impl StoreError {
     pub fn is_disk_full(&self) -> bool {
         match self {
             StoreError::Io(error) => error.kind() == std::io::ErrorKind::StorageFull,
+            StoreError::AlmostFull => true,
             _ => self.code() == Some(ErrorCode::DiskFull),
         }
     }

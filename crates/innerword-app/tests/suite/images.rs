@@ -2247,7 +2247,7 @@ fn a_copy_of_the_pictures_that_is_behind_is_said_once_a_launch(cx: &mut TestAppC
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(
             said[0].0.starts_with(
-                "The backup copy of the pictures could not be brought up to date, and is tried again later ("
+                "The backup copy of pictures and books could not be brought up to date, and is tried again later ("
             ),
             "{said:?}"
         );
@@ -2274,7 +2274,7 @@ fn a_copy_of_the_pictures_that_is_behind_is_said_once_a_launch(cx: &mut TestAppC
     assert!(disk.in_the_copy(image.id).is_some());
     assert_eq!(
         copy_not_updated("x"),
-        "The backup copy of the pictures could not be brought up to date, and is tried again later (x)."
+        "The backup copy of pictures and books could not be brought up to date, and is tried again later (x)."
     );
 }
 

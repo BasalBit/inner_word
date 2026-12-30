@@ -40,7 +40,9 @@ use crate::error::Result;
 use crate::paths::{images_backup_path, images_path};
 
 pub use collect::{IMAGE_RETENTION_MS, ImagesCollected, collect_unused_images, mark_unused_images};
-pub use copy::{IMAGE_BACKUP_SLICE_BYTES, ImagesBackedUp, back_up_all_images, back_up_images};
+pub use copy::{
+    COPY_LEAVES_FREE, IMAGE_BACKUP_SLICE_BYTES, ImagesBackedUp, back_up_all_images, back_up_images,
+};
 pub use file::ImageFile;
 pub use unfinished::NewBookFile;
 

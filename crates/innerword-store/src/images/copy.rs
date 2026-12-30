@@ -10,6 +10,9 @@
 //!   budget of bytes). A row is written once and never changes, so nothing is ever copied
 //!   twice. It is meant for a background thread, after a launch: never before the window
 //!   opens, never on the main thread.
+//! - **It leaves room on the disk** ([`COPY_LEAVES_FREE`]): a book is up to a gigabyte, and
+//!   a disk the copy filled would take no text any more. What does not fit waits, and the
+//!   collector says so ([`StoreError::AlmostFull`]).
 //! - **Reading from it**: when `images.db` does not have an image or a file that is asked
 //!   for (or is damaged, or has bytes that are not the ones the id names), the copy is
 //!   asked ([`read_from_copy`], [`read_file_from_copy`]), and what it has is written back.
@@ -36,13 +39,16 @@ use super::file::{self, Mode, Table};
 use super::scan::{self, Named};
 use super::{FileId, FileInfo, ImageId, ImageInfo, hash16, parse16};
 use crate::backup::list_backups;
-use crate::error::Result;
-use crate::paths::{backups_dir, images_backup_path, images_path};
+use crate::error::{Result, StoreError};
+use crate::paths::{backups_dir, free_space, images_backup_path, images_path};
 
 /// How many bytes of pictures and files of pages [`back_up_all_images`] copies in one
 /// transaction: 32 MB, two pictures of the largest size the library stores, or one file of
 /// a page of the largest size. The two tables count together.
 pub const IMAGE_BACKUP_SLICE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// How much [`back_up_images`] leaves free on the disk: 100 MB.
+pub const COPY_LEAVES_FREE: u64 = 100 * 1024 * 1024;
 
 /// The id of a row as the column holds it, and how many bytes the row has.
 type IdAndBytes = (String, u64);
@@ -105,8 +111,12 @@ impl ImagesBackedUp {
 /// ([`crate::ImageFile`]): so call it only where the library is written (the app, the
 /// holder of the data directory's lock). Bytes in `images.db` that are not the ones their
 /// id names are not copied.
+///
+/// A slice stops before the row that would leave less than [`COPY_LEAVES_FREE`] on the disk;
+/// when that is its first one, the answer is [`StoreError::AlmostFull`].
 pub fn back_up_images(database: &Path, max_bytes: u64) -> Result<ImagesBackedUp> {
-    match back_up_slice(database, max_bytes) {
+    let free = || free_space(database.parent()?);
+    match back_up_slice(database, max_bytes, free) {
         Err(error) if file::is_damage(&error) => {
             let images = images_path(database);
             let copy = images_backup_path(database);
@@ -120,13 +130,18 @@ pub fn back_up_images(database: &Path, max_bytes: u64) -> Result<ImagesBackedUp>
             if !replaced {
                 return Err(error);
             }
-            back_up_slice(database, max_bytes)
+            back_up_slice(database, max_bytes, free)
         }
         other => other,
     }
 }
 
-fn back_up_slice(database: &Path, max_bytes: u64) -> Result<ImagesBackedUp> {
+/// One slice; `free` says how much the disk has left.
+fn back_up_slice(
+    database: &Path,
+    max_bytes: u64,
+    free: impl Fn() -> Option<u64>,
+) -> Result<ImagesBackedUp> {
     let mut done = ImagesBackedUp::default();
     let Some(images) = file::open(&images_path(database), Mode::Read)? else {
         return Ok(done);
@@ -192,6 +207,10 @@ fn back_up_slice(database: &Path, max_bytes: u64) -> Result<ImagesBackedUp> {
         unmark(&copy, *table, back)?;
     }
     let tx = rusqlite::Transaction::new_unchecked(&copy, TransactionBehavior::Immediate)?;
+    // What this slice may take: its rows are written into the log first, so what is free is
+    // asked once, before it.
+    let room = free().map(|free| free.saturating_sub(COPY_LEAVES_FREE));
+    let mut almost_full = false;
     let mut copied_any = false;
     let mut bytes_copied = 0u64;
     for (table, _, waiting) in &plan {
@@ -211,7 +230,7 @@ fn back_up_slice(database: &Path, max_bytes: u64) -> Result<ImagesBackedUp> {
         ))?;
         let mut looked_at = 0;
         for id in waiting {
-            if copied_any && bytes_copied >= max_bytes {
+            if almost_full || copied_any && bytes_copied >= max_bytes {
                 break;
             }
             looked_at += 1;
@@ -231,6 +250,11 @@ fn back_up_slice(database: &Path, max_bytes: u64) -> Result<ImagesBackedUp> {
                 Err(error) if file::is_sqlite_damage(&error) => continue,
                 Err(error) => return Err(error.into()),
             };
+            if room.is_some_and(|room| bytes_copied + bytes.len() as u64 > room) {
+                looked_at -= 1;
+                almost_full = true;
+                break;
+            }
             if parse16(id.as_bytes()).is_none_or(|id| hash16(bytes) != id) {
                 continue;
             }
@@ -250,6 +274,9 @@ fn back_up_slice(database: &Path, max_bytes: u64) -> Result<ImagesBackedUp> {
         *done.of(*table).3 = (waiting.len() - looked_at) as u64;
     }
     tx.commit()?;
+    if almost_full && !copied_any {
+        return Err(StoreError::AlmostFull);
+    }
     Ok(done)
 }
 
@@ -540,5 +567,30 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, vec!["library-1700000000000.db"]);
+    }
+
+    #[test]
+    fn the_copy_leaves_room_on_the_disk_and_goes_on_when_there_is_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let mut store = crate::Store::open(&path).unwrap();
+        for seed in 0..3u8 {
+            store.put_file(&vec![seed; 1024 * 1024]).unwrap();
+        }
+        let with = |free: u64| back_up_slice(&path, u64::MAX, || Some(free));
+        let mb = |mb: u64| mb * 1024 * 1024;
+        // Not even one of them.
+        assert!(matches!(
+            with(COPY_LEAVES_FREE + mb(1) - 1),
+            Err(StoreError::AlmostFull)
+        ));
+        assert!(matches!(with(0), Err(StoreError::AlmostFull)));
+        // As many as fit.
+        let done = with(COPY_LEAVES_FREE + mb(2)).unwrap();
+        assert_eq!((done.files_copied, done.files_waiting), (2, 1));
+        let done = with(COPY_LEAVES_FREE + mb(2)).unwrap();
+        assert_eq!((done.files_copied, done.files_waiting), (1, 0));
+        // Nothing to copy needs nothing.
+        assert_eq!(with(0).unwrap().files_waiting, 0);
     }
 }

@@ -364,6 +364,131 @@ pub fn drag(view: *mut std::ffi::c_void, points: &[[f64; 2]]) -> Result<()> {
     Ok(())
 }
 
+/// Scrolls the web view at `view` with two fingers over its middle: one
+/// event of a trackpad's gesture, `down` points on (up when below zero),
+/// given to the view as AppKit gives it.
+#[allow(unexpected_cfgs)]
+pub fn wheel(view: *mut std::ffi::c_void, stage: Fingers, down: i32) -> Result<()> {
+    use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+    // `CGEventTypes.h`: scrolled in points, by something that scrolls in
+    // points, and where in the gesture this event stands.
+    const POINTS: u32 = 0;
+    const IS_CONTINUOUS: u32 = 88;
+    const SCROLL_PHASE: u32 = 99;
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventCreateScrollWheelEvent2(
+            source: *const std::ffi::c_void,
+            units: u32,
+            wheels: u32,
+            first: i32,
+            second: i32,
+            third: i32,
+        ) -> *mut std::ffi::c_void;
+        fn CGEventSetIntegerValueField(event: *mut std::ffi::c_void, field: u32, value: i64);
+        fn CGEventSetLocation(event: *mut std::ffi::c_void, at: CGPoint);
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayPixelsHigh(display: u32) -> usize;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(object: *const std::ffi::c_void);
+    }
+    let view = view as *mut Object;
+    // SAFETY: CoreGraphics' functions with the types of their header, the
+    // event released once; AppKit's own classes and selectors, on the main
+    // thread, with a live web view, whose coordinates begin at the top.
+    unsafe {
+        let nowhere = std::ptr::null_mut::<Object>();
+        let bounds: CGRect = msg_send![view, bounds];
+        let middle = CGPoint {
+            x: bounds.width / 2.,
+            y: bounds.height / 2.,
+        };
+        let at: CGPoint = msg_send![view, convertPoint: middle toView: nowhere];
+        let event = CGEventCreateScrollWheelEvent2(std::ptr::null(), POINTS, 1, -down, 0, 0);
+        if event.is_null() {
+            bail!("macOS made no scroll event");
+        }
+        CGEventSetIntegerValueField(event, IS_CONTINUOUS, 1);
+        CGEventSetIntegerValueField(event, SCROLL_PHASE, stage as i64);
+        // An event made this way belongs to no window: what it says of its
+        // place is then a place of the screen, from the bottom, and the view
+        // reads it as one of the window.
+        let high = CGDisplayPixelsHigh(CGMainDisplayID()) as f64;
+        CGEventSetLocation(
+            event,
+            CGPoint {
+                x: at.x,
+                y: high - at.y,
+            },
+        );
+        let made: *mut Object = msg_send![class!(NSEvent), eventWithCGEvent: event];
+        if !made.is_null() {
+            let _: () = msg_send![view, scrollWheel: made];
+        }
+        CFRelease(event);
+    }
+    Ok(())
+}
+
+/// How far down the web view at `view` is scrolled as the screen has it:
+/// WebKit moves what is scrolled by itself, as a layer, whether its page
+/// has a moment or not. `None` where nothing of it is scrolled.
+#[allow(unexpected_cfgs)]
+pub fn scrolled(view: *mut std::ffi::c_void) -> Option<f64> {
+    use objc::{msg_send, runtime::Object, sel, sel_impl};
+    let mut furthest = 0f64;
+    // SAFETY: AppKit's and QuartzCore's own selectors, on the main thread,
+    // which alone changes the layers of a view; a live web view.
+    unsafe {
+        let mut left: Vec<*mut Object> = vec![msg_send![view as *mut Object, layer]];
+        while let Some(layer) = left.pop() {
+            if layer.is_null() {
+                continue;
+            }
+            // Moved up as a whole, or looked at from further down.
+            let at: CGPoint = msg_send![layer, position];
+            let bounds: CGRect = msg_send![layer, bounds];
+            furthest = furthest.max(-at.y).max(bounds.y);
+            let below: *mut Object = msg_send![layer, sublayers];
+            if below.is_null() {
+                continue;
+            }
+            let count: usize = msg_send![below, count];
+            for n in 0..count {
+                left.push(msg_send![below, objectAtIndex: n]);
+            }
+        }
+    }
+    (furthest > 0.).then_some(furthest)
+}
+
+/// Where in a gesture of two fingers an event stands (`CGScrollPhase`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fingers {
+    Down = 1,
+    Move = 2,
+    Up = 4,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[allow(unexpected_cfgs)]
+unsafe impl objc::Encode for CGRect {
+    fn encode() -> objc::Encoding {
+        // SAFETY: the encoding of `{CGRect={CGPoint=dd}{CGSize=dd}}`.
+        unsafe { objc::Encoding::from_str("{CGRect={CGPoint=dd}{CGSize=dd}}") }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct CGPoint {

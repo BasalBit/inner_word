@@ -151,6 +151,7 @@ fn nothing_vendored_is_there_unused_and_nothing_left_out_came_in() {
     // What pdf.js asks for by itself.
     for needed in [
         "pdfjs/pdf.worker.min.mjs",
+        "pdfjs/pdf.renderer.min.mjs",
         "pdfjs/cmaps/UniJIS-UTF16-H.bcmap",
         "pdfjs/standard_fonts/FoxitSymbol.pfb",
         "pdfjs/wasm/jbig2.wasm",
@@ -271,5 +272,6 @@ fn nothing_in_the_bundle_evaluates_a_string() {
             assert!(!after.starts_with('('), "{file}: eval{after}");
         }
     }
-    assert_eq!(function_calls, 3, "core-js's, one per copy of it");
+    // pdf.js's own three parts (the page's, the worker's, the renderer's) and its viewer.
+    assert_eq!(function_calls, 4, "core-js's, one per copy of it");
 }

@@ -162,6 +162,7 @@ function copyPdfjs(out) {
     fs.copyFileSync(path.join(PDFJS, from), path.join(to, name));
   };
   copy("legacy/build/pdf.worker.min.mjs", "pdf.worker.min.mjs");
+  copy("legacy/build/pdf.renderer.min.mjs", "pdf.renderer.min.mjs");
   for (const name of FONTS) copy(`standard_fonts/${name}`, `standard_fonts/${name}`);
   for (const name of WASM) copy(`wasm/${name}`, `wasm/${name}`);
   for (const folder of ["cmaps", "iccs"]) {

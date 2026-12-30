@@ -8,11 +8,15 @@
 //! | `book:go:<fraction>` | goes to a place of the book as a jump does (`0.5`: the middle) |
 //! | `book:turn:<n>` | turns `n` pages on, or back when `n` is below zero, one by one, as the reader does |
 //! | `book:press:<keys>` | sends real key events to the web view (`right shift-space p`), as AppKit hands them to the first responder; not the menu bar's half |
+//! | `book:scroll:<points a second>[:<ms>]` | scrolls with real events of a trackpad (up below zero), in strokes of the fingers with a rest after each, for a second unless given; says how the picture on the screen followed |
 //! | `book:ink:<json>` | chooses the tool by its key and drags the left button over the page: `{"tool": "pencil", "points": [[0.2, 0.2], …]}`, in shares of the view |
 //! | `book:notes` | asks the page for what it has not handed over, and logs the notes as Markdown |
 //! | `book:js:<script>` | evaluates a script in the page and logs the answer |
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{AnyWindowHandle, AsyncApp};
@@ -29,6 +33,7 @@ pub enum BookStep {
     Go(f64),
     Turn(i32),
     Press(String),
+    Scroll { speed: i32, how_long: Duration },
     Ink { tool: String, points: Vec<[f64; 2]> },
     Notes,
     Js(String),
@@ -39,6 +44,12 @@ pub const BOOK_WAIT: Duration = Duration::from_secs(20);
 
 /// Between two turns: a page is laid out and says where it is.
 const TURN_PAUSE: Duration = Duration::from_millis(250);
+
+/// How often a trackpad says how far the fingers moved, how long one stroke
+/// of them is, and how long they rest before the next.
+const FINGERS_TELL: Duration = Duration::from_millis(8);
+const STROKE: Duration = Duration::from_millis(450);
+const FINGERS_REST: Duration = Duration::from_millis(250);
 
 /// Reads the part of a `book:` step after `book:`.
 pub fn parse(arg: &str, unescape: impl Fn(&str) -> String) -> Result<BookStep> {
@@ -82,11 +93,18 @@ pub fn parse(arg: &str, unescape: impl Fn(&str) -> String) -> Result<BookStep> {
                 points: ink.points,
             }
         }
+        "scroll" => {
+            let (speed, how_long) = rest.split_once(':').unwrap_or((rest, "1000"));
+            BookStep::Scroll {
+                speed: speed.parse().context("expected points a second")?,
+                how_long: Duration::from_millis(how_long.parse().context("expected milliseconds")?),
+            }
+        }
         "notes" => BookStep::Notes,
         "js" if !rest.is_empty() => BookStep::Js(unescape(rest)),
         other => bail!(
             "unknown book step {other:?} (import:<path>, wait, go:<fraction>, turn:<n>, \
-             press:<keys>, ink:<json>, notes, js:<script>)"
+             press:<keys>, scroll:<points a second>, ink:<json>, notes, js:<script>)"
         ),
     })
 }
@@ -188,6 +206,53 @@ pub async fn run(step: BookStep, window: AnyWindowHandle, cx: &mut AsyncApp) -> 
                 pause(cx, Duration::from_millis(80)).await;
             }
         }
+        BookStep::Scroll { speed, how_long } => {
+            use crate::board_steps::{Fingers, scrolled, wheel};
+            let Some(view) =
+                workspace.update(cx, |workspace, _, _| workspace.book_native_view())?
+            else {
+                bail!("book:scroll: no book is shown in WebKit");
+            };
+            let begun = Instant::now();
+            let from = scrolled(view);
+            let (mut sent, mut steps) = (0, 0);
+            // How long the picture on the screen took to follow a new stroke, and how long it
+            // stood still in the middle of one.
+            let (mut follows, mut stood) = (0, 0);
+            while begun.elapsed() < how_long {
+                let stroke = Instant::now();
+                let mut fingers = Fingers::Down;
+                let mut gone = 0;
+                let (mut at, mut since, mut moves) = (scrolled(view), stroke, false);
+                while stroke.elapsed() < STROKE {
+                    // As far as the fingers are by now: a timer comes late.
+                    let now = (stroke.elapsed().as_secs_f64() * f64::from(speed)) as i32;
+                    if now != gone {
+                        // The first event of a stroke has a distance, as a trackpad's has: by it
+                        // WebKit chooses what the whole stroke scrolls.
+                        wheel(view, fingers, now - gone)?;
+                        (fingers, gone) = (Fingers::Move, now);
+                    }
+                    pause(cx, FINGERS_TELL).await;
+                    let is = scrolled(view);
+                    let still = since.elapsed().as_millis();
+                    let longest = if moves { &mut stood } else { &mut follows };
+                    *longest = still.max(*longest);
+                    if is != at {
+                        (at, since, moves) = (is, Instant::now(), true);
+                        steps += 1;
+                    }
+                }
+                wheel(view, Fingers::Up, 0)?;
+                sent += gone;
+                pause(cx, FINGERS_REST).await;
+            }
+            eprintln!(
+                "[automation] book: scrolled {sent} points; the picture moved {:.0} in {steps} \
+                 steps, followed a stroke after {follows} ms at most, stood still {stood} ms at most",
+                scrolled(view).unwrap_or(0.) - from.unwrap_or(0.),
+            );
+        }
         BookStep::Ink { tool, points } => {
             let Some(view) =
                 workspace.update(cx, |workspace, _, _| workspace.book_native_view())?
@@ -269,6 +334,21 @@ mod tests {
         assert_eq!(parse("wait").unwrap(), BookStep::Wait(BOOK_WAIT));
         assert_eq!(parse("go:0.5").unwrap(), BookStep::Go(0.5));
         assert_eq!(parse("turn:-3").unwrap(), BookStep::Turn(-3));
+        assert_eq!(
+            parse("scroll:-2500:4000").unwrap(),
+            BookStep::Scroll {
+                speed: -2500,
+                how_long: Duration::from_secs(4)
+            }
+        );
+        assert_eq!(
+            parse("scroll:600").unwrap(),
+            BookStep::Scroll {
+                speed: 600,
+                how_long: Duration::from_secs(1)
+            }
+        );
+        assert!(parse("scroll:fast").is_err());
         assert_eq!(parse("notes").unwrap(), BookStep::Notes);
         assert_eq!(
             parse("ink:{\"points\": [[0.1, 0.2]]}").unwrap(),

@@ -228,7 +228,8 @@ again, and the save state says so with the reason, as a whiteboard's does.
 - **Without a page engine** a book shows its title, place and notes, and the sentence why.
 - `state` has `book=[id=12 kind=pdf state=loaded page=132/400 fraction=0.33 furthest=0.41 tool=read notes=7
   dirty=no back=no]`; steps `book:import:<path>`, `book:wait`, `book:go:<fraction>`, `book:turn:<n>`,
-  `book:press:<keys>`, `book:ink:<json>`, `book:notes`, `book:js:<script>`.
+  `book:scroll:<points a second>[:<ms>]`, `book:press:<keys>`, `book:ink:<json>`, `book:notes`,
+  `book:js:<script>`.
 
 ## 7. Tests
 
@@ -278,7 +279,7 @@ what a later version would compare between two Macs.
 
 ### The reader (`innerword-book-web`, the view in `innerword-web`)
 
-- `dist/` is 199 files, 4.5 MB. pdf.js's own Liberation Sans is an old one under the GPL and is left out:
+- `dist/` is 200 files, 4.7 MB. pdf.js's own Liberation Sans is an old one under the GPL and is left out:
   the Mac's fonts stand in for the ones a PDF names and does not bring; two symbol fonts are kept. pdf.js
   6.5 has no `isEvalSupported` any more; the policy forbids eval as before.
 - The status says the zoom, the find and the open list too, a turn can be asked for by side (`left`,
@@ -349,6 +350,30 @@ for a place that failed came together with their tests (`innerword-web`'s cases 
   and a change to two pages did not. Everything that moves the view is one queue now (`flow-engine.js`,
   `#inTurn`). Seen on a loaded Mac in 5 of 18 runs of `book_told`; held by `book_astray` with thirty movements
   that nobody waits for, which the reader before it fails for all three layouts.
+
+### A large book
+
+The owner's first try of 0.14.0: a printed book of 1,122 pages as a PDF, imported and scrolled from its first page,
+stood still for seconds at a time. Everything before that had been tried with small files and page turns. The
+causes, each measured with real scroll events (`book:scroll`) against the reader before it:
+
+- **The links of the contents.** pdf.js cuts a link that `QuadPoints` give in pieces with a mask of SVG each, and
+  WebKit draws a picture for each mask whenever anything near it moves: with forty links a page nothing was drawn
+  for as long as the contents were scrolled (2 to 4 s). They are outlines now (`clip-path: polygon`, `#outlines`).
+- **The cover.** Twenty see-through layers, for each of which pdf.js reads the whole page back: 2.4 to 3.5 s in which
+  the page did nothing else. Pages are drawn on a thread of their own (`rendererSrc`), and what a page is put together
+  from is in main memory.
+- **Every page.** pdf.js keeps the canvas of a page in main memory, and WebKit copied all of it (15 MB) for each strip of
+  the window it drew: three quarters of the time in the middle of the book. The canvas that is shown is the graphics
+  chip's (`Canvases`).
+- **The first movement of the fingers** waited for the page, because a listener might have held it back. There is such a
+  listener only while ctrl is down or a stroke is drawn (`#wheels`).
+- **A flick, and an arrow key that is held,** drew every page that went past. Those are left out and drawn where it lands
+  (`#flies`).
+
+Held by `book_scrolls` in the WebKit program: a homemade contents of thirty pages, on which the reader before it drew
+two frames in three seconds. **A new reader is tried with a large printed book, from its first page, right after the
+import**, not only with small files.
 
 ### Before the release
 

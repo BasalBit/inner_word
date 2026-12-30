@@ -4,7 +4,7 @@
     {
       "path": "BUILD-INFO.json",
       "bytes": 5153,
-      "sha256": "0fbd67941aad68259b027894ff626e64e7a2428a18ea5e3fd87555e3e1b7ef06",
+      "sha256": "eef0e4d0bed06e3f3c999f2f8bde32abe0d91e9bdd7a9d16f6e6ff81bd484e47",
       "type": "application/json"
     },
     {
@@ -17,12 +17,6 @@
       "path": "boot.js",
       "bytes": 893,
       "sha256": "064df2506c22fe4c5343b77b75d562668072c6c18519ac38628a8259ecb3d91f",
-      "type": "text/javascript; charset=utf-8"
-    },
-    {
-      "path": "chunk-5NSZPOMO.js",
-      "bytes": 510970,
-      "sha256": "a205963c9130a52e1f6cde36f8676f26bfb2091ec1d213c84f6773a51023947f",
       "type": "text/javascript; charset=utf-8"
     },
     {
@@ -80,6 +74,12 @@
       "type": "text/javascript; charset=utf-8"
     },
     {
+      "path": "chunk-RDFCLXCF.js",
+      "bytes": 513114,
+      "sha256": "895da198508a28d1559135743e3af873690d072a6c68624b1686d036ff3dac84",
+      "type": "text/javascript; charset=utf-8"
+    },
+    {
       "path": "chunk-RH5WDMT2.js",
       "bytes": 0,
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -129,8 +129,8 @@
     },
     {
       "path": "main.js",
-      "bytes": 40687,
-      "sha256": "945511d3ff8ea5c8c2b687093ce0d4dac6e251ec4421255270a111c543fba328",
+      "bytes": 40775,
+      "sha256": "6bedbe3fd78588171f0df0afce951c9b43066febecf6749cf3c07b6df9e92f83",
       "type": "text/javascript; charset=utf-8"
     },
     {
@@ -1146,6 +1146,12 @@
       "bytes": 8464,
       "sha256": "73e1ba37d2bad5bab2a964f40a9eed96209666efc067c3322626214bbef234a0",
       "type": "application/octet-stream"
+    },
+    {
+      "path": "pdfjs/pdf.renderer.min.mjs",
+      "bytes": 175127,
+      "sha256": "6b44d83e7eecb7dc671e1aa2a98e826b85dd7ffcbf1138198e626a5e0bcd447d",
+      "type": "text/javascript; charset=utf-8"
     },
     {
       "path": "pdfjs/pdf.worker.min.mjs",

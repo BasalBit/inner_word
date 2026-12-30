@@ -17,12 +17,46 @@ const BESIDE = 20;
  * the paper it stands for. */
 const COMFORTABLE = 860;
 const LARGEST = 160;
+/** A page that would be gone again within this many milliseconds is not drawn: drawing ten pages
+ * a second that nobody can read makes a flick through a book jerk. They come as it slows down. */
+const FLIES_BY = 350;
+/** So long without a scroll and the flick is over. */
+const LANDED = 90;
 /** At 100 % a point of the paper is a pixel of the window, as in the app's page view; pdf.js
  * counts 96 to the inch. */
 const PER_PERCENT = 72 / 96 / 100;
 export const STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400];
 
 const CALM = { getLanguage: () => "en-us", getDirection: () => "ltr", get: async (_, __, fallback) => fallback ?? "", translate: async () => {}, translateOnce: async () => {}, pause() {}, resume() {}, destroy: async () => {} };
+
+/** The canvases of a page. The one that is shown is the graphics chip's: from main memory, where
+ * pdf.js keeps it, WebKit copies the whole of it (15 MB) for each strip of the window it draws
+ * anew, and a book stands still while it is scrolled. What a page is put together from stays in
+ * main memory, because pdf.js reads it back: a cover with twenty see-through layers is read
+ * twenty times, and each time the chip would be waited for. */
+class Canvases {
+  #document;
+  constructor({ ownerDocument = document }) {
+    this.#document = ownerDocument;
+  }
+  create(width, height) {
+    if (!(width > 0 && height > 0)) throw new Error("a canvas without a size");
+    const canvas = this.#document.createElement("canvas");
+    this.reset({ canvas }, width, height);
+    return { canvas, context: canvas.getContext("2d", { willReadFrequently: true }) };
+  }
+  reset({ canvas }, width, height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  destroy(entry) {
+    this.reset(entry, 0, 0);
+    entry.canvas = entry.context = null;
+  }
+  getNoAlphaContext(canvas) {
+    return canvas.getContext("2d", { alpha: false });
+  }
+}
 
 export class PdfEngine {
   still = true;
@@ -33,6 +67,7 @@ export class PdfEngine {
   #glide = null; // the end of the glide that is under way, at its target or where it is now
   #kept = { page: 0, y: 0 };
   #lastTop = 0;
+  #flick = { top: 0, at: 0, speed: 0, turned: 0, on: false, lands: 0 };
   #finding = null;
   /** `{current,total}` of the find, as far as it has counted. */
   #counted = {};
@@ -42,6 +77,10 @@ export class PdfEngine {
 
   async open(stage, { url, size, place }) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = `${ASSETS}pdf.worker.min.mjs`;
+    // Pages are drawn on a thread of their own, or one with many see-through layers (the cover
+    // of a printed book) holds the scrolling for seconds. Where WebKit has no canvas for a
+    // thread (before Safari 16.4) pdf.js draws here.
+    pdfjsLib.GlobalWorkerOptions.rendererSrc = `${ASSETS}pdf.renderer.min.mjs`;
     const first = await readRange(url, 0, Math.min(size, RANGE));
     const range = new pdfjsLib.PDFDataRangeTransport(size, first);
     let failed;
@@ -64,6 +103,7 @@ export class PdfEngine {
       iccUrl: `${ASSETS}iccs/`,
       enableXfa: false,
       useSystemFonts: true,
+      CanvasFactory: Canvases,
     });
     task.onPassword = () => failed(Object.assign(new Error("This PDF is protected with a password."), { code: "password" }));
     this.document = await Promise.race([task.promise, broken]);
@@ -92,6 +132,8 @@ export class PdfEngine {
       supportsPinchToZoom: false,
       l10n: CALM,
     }));
+    const draw = pdf.forceRendering.bind(pdf);
+    pdf.forceRendering = (visible) => this.#flick.on || draw(visible);
     links.setViewer(pdf);
     const goTo = links.goToDestination.bind(links);
     links.goToDestination = (destination) => this.reader.jump(() => goTo(destination));
@@ -101,11 +143,12 @@ export class PdfEngine {
     const ready = new Promise((resolve) => bus.on("pagesinit", resolve, { once: true }));
     bus.on("pagerender", ({ pageNumber }) => this.#surface(pageNumber - 1));
     bus.on("pagerendered", ({ pageNumber }) => this.#surface(pageNumber - 1));
+    bus.on("annotationlayerrendered", ({ pageNumber }) => this.#outlines(pageNumber - 1));
     pdf.setDocument(this.document);
     links.setDocument(this.document, null);
     await ready;
     container.addEventListener("scroll", () => this.#scrolled(), { passive: true });
-    container.addEventListener("wheel", (event) => this.#wheel(event), { passive: false });
+    this.#wheels();
     container.addEventListener("pointerup", () => setTimeout(() => this.reader.selectionEnded(), 0));
     container.addEventListener("click", (event) => this.#clicked(event));
     new ResizeObserver(() => this.#resized()).observe(container);
@@ -116,6 +159,7 @@ export class PdfEngine {
     this.outline = await this.#contents();
   }
   close() {
+    clearTimeout(this.#flick.lands);
     this.#viewer?.setDocument(null);
     this.#container?.remove();
     this.document?.loadingTask.destroy();
@@ -131,6 +175,20 @@ export class PdfEngine {
     if (desk.surfaces.has(index)) return;
     const { div } = this.#page(index);
     desk.add(new Surface(index, div, desk));
+  }
+  /** Cuts the links of a page to their lines by an outline. pdf.js does it with a mask of SVG
+   * each, for which WebKit draws a picture whenever anything near it moves: on the contents of a
+   * book, forty links a page, nothing was drawn any more for as long as it was scrolled. */
+  #outlines(index) {
+    for (const link of this.#page(index).div.querySelectorAll(".annotationLayer section:has(> .quadrilateralsContainer)")) {
+      const corners = Array.from(link.querySelectorAll("clipPath > rect"), (rect) => {
+        const [x, y, width, height] = ["x", "y", "width", "height"].map((name) => 100 * Number(rect.getAttribute(name)));
+        return [[x, y], [x + width, y], [x + width, y + height], [x, y + height], [x, y]];
+      });
+      // One line through every rectangle and back again: the ways between them enclose nothing.
+      const way = [...corners, ...corners.slice(0, -1).reverse().map(([first]) => [first])].flat();
+      link.style.clipPath = way.length ? `polygon(${way.map(([x, y]) => `${short(x)}% ${short(y)}%`).join(", ")})` : "none";
+    }
   }
   /** The place of something at `y` on a page. */
   placeOn(page, y) {
@@ -216,11 +274,34 @@ export class PdfEngine {
     if (this.#expected !== null && Math.abs(top - this.#expected) < 1.5) return;
     this.#expected = null;
     if (this.#glide) return;
+    this.#flies(top);
     this.#kept = this.#top();
     const moved = Math.abs(top - this.#lastTop) / this.#container.clientHeight;
     this.#lastTop = top;
     if (this.#finding) return;
     this.reader.moved("reading", moved);
+  }
+  /** Whether the pages fly past, by how fast the book was scrolled to `top`. */
+  #flies(top) {
+    const flick = this.#flick;
+    const now = performance.now();
+    const since = now - flick.at;
+    // The first movement after a rest says nothing of a speed.
+    const speed = since < LANDED ? Math.abs(top - flick.top) / Math.max(since, 1) : 0;
+    flick.speed = since < LANDED ? (flick.speed + speed) / 2 : 0;
+    flick.top = top;
+    flick.at = now;
+    const way = this.#container.clientHeight + this.#page(this.#kept.page).div.clientHeight;
+    const flew = flick.on;
+    // Once it flies it lands at half that speed, or it would begin to draw and stop again.
+    flick.on = way < flick.speed * FLIES_BY * (flew ? 2 : 1);
+    clearTimeout(flick.lands);
+    if (flick.on) flick.lands = setTimeout(() => this.#lands(), LANDED);
+    else if (flew) this.#lands();
+  }
+  #lands() {
+    this.#flick.on = false;
+    this.#viewer.update();
   }
   async go(place) {
     this.#glide?.(false);
@@ -256,6 +337,13 @@ export class PdfEngine {
   /** Moves to `top` in a short glide, which a reader's eye can follow. */
   #glideTo(top) {
     this.#glide?.(true);
+    // Turned again before the last page had time to be seen (a key that is held): it flies.
+    const flick = this.#flick;
+    const now = performance.now();
+    flick.on = now - flick.turned < FLIES_BY / 2;
+    flick.turned = now;
+    clearTimeout(flick.lands);
+    if (flick.on) flick.lands = setTimeout(() => this.#lands(), FLIES_BY / 2);
     const container = this.#container;
     const from = container.scrollTop;
     const to = clamp(top, 0, this.#end());
@@ -361,13 +449,35 @@ export class PdfEngine {
   restyle() {
     this.#scale();
   }
+  /** Listens to the wheel. A listener that may hold a scroll back makes every movement of the
+   * fingers wait until the page has a moment for it. So there is one only while something is to
+   * be held back: with ctrl down, which makes a pinch of it, and while a stroke is drawn. */
+  #wheels() {
+    const container = this.#container;
+    const wheel = (event) => this.#wheel(event);
+    const holds = { ctrl: false, stroke: false };
+    container.addEventListener("wheel", (event) => {
+      this.#glide?.(false);
+      if (event.ctrlKey === holds.ctrl) return;
+      // Ctrl went down or up while the keyboard was elsewhere in the window: nobody said so.
+      this.holdWheel("ctrl", event.ctrlKey);
+      if (event.ctrlKey) wheel(event);
+    }, { passive: true });
+    this.holdWheel = (why, on) => {
+      holds[why] = on;
+      if (holds.ctrl || holds.stroke) container.addEventListener("wheel", wheel, { passive: false });
+      else container.removeEventListener("wheel", wheel);
+    };
+    window.addEventListener("keydown", (event) => event.key === "Control" && this.holdWheel("ctrl", true));
+    window.addEventListener("keyup", (event) => event.key === "Control" && this.holdWheel("ctrl", false));
+    window.addEventListener("blur", () => this.holdWheel("ctrl", false));
+  }
   #wheel(event) {
     // A pinch on a trackpad comes as a wheel with ctrl, or as WebKit's gesture events.
     if (event.ctrlKey) {
       event.preventDefault();
       this.reader.setZoom(clamp(this.percent * Math.exp(-event.deltaY / 160), 50, 400));
     } else if (this.reader.desk.gesturing) event.preventDefault();
-    else this.#glide?.(false);
   }
 
   // ----- words

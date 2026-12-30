@@ -206,11 +206,52 @@ fn mobi() -> Vec<u8> {
 /// A PDF of `pages` pages of A5 with lines of text in one of the fonts every reader has; the
 /// heading of each is a link to the web.
 fn pdf(pages: usize) -> Vec<u8> {
+    let pages: Vec<(String, String)> = (1..=pages)
+        .map(|page| {
+            let mut text = format!("BT /F1 20 Tf 50 530 Td (Page {page} of the river) Tj ET\n");
+            for line in 0..20 {
+                text += &format!(
+                    "BT /F1 12 Tf 50 {} Td (Line {line} on page {page}, where the boat went past the mill.) Tj ET\n",
+                    490 - 22 * line
+                );
+            }
+            let link = "<< /Type /Annot /Subtype /Link /Rect [50 525 250 550] /Border [0 0 0] /A << /S /URI /URI (https://example.com/more) >> >>";
+            (text, format!("/Annots [{link}]"))
+        })
+        .collect();
+    pdf_of(&pages)
+}
+
+/// The contents of a printed book: forty links a page, each of two pieces (the number of a
+/// chapter, and its title with a gap before it) as `QuadPoints` say.
+fn contents_pdf(pages: usize) -> Vec<u8> {
+    let pages: Vec<(String, String)> = (0..pages)
+        .map(|page| {
+            let (mut text, mut links) = (String::new(), String::new());
+            for line in 0..40 {
+                let (low, high) = (550 - 13 * line, 560 - 13 * line);
+                text += &format!(
+                    "BT /F1 9 Tf 50 {} Td ({page}.{line}) Tj 60 0 Td (How the boat went past the mill) Tj ET\n",
+                    low + 2
+                );
+                links += &format!(
+                    "<< /Type /Annot /Subtype /Link /Rect [50 {low} 250 {high}] /Border [0 0 0] /QuadPoints [50 {high} 80 {high} 50 {low} 80 {low} 110 {high} 250 {high} 110 {low} 250 {low}] /A << /S /URI /URI (https://example.com/{page}/{line}) >> >> "
+                );
+            }
+            (text, format!("/Annots [{links}]"))
+        })
+        .collect();
+    pdf_of(&pages)
+}
+
+/// A PDF of these pages: what is drawn on each, and what else its dictionary says.
+fn pdf_of(pages: &[(String, String)]) -> Vec<u8> {
     let mut objects: Vec<String> = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         format!(
-            "<< /Type /Pages /Count {pages} /Kids [{}] >>",
-            (0..pages)
+            "<< /Type /Pages /Count {} /Kids [{}] >>",
+            pages.len(),
+            (0..pages.len())
                 .map(|n| format!("{} 0 R", 4 + 2 * n))
                 .collect::<Vec<_>>()
                 .join(" ")
@@ -218,16 +259,9 @@ fn pdf(pages: usize) -> Vec<u8> {
         "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>"
             .to_string(),
     ];
-    for page in 1..=pages {
-        let mut text = format!("BT /F1 20 Tf 50 530 Td (Page {page} of the river) Tj ET\n");
-        for line in 0..20 {
-            text += &format!(
-                "BT /F1 12 Tf 50 {} Td (Line {line} on page {page}, where the boat went past the mill.) Tj ET\n",
-                490 - 22 * line
-            );
-        }
+    for (text, more) in pages {
         objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] /Annots [<< /Type /Annot /Subtype /Link /Rect [50 525 250 550] /Border [0 0 0] /A << /S /URI /URI (https://example.com/more) >> >>] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] {more} /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
             objects.len() + 2
         ));
         objects.push(format!(
@@ -891,6 +925,139 @@ pub(super) fn nothing_is_told_late_or_as_something_else(report: &mut Report, rul
 }
 
 /// Books that are not as they should be, and a reader who does two things at once.
+/// A PDF scrolls while its pages are drawn. 0.14.0 drew two frames in three seconds on the
+/// contents of a printed book, and waited for the graphics chip again for each see-through layer
+/// of a cover.
+pub(super) fn a_book_scrolls_while_it_is_drawn(report: &mut Report, rules: &Path) {
+    let book = Book::open(&contents_pdf(30), &How::new("pdf"), rules);
+    wait(Duration::from_millis(600));
+
+    // What made it stand still, by name: a mask for each link, pages in main memory, and pages
+    // drawn where the scrolling is.
+    let kept = book.js(
+        r##"
+        const links = Array.from(document.querySelectorAll("#pages .linkAnnotation"));
+        const [link] = links;
+        const box = link.getBoundingClientRect();
+        const at = (share) => link.contains(document.elementFromPoint(box.left + box.width * share, box.top + box.height / 2));
+        return JSON.stringify({
+            links: links.length >= 40,
+            masks: links.filter((link) => /url/.test(getComputedStyle(link).clipPath)).length,
+            pieces: [at(0.05), at(0.22), at(0.6)],
+            read: Array.from(document.querySelectorAll("#pages .page canvas"), (canvas) => canvas.getContext("2d").getContextAttributes().willReadFrequently ?? false).filter(Boolean).length,
+        });
+        "##,
+    );
+    report.check(
+        kept == r#"{"links":true,"masks":0,"pieces":[true,false,true],"read":0}"#,
+        &format!("the links of a page are cut to their pieces without a mask ({kept})"),
+    );
+
+    // A frame is drawn for every movement, on pages that were never seen before. On this many
+    // links the reader of 0.14.0 drew two in all; a busy Mac still draws many.
+    let frames = book.js(r##"
+        const pages = document.getElementById("pages");
+        let here = 0;
+        for (const name of ["fillText", "fill", "stroke"]) {
+            const draw = CanvasRenderingContext2D.prototype[name];
+            CanvasRenderingContext2D.prototype[name] = function (...given) {
+                if (this.canvas.width * this.canvas.height > 100_000) here++; // a page's
+                return draw.apply(this, given);
+            };
+        }
+        const start = performance.now();
+        let [frames, last, longest] = [0, start, 0];
+        await new Promise((done) => {
+            const step = () => {
+                const now = performance.now();
+                [frames, longest, last] = [frames + 1, Math.max(longest, now - last), now];
+                if (now - start > 2000) return done();
+                pages.scrollTop += 25;
+                requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+        });
+        return JSON.stringify([frames, Math.round(longest), here]);
+        "##);
+    let [drawn, longest, here]: [u32; 3] = serde_json::from_str(&frames).unwrap_or_default();
+    report.note(&format!(
+        "contents: {drawn} frames in two seconds, the longest {longest} ms"
+    ));
+    report.check(
+        drawn >= 30 && longest < 1000,
+        &format!("the contents of a book scroll ({drawn} frames in two seconds, {longest} ms)"),
+    );
+    // Where WebKit has no canvas for a thread pdf.js draws on the page's own.
+    let threads = book.js(r#"return String(typeof OffscreenCanvas !== "undefined")"#) == "true";
+    report.check(
+        !threads || (drawn > 0 && here == 0),
+        &format!("the pages are drawn on a thread of their own ({here} strokes here)"),
+    );
+
+    // A flick: what flies past is not drawn, and where it lands is.
+    let flick = book.js(
+        r##"
+        const pages = document.getElementById("pages");
+        const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+        const drawn = () => new Set(Array.from(document.querySelectorAll("#pages .page canvas"), (canvas) => canvas.closest(".page").dataset.pageNumber));
+        const show = (number) => window.innerwordBook.call("go", JSON.stringify({ place: { page: number, y: 0 } }));
+        await show(0);
+        await sleep(900);
+        const before = drawn();
+        const start = performance.now();
+        while (performance.now() - start < 700) {
+            pages.scrollTop = ((performance.now() - start) / 700) * (pages.scrollHeight * 0.8);
+            await sleep(8);
+        }
+        const flying = Array.from(drawn()).filter((page) => !before.has(page)).length;
+        const middle = () => {
+            const box = pages.getBoundingClientRect();
+            return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest(".page");
+        };
+        for (let n = 0; n < 60 && !middle()?.querySelector("canvas"); n++) await sleep(50);
+        return JSON.stringify({ flying: flying <= 6 || flying, landed: Boolean(middle()?.querySelector("canvas")) });
+        "##,
+    );
+    report.check(
+        flick == r#"{"flying":true,"landed":true}"#,
+        &format!("a flick draws where it lands and not what it passes ({flick})"),
+    );
+
+    // The wheel is nobody's to hold back, except with ctrl down, whether the page was told of
+    // the key or not, where it changes the size.
+    let wheel = book.js(
+        r##"
+        const pages = document.getElementById("pages");
+        const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+        const turn = (ctrlKey) => {
+            const event = new WheelEvent("wheel", { deltaY: -40, ctrlKey, bubbles: true, cancelable: true });
+            pages.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+        const wide = () => document.querySelector("#pages .page").clientWidth;
+        const said = [turn(false)];
+        const before = wide();
+        turn(true);
+        said.push(turn(true));
+        await sleep(400);
+        said.push(wide() > before);
+        turn(false);
+        said.push(turn(false));
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Control", ctrlKey: true }));
+        said.push(turn(true));
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+        said.push(turn(false));
+        return JSON.stringify(said);
+        "##,
+    );
+    report.check(
+        wheel == "[false,true,true,false,true,false]",
+        &format!("the wheel is held back with ctrl alone, and then it changes the size ({wheel})"),
+    );
+    let wrong = book.wrong();
+    report.check(wrong.is_empty(), &format!("nothing went wrong: {wrong:?}"));
+}
+
 pub(super) fn nothing_stands_still_or_goes_astray(report: &mut Report, rules: &Path) {
     // A page the book names and does not have: the ones after it are read all the same.
     let still = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>p</title><meta name="viewport" content="width=600, height=800"/></head><body><p>Picture</p></body></html>"#;

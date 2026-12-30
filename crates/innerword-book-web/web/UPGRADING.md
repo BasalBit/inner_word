@@ -12,7 +12,8 @@ again in the new version and change what moved.
    change that made it.
 2. pdf.js: change the exact version in `package.json`, `npm install --ignore-scripts --no-audit
    --no-fund`, then the build. It takes the *legacy* build (Safari of macOS 12.3 and later) and
-   copies what pdf.js loads by itself: the worker, the cmaps, the colour profile, the decoders
+   copies what pdf.js loads by itself: the worker, the renderer (the thread pages are drawn on),
+   the cmaps, the colour profile, the decoders
    as WebAssembly and two symbol fonts. The other standard fonts are the Mac's own
    (`useSystemFonts`); its Liberation Sans is an old one under the GPL and must not come in.
    The build fails when a rule of `pdf_viewer.css` it needs is gone, when a licence text is not
@@ -38,6 +39,12 @@ again in the new version and change what moved.
   dots to the inch where the reader's 100 % is 72 (`PER_PERCENT`); the classes `textLayer`,
   `highlight`, `selected`. A PDF's scripts never run: there is no `scriptingManager` and no
   sandbox. Pages are read by ranges (`disableAutoFetch`), so a large book opens at once.
+  **What keeps a large book scrolling** (0.14.0 stood still for seconds on the contents of a printed
+  book; `innerword-web`'s `book_scrolls` holds each): the class given as `CanvasFactory` (`create`,
+  `reset`, `destroy`, `getNoAlphaContext`; the page's canvas on the graphics chip, the others in main
+  memory), `GlobalWorkerOptions.rendererSrc`, `annotationlayerrendered` with `quadrilateralsContainer`
+  and `clipPath > rect` (the masks of links become outlines), and `forceRendering`, by which the
+  viewer draws the next page (not while pages fly past)
 - **foliate-js** (`flow-engine.js`, `books.js`): `makeBook` is not used, every format is opened
   here (`EPUB`, `MOBI`, `makeFB2`). The event `load` with `doc` and `index`, `relocate` with
   `reason`, `create-overlay`, `draw-annotation`, `show-annotation`, `link` and

@@ -770,6 +770,9 @@ fn main() -> ExitCode {
     if wanted("book_astray") {
         book::nothing_stands_still_or_goes_astray(&mut report, &rules);
     }
+    if wanted("book_scrolls") {
+        book::a_book_scrolls_while_it_is_drawn(&mut report, &rules);
+    }
     if wanted("book_pages") {
         book::notes_on_pages(&mut report, &rules);
     }

@@ -91,6 +91,7 @@ export class Desk {
       target.removeEventListener("pointerup", onUp);
       target.removeEventListener("pointercancel", onCancel);
       this.#gesture = null;
+      this.reader.engine.holdWheel?.("stroke", false);
       end(whole);
       this.reader.statusChanged();
     };
@@ -101,6 +102,7 @@ export class Desk {
     target.addEventListener("pointerup", onUp);
     target.addEventListener("pointercancel", onCancel);
     this.#gesture = { finish: over };
+    this.reader.engine.holdWheel?.("stroke", true);
     this.reader.statusChanged();
   }
   /** Ends the gesture that is under way as if the pointer had been let go now. */

@@ -281,6 +281,7 @@ details[open] > summary { padding-bottom: 12px; }
 .example--page picture { width: min(82%, 335px); }
 .example--page img { border-radius: 1px; }
 .example--chat picture { width: min(100%, 370px); }
+.example--book picture { width: min(100%, 430px); }
 .example--board img { box-shadow: none; }
 .night .example--board img { filter: invert(93%) hue-rotate(180deg); }
 .example--idle { display: none; }

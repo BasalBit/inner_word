@@ -1838,6 +1838,72 @@ fn export_on_a_book_offers_the_file_and_the_notes(cx: &mut TestAppContext) {
     assert!(vcx.did_prompt_for_new_path());
 }
 
+#[gpui::test]
+fn the_exports_of_a_folder_leave_its_books_out_and_say_so(cx: &mut TestAppContext) {
+    use innerword_app::export::{
+        ExportChoice, ExportDestination, ExportScope, ExportTarget, books_left_out_sentence,
+    };
+    let (desk, vcx) = desk(cx);
+    let folder = desk.library.update(vcx, |library, cx| {
+        let folder = library.create_folder(None, "Shelf", cx).unwrap().id;
+        library
+            .move_document(desk.book, Some(folder), None, cx)
+            .unwrap();
+        folder
+    });
+    add_document(
+        &desk.library,
+        Some(folder),
+        &simple_document("Chapter 1", "The ferry came in late."),
+        vcx,
+    );
+    let out = tempfile::tempdir().unwrap();
+    let text = out.path().join("shelf.txt");
+    desk.workspace.update_in(vcx, |workspace, window, cx| {
+        let choice = ExportChoice::new(
+            ExportScope::Folder,
+            innerword_export::ExportFormat::PlainText,
+            ExportDestination::File,
+        );
+        workspace.export_target(ExportTarget::Folder(folder), choice, window, cx);
+    });
+    vcx.run_until_parked();
+    vcx.simulate_new_path_selection(|_| Some(text.clone()));
+    vcx.run_until_parked();
+    let written = std::fs::read_to_string(&text).unwrap();
+    assert!(written.contains("The ferry came in late."), "{written}");
+    assert!(!written.contains("Walden"), "{written}");
+    let pdf = out.path().join("shelf.pdf");
+    desk.workspace.update_in(vcx, |workspace, window, cx| {
+        workspace.export_pdf(
+            ExportTarget::Folder(folder),
+            ExportScope::Folder,
+            window,
+            cx,
+        )
+    });
+    vcx.run_until_parked();
+    vcx.simulate_new_path_selection(|_| Some(pdf.clone()));
+    let started = Instant::now();
+    while desk
+        .workspace
+        .read_with(vcx, |w, _| w.pdf_exporting())
+        .is_some()
+        || !pdf.exists()
+    {
+        assert!(started.elapsed() < Duration::from_secs(20), "no PDF");
+        vcx.run_until_parked();
+        vcx.executor().advance_clock(Duration::from_millis(5));
+    }
+    vcx.run_until_parked();
+    let said = desk.toasts(vcx);
+    let told = said
+        .iter()
+        .filter(|toast| toast.contains(&books_left_out_sentence(1)))
+        .count();
+    assert_eq!(told, 2, "the text and the PDF: {said:?}");
+}
+
 // ----- no page engine ---------------------------------------------------------------------------
 
 #[gpui::test]

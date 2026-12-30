@@ -8,7 +8,7 @@
 //! | `book:go:<fraction>` | goes to a place of the book as a jump does (`0.5`: the middle) |
 //! | `book:turn:<n>` | turns `n` pages on, or back when `n` is below zero, one by one, as the reader does |
 //! | `book:press:<keys>` | sends real key events to the web view (`right shift-space p`), as AppKit hands them to the first responder; not the menu bar's half |
-//! | `book:ink:<json>` | draws on the page as a pointer does: `{"tool": "pencil", "points": [[0.2, 0.2], …]}`, in shares of the view |
+//! | `book:ink:<json>` | chooses the tool by its key and drags the left button over the page: `{"tool": "pencil", "points": [[0.2, 0.2], …]}`, in shares of the view |
 //! | `book:notes` | asks the page for what it has not handed over, and logs the notes as Markdown |
 //! | `book:js:<script>` | evaluates a script in the page and logs the answer |
 
@@ -189,8 +189,29 @@ pub async fn run(step: BookStep, window: AnyWindowHandle, cx: &mut AsyncApp) -> 
             }
         }
         BookStep::Ink { tool, points } => {
-            let answer = evaluate(&ink_script(&tool, &points), &workspace, cx).await?;
-            eprintln!("[automation] book: ink {answer}");
+            let Some(view) =
+                workspace.update(cx, |workspace, _, _| workspace.book_native_view())?
+            else {
+                bail!("book:ink: no book is shown in WebKit");
+            };
+            let size = evaluate("[innerWidth, innerHeight]", &workspace, cx).await?;
+            // A script's answer comes as text, written as JSON.
+            let [width, height]: [f64; 2] = serde_json::from_str::<String>(&size)
+                .and_then(|size| serde_json::from_str(&size))
+                .with_context(|| format!("book:ink: the page's size is {size}"))?;
+            let key = match tool.as_str() {
+                "highlighter" => "h",
+                "eraser" => "e",
+                _ => "p",
+            };
+            crate::board_steps::press(view, key)?;
+            pause(cx, TURN_PAUSE).await;
+            let points: Vec<[f64; 2]> = points
+                .iter()
+                .map(|[x, y]| [x * width, y * height])
+                .collect();
+            crate::board_steps::drag(view, &points)?;
+            eprintln!("[automation] book: ink over {} points", points.len());
             pause(cx, TURN_PAUSE).await;
         }
         BookStep::Notes => {
@@ -232,32 +253,6 @@ async fn evaluate(
         Some(Err(error)) => bail!("the script failed: {error}"),
         None => bail!("the page gave no answer"),
     })
-}
-
-/// A line drawn by a pointer in the page: down at the first point, over the
-/// others, up at the last, handed to the page at whatever lies under it.
-fn ink_script(tool: &str, points: &[[f64; 2]]) -> String {
-    let key = match tool {
-        "highlighter" => "h",
-        "eraser" => "e",
-        _ => "p",
-    };
-    let points = serde_json::to_string(points).unwrap_or_else(|_| "[]".to_string());
-    format!(
-        "(() => {{ \
-         const key = {{ key: '{key}', bubbles: true, cancelable: true }}; \
-         document.body.dispatchEvent(new KeyboardEvent('keydown', key)); \
-         const at = {points}.map(([x, y]) => [x * innerWidth, y * innerHeight]); \
-         const under = document.elementFromPoint(at[0][0], at[0][1]) || document.body; \
-         const send = (type, [x, y], buttons) => under.dispatchEvent(new PointerEvent(type, {{ \
-           clientX: x, clientY: y, pointerId: 1, isPrimary: true, pointerType: 'mouse', \
-           button: type === 'pointermove' ? -1 : 0, buttons, pressure: buttons ? 0.5 : 0, \
-           bubbles: true, cancelable: true, composed: true }})); \
-         send('pointerdown', at[0], 1); \
-         for (const point of at.slice(1)) send('pointermove', point, 1); \
-         send('pointerup', at[at.length - 1], 0); \
-         return `${{at.length}} points on ${{under.tagName.toLowerCase()}}`; }})()"
-    )
 }
 
 #[cfg(test)]

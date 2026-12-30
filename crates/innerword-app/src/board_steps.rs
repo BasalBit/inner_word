@@ -317,6 +317,53 @@ pub fn press(view: *mut std::ffi::c_void, stroke: &str) -> Result<()> {
     Ok(())
 }
 
+/// Drags the left button over the web view at `view`, from the first of
+/// `points` to the last (in the view's own points, from its top left
+/// corner): the events a hand's drag makes, given to the view as AppKit
+/// gives them.
+#[allow(unexpected_cfgs)]
+pub fn drag(view: *mut std::ffi::c_void, points: &[[f64; 2]]) -> Result<()> {
+    use objc::{class, msg_send, runtime::Object, sel, sel_impl};
+    const DOWN: usize = 1;
+    const UP: usize = 2;
+    const DRAGGED: usize = 6;
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        bail!("no points to drag over");
+    };
+    let view = view as *mut Object;
+    // SAFETY: AppKit's own classes and selectors, on the main thread, with
+    // a live web view, whose coordinates begin at the top.
+    unsafe {
+        let window: *mut Object = msg_send![view, window];
+        if window.is_null() {
+            bail!("the web view has no window");
+        }
+        let number: isize = msg_send![window, windowNumber];
+        let make = |kind: usize, [x, y]: [f64; 2]| -> *mut Object {
+            let info: *mut Object = msg_send![class!(NSProcessInfo), processInfo];
+            let uptime: f64 = msg_send![info, systemUptime];
+            let nowhere = std::ptr::null_mut::<Object>();
+            let at: CGPoint = msg_send![view, convertPoint: CGPoint { x, y } toView: nowhere];
+            msg_send![class!(NSEvent),
+                mouseEventWithType: kind
+                location: at
+                modifierFlags: 0usize
+                timestamp: uptime
+                windowNumber: number
+                context: nowhere
+                eventNumber: 0isize
+                clickCount: 1isize
+                pressure: if kind == UP { 0f32 } else { 1f32 }]
+        };
+        let _: () = msg_send![view, mouseDown: make(DOWN, *first)];
+        for point in &points[1..] {
+            let _: () = msg_send![view, mouseDragged: make(DRAGGED, *point)];
+        }
+        let _: () = msg_send![view, mouseUp: make(UP, *last)];
+    }
+    Ok(())
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct CGPoint {

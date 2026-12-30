@@ -295,3 +295,31 @@ what a later version would compare between two Macs.
   page's own is pressed in its place, which the app's rule for links then judges as everywhere.
 - A Kindle book that was cut off would open as far as it goes; the reader looks whether its last record is
   there and says that the file is damaged.
+
+### In the app (`innerword-app`, `innerword-library`)
+
+- `books.rs` (what the view is served, the fake engine's book), `workspace/book.rs` (the open book, its
+  commands, its ends), `workspace/book_writes.rs` (what waits to be stored), `workspace/book_import.rs`,
+  `workspace/book_export.rs`, `book_steps.rs`.
+- **What is read and written is one queue.** A batch of it is on its way to the background connection at a
+  time; what comes meanwhile waits behind it, a newer place takes the older one's turn. A batch that fails
+  goes back and is tried again every five seconds; the reader is told once, and the save state says so until
+  it worked. At an end what still cannot be stored is written to `Recovered/book-<id>-<ms>.json` beside the
+  library, and a toast shows where.
+- **Every end asks the page first** for what it has not posted (at most a second): another item, the trash,
+  Reload, Save Now, an export, the window, quitting, a signal, an agent's request while a book is closing.
+  A quit nobody announced stores what was posted. The page posts a place 300 ms after the last movement, so a
+  process that is killed while the pages move loses that movement and nothing before it.
+- **Furthest** moves only by reading; reading on where a jump went counts.
+- **Import** of a file whose book is in the trash brings that book back, with its place and its notes. It
+  works without a page engine too. A picture chosen with Insert > Image… is never taken for a book.
+- **Keys.** The turns and the letters of the tools are the page's own and are listed as fixed rows "On a
+  book"; the commands beside them can be given keys. Everything with `cmd` is changeable.
+- Print, the PDF export, the version history, comments and the document settings say why a book has none. The
+  exports of a folder leave its books out and say so.
+- `page=` in `state` is the page at the upper edge of the view, the status bar names the one that is mostly
+  seen. `book:ink` is a real drag of the left button; a script's own events do not reach the
+  pages of a comic, which are behind foliate's shadow roots.
+- Run by hand with a PDF of 400 pages and one of 600 (315 MB), an EPUB, a MOBI, an AZW3, an FB2 and a CBZ:
+  each opened after a relaunch at the place it was left at, with its notes; the PDF, the EPUB also after
+  `SIGTERM` right behind a turn and `SIGKILL` a second behind one.

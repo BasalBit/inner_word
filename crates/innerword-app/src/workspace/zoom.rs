@@ -309,7 +309,7 @@ impl Workspace {
             root = root.on_boxed_action(
                 action.as_ref(),
                 cx.listener(move |this, _: &dyn gpui::Action, _, cx| {
-                    this.zoom_book(ZoomTo::Percent(percent.into()), cx)
+                    this.zoom_book(ZoomTo::Percent(percent), cx)
                 }),
             );
         }

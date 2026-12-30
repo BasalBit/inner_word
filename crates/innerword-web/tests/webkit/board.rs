@@ -252,7 +252,7 @@ pub(super) fn frames_never_reach_the_bridge(report: &mut Report, rules: &Path) {
             (
                 "index.html",
                 html(
-                    r#"<!doctype html><title>Frames</title><body>
+                    r#"<!doctype html><title>Frames</title><script src="listen.js"></script><body>
 <iframe id="file" src="inner.html"></iframe>
 <iframe id="srcdoc" srcdoc="<script src=&quot;inner.js&quot;></script>"></iframe>
 <iframe id="inline" srcdoc="<script>top.__ran = (top.__ran || []).concat(['inline']); top.webkit.messageHandlers.innerwordBoard.postMessage(JSON.stringify({ kind: 'inline' }));</script>"></iframe>
@@ -260,10 +260,18 @@ pub(super) fn frames_never_reach_the_bridge(report: &mut Report, rules: &Path) {
 <script src="app.js"></script></body>"#,
                 ),
             ),
+            // Before the frames: the `data:` frame posts once, as it loads, and a listener
+            // that came with `app.js`, after them, now and then heard nothing of it (CI).
+            (
+                "listen.js",
+                js(
+                    "window.__ran = window.__ran || []; window.addEventListener('message', (e) => { window.__ran = window.__ran.concat([String(e.data)]); });",
+                ),
+            ),
             (
                 "app.js",
                 js(
-                    "window.__ran = window.__ran || []; window.addEventListener('message', (e) => { window.__ran = window.__ran.concat([String(e.data)]); }); if (window.webkit && window.webkit.messageHandlers.innerwordBoard) window.webkit.messageHandlers.innerwordBoard.postMessage(JSON.stringify({ kind: 'ready' }));
+                    "if (window.webkit && window.webkit.messageHandlers.innerwordBoard) window.webkit.messageHandlers.innerwordBoard.postMessage(JSON.stringify({ kind: 'ready' }));
 const frame = (id, sandbox) => { const f = document.createElement('iframe'); f.id = id; if (sandbox) f.setAttribute('sandbox', 'allow-scripts allow-same-origin'); f.srcdoc = '<script src=\"inner.js\"></script>'; document.body.appendChild(f); };
 frame('made', false);
 frame('sandboxed', true);

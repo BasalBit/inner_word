@@ -1,6 +1,6 @@
 //! Where a reader is in a book.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::limits::{MAX_CFI_BYTES, MAX_PAGE};
 
@@ -43,13 +43,22 @@ pub enum Spot {
 
 #[derive(Serialize, Deserialize)]
 struct RawPlace {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Any number when it is read: `131.0` is a page too.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "whole"
+    )]
     page: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     y: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cfi: Option<String>,
     fraction: f64,
+}
+
+fn whole<S: Serializer>(page: &Option<f64>, serializer: S) -> Result<S::Ok, S::Error> {
+    page.map(|page| page as u32).serialize(serializer)
 }
 
 impl Place {

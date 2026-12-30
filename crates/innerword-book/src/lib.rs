@@ -22,13 +22,19 @@
 mod manifest;
 mod markdown;
 mod note;
+mod pieces;
 mod place;
 mod refusal;
+mod sniff;
+mod xml;
+mod zip;
 
 pub mod limits;
 
 pub use manifest::{BookKind, Manifest, ManifestError, Part};
 pub use markdown::notes_as_markdown;
 pub use note::{Color, Ink, Marking, Note, NoteError, NoteKind, Rect, TextBox, Written};
+pub use pieces::{Piece, Pieces, Stopped, WriteOutError, write_out};
 pub use place::{Place, Spot};
 pub use refusal::{Refusal, Unsupported};
+pub use sniff::{Sniffed, sniff};

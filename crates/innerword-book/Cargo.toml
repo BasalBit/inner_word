@@ -23,3 +23,7 @@ sha2 = "0.10"
 flate2 = "1"
 # FB2 and old Kindle books are often written in windows-1251 and windows-1252.
 encoding_rs = "0.8"
+
+[dev-dependencies]
+# Archives as other programs write them, for the tests.
+zip = { version = "2", default-features = false, features = ["deflate"] }

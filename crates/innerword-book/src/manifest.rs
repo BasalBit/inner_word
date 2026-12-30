@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::limits::MAX_BOOK_BYTES;
+use crate::limits::{MAX_BOOK_BYTES, PART_BYTES};
+use crate::pieces::Pieces;
+use crate::sniff::Sniffed;
 
 /// What the `format` field of every manifest says.
 const FORMAT: &str = "innerword-book";
@@ -123,31 +125,22 @@ pub enum ManifestError {
     Broken(&'static str),
 }
 
-/// What [`Manifest::new`] is made of, beside the parts.
-pub(crate) struct About {
-    pub(crate) kind: BookKind,
-    pub(crate) name: String,
-    pub(crate) len: u64,
-    pub(crate) sha256: String,
-    pub(crate) title: String,
-    pub(crate) authors: Vec<String>,
-    pub(crate) language: Option<String>,
-}
-
 impl Manifest {
-    pub(crate) fn made(about: About, part: u64, parts: Vec<Part>) -> Manifest {
+    /// The manifest of the file `name`, from what it says about itself and the pieces it was
+    /// read in. A book without a title of its own gets the name of its file.
+    pub fn new(name: &str, sniffed: Sniffed, pieces: Pieces) -> Manifest {
         Manifest {
             format: FORMAT.to_owned(),
             version: VERSION,
-            kind: about.kind,
-            name: about.name,
-            len: about.len,
-            sha256: about.sha256,
-            part,
-            parts,
-            title: about.title,
-            authors: about.authors,
-            language: about.language,
+            kind: sniffed.kind,
+            name: name.to_owned(),
+            len: pieces.len,
+            sha256: pieces.sha256,
+            part: PART_BYTES as u64,
+            parts: pieces.parts,
+            title: sniffed.title.unwrap_or_else(|| without_ending(name)),
+            authors: sniffed.authors,
+            language: sniffed.language,
             other: Map::new(),
         }
     }
@@ -208,6 +201,24 @@ impl Manifest {
     pub fn part_of(&self, offset: u64) -> Option<(usize, u64)> {
         (offset < self.len).then(|| ((offset / self.part) as usize, offset % self.part))
     }
+}
+
+/// The name of a file without the ending of a book.
+fn without_ending(name: &str) -> String {
+    const ENDINGS: [&str; 11] = [
+        "fb2.zip", "fbz", "fb2", "pdf", "epub", "mobi", "azw3", "azw", "prc", "cbz", "zip",
+    ];
+    for ending in ENDINGS {
+        if let Some(at) = name.len().checked_sub(ending.len() + 1)
+            && at > 0
+            && let Some(tail) = name.get(at..)
+            && tail.starts_with('.')
+            && tail[1..].eq_ignore_ascii_case(ending)
+        {
+            return name[..at].to_owned();
+        }
+    }
+    name.to_owned()
 }
 
 /// Whether `text` is exactly `digits` lowercase hex digits.

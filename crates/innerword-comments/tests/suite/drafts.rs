@@ -443,3 +443,132 @@ fn a_kept_reply_waits_for_its_thread(cx: &mut TestAppContext) {
     });
     assert_eq!(f.composer_text(cx), "Half a reply");
 }
+
+/// The document that is `number` to the app is shown.
+fn shows(
+    f: &super::support::Fixture,
+    number: i64,
+    document: Document,
+    cx: &mut gpui::VisualTestContext,
+) {
+    f.panel
+        .update(cx, |panel, cx| panel.shows_document(number, cx));
+    f.editor
+        .update(cx, |editor, cx| editor.set_document(document, cx));
+    cx.run_until_parked();
+}
+
+/// What an agent makes of `document` while it is not shown.
+fn an_agent_makes(document: &Document, change: impl FnOnce(&mut EditorState)) -> Document {
+    let mut state = EditorState::new(document.clone());
+    change(&mut state);
+    state.into_document()
+}
+
+/// An agent writes in the document while another one is open: the unfinished
+/// comment reopens in it all the same, about its words, wherever they are by
+/// then, and in no document that reads alike.
+#[gpui::test]
+fn an_unfinished_comment_finds_its_words_when_an_agent_wrote_meanwhile(cx: &mut TestAppContext) {
+    let (f, cx) = open(sample(), cx);
+    shows(&f, 1, sample(), cx);
+    f.select(0, 10, 15, cx);
+    cx.simulate_keystrokes("cmd-alt-m");
+    cx.simulate_input("Which colour?");
+    let first = f
+        .editor
+        .read_with(cx, |editor, _| editor.document().clone());
+
+    shows(&f, 2, other_document(), cx);
+    assert_eq!(f.panel.read_with(cx, |panel, _| panel.kept_drafts()), 1);
+    assert_eq!(f.composer_text(cx), "");
+
+    let written_in = an_agent_makes(&first, |state| {
+        state.set_caret(Position::new(0, 0));
+        state.insert_text("Early one morning, ");
+        state.insert_text("in May.");
+        state.insert_paragraph_break();
+        state.insert_text("Now ");
+    });
+    shows(&f, 1, written_in, cx);
+    assert_eq!(f.composer_text(cx), "Which colour?");
+    let range = draft_range(&f, cx);
+    assert_eq!(text_in(&f, range, cx), "brown");
+    assert_eq!(range.start.block, 1);
+
+    // Its words are gone for good when it comes back: what was written stays,
+    // and the composer says so. (A copy of the document has the same words at
+    // the same place.)
+    let taken_out = f.editor.read_with(cx, |editor, _| {
+        an_agent_makes(editor.document(), |state| {
+            state.select_range(range);
+            state.backspace();
+        })
+    });
+    shows(&f, 2, first, cx);
+    assert_eq!(f.composer_text(cx), "");
+    shows(&f, 1, taken_out, cx);
+    assert_eq!(f.composer_text(cx), "Which colour?");
+    assert!(f.panel.read_with(cx, |panel, _| panel.draft_target_lost()));
+
+    // Its document is deleted for good, and another one has its number.
+    shows(&f, 2, sample(), cx);
+    f.panel.update(cx, |panel, _| panel.forget_document(1));
+    assert_eq!(f.panel.read_with(cx, |panel, _| panel.kept_drafts()), 0);
+    shows(&f, 1, other_document(), cx);
+    assert_eq!(f.composer_text(cx), "");
+}
+
+/// An unfinished answer to a comment that an agent answered, resolved or deleted
+/// while another document was open.
+#[gpui::test]
+fn an_unfinished_answer_is_there_whatever_became_of_its_comment(cx: &mut TestAppContext) {
+    let (f, cx) = open(sample(), cx);
+    shows(&f, 1, sample(), cx);
+    let thread = f.comment(0, 4, 9, "Tighten this", cx);
+    cx.simulate_keystrokes("cmd-2 r");
+    cx.simulate_input("Half a reply");
+    let mut document = f
+        .editor
+        .read_with(cx, |editor, _| editor.document().clone());
+    let changes: [fn(&mut EditorState, innerword_core::CommentId); 2] = [
+        |state, thread| {
+            state.edit_comment(thread, "Tighten all of this");
+            state.add_reply(thread, "Yes!", "Bea", 5);
+        },
+        |state, thread| {
+            state.resolve_comment(thread);
+        },
+    ];
+    for change in changes {
+        document = an_agent_makes(&document, |state| change(state, thread));
+        shows(&f, 2, sample(), cx);
+        assert_eq!(f.composer_text(cx), "");
+        shows(&f, 1, document.clone(), cx);
+        assert_eq!(f.composer_text(cx), "Half a reply");
+        f.panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.draft(), Some(&DraftKind::Reply { thread }));
+            assert!(panel.listed_threads().any(|entry| entry.id == thread));
+        });
+    }
+
+    document = an_agent_makes(&document, |state| {
+        state.delete_comment(thread);
+        state.set_caret(Position::new(0, 0));
+        state.insert_text("So ");
+    });
+    shows(&f, 2, sample(), cx);
+    shows(&f, 1, document, cx);
+    assert_eq!(f.composer_text(cx), "Half a reply");
+    let range = draft_range(&f, cx);
+    assert_eq!(text_in(&f, range, cx), "quick");
+    cx.simulate_keystrokes("cmd-2 enter");
+    let id = f.active(cx).unwrap();
+    f.panel.read_with(cx, |panel, _| {
+        let entry = panel.thread(id).unwrap();
+        assert_eq!(
+            (entry.quote.as_str(), entry.thread.body.as_str()),
+            ("quick", "Half a reply")
+        );
+    });
+}

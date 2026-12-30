@@ -8,7 +8,7 @@ use innerword_app::{
     settings::keys,
     workspace::{AUTOSAVE_DELAY, MAX_AUTOSAVE_WAIT, RETRY_DELAY},
 };
-use innerword_core::{Document, Movement, Position};
+use innerword_core::{Document, EditorState, Movement, Position};
 use innerword_library::{DocumentContent, Library, LibraryItem};
 
 use super::*;
@@ -454,4 +454,70 @@ fn steady_typing_is_saved_without_a_pause(cx: &mut TestAppContext) {
         stored_text(&library, id, vcx).matches('x').count(),
         typed as usize
     );
+}
+
+/// A comment that is half written waits for its document, and the note that
+/// says so comes where it waits: with another document on the screen, not
+/// where a version of its own is brought back and the comment is open all the
+/// while. An agent that writes in front of its words meanwhile takes nothing
+/// from it.
+#[gpui::test]
+fn a_half_written_comment_is_said_to_wait_where_it_waits(cx: &mut TestAppContext) {
+    init(cx);
+    let library = library(cx);
+    let other = add_document(&library, None, &simple_document("Other", "Words."), cx);
+    let id = add_document(&library, None, &simple_document("Notes", "Some text."), cx);
+    let version = library.update(cx, |library, cx| {
+        library.create_snapshot(id, cx).unwrap();
+        library.snapshots(id).unwrap()[0].id
+    });
+    let (workspace, vcx) = open_workspace(&library, cx);
+    let opens = |id, vcx: &mut gpui::VisualTestContext| {
+        workspace.update_in(vcx, |w, window, cx| w.open_document(id, true, window, cx));
+        vcx.run_until_parked();
+    };
+    let waits = |vcx: &mut gpui::VisualTestContext| {
+        workspace.read_with(vcx, |w, cx| {
+            let layer = w.toast_layer().read(cx);
+            let mut notes = layer.toasts().map(|toast| toast.message.to_string());
+            notes.any(|note| note.starts_with("Your unfinished comment was kept."))
+        })
+    };
+    let is_open = |vcx: &mut gpui::VisualTestContext| {
+        workspace.read_with(vcx, |w, cx| w.comments().read(cx).is_composing())
+    };
+    opens(id, vcx);
+    vcx.simulate_keystrokes("cmd-down alt-shift-left cmd-alt-m");
+    vcx.simulate_input("Why this one?");
+    assert!(is_open(vcx));
+
+    let restored = workspace.update_in(vcx, |w, window, cx| w.restore_version(version, window, cx));
+    vcx.run_until_parked();
+    assert!(restored && is_open(vcx) && !waits(vcx));
+
+    opens(other, vcx);
+    assert!(!is_open(vcx) && waits(vcx));
+    library.update(vcx, |library, cx| {
+        let stored = Document::from_json(&library.document(id).unwrap().content).unwrap();
+        let mut agent = EditorState::new(stored);
+        agent.set_caret(Position::new(0, "Notes".len()));
+        agent.insert_paragraph_break();
+        agent.insert_text("Written by an agent.");
+        let form = StoredForm::of(agent.document(), None);
+        library.save_document(id, &form.content(), cx).unwrap();
+    });
+    opens(id, vcx);
+    assert!(is_open(vcx));
+    // Sent, it is about the words it was begun on.
+    vcx.simulate_keystrokes("cmd-2 cmd-enter");
+    vcx.run_until_parked();
+    let about = workspace.read_with(vcx, |w, cx| {
+        let document = w.editor().read(cx).document().clone();
+        let threads = document.threads_in_order();
+        assert_eq!(threads.len(), 1);
+        let ranges = document.comment_ranges(threads[0]);
+        assert_eq!(ranges.len(), 1);
+        document.text_in(ranges[0])
+    });
+    assert_eq!(about, "text.");
 }

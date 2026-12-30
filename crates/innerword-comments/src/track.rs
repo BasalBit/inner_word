@@ -93,6 +93,23 @@ impl RangeTracker {
         self.collect_text();
     }
 
+    /// Brings the pieces up to date in the same document read anew, which
+    /// somebody has changed in the meantime: nobody says what changed, so the
+    /// blocks are known by their ids. A piece that is not where it was is
+    /// where its text stands in the document, when it stands there once.
+    pub fn find_again(&mut self, document: &Document) {
+        let everything = BlockSplice {
+            start: 0,
+            old_len: usize::MAX,
+            new_len: document.blocks().len(),
+        };
+        for piece in &mut self.pieces {
+            piece.update(document, Some(everything));
+            piece.find_anywhere(document);
+        }
+        self.collect_text();
+    }
+
     fn collect_text(&mut self) {
         self.text = self
             .pieces
@@ -208,6 +225,22 @@ impl PieceTracker {
             }
         }
         self.settle(document);
+    }
+
+    /// Takes a range whose text is gone from its place to the one place in
+    /// `document` that has the text.
+    fn find_anywhere(&mut self, document: &Document) {
+        let Some(lost) = self.lost.as_deref().filter(|_| self.is_lost()) else {
+            return;
+        };
+        let blocks = document.blocks().iter().enumerate();
+        let mut places = blocks.flat_map(|(block, it)| {
+            (it.text().match_indices(lost)).map(move |(start, text)| (block, start, text.len()))
+        });
+        if let (Some((block, start, len)), None) = (places.next(), places.next()) {
+            self.range = TextRange::in_block(block, start, start + len);
+            self.settle(document);
+        }
     }
 
     /// Clamps the range to `document` and remembers the text around it.

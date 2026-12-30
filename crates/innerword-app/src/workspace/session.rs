@@ -304,6 +304,8 @@ impl Workspace {
         });
         let custom_title = self.title_was_chosen(&stored.meta, &loaded, cx);
 
+        self.comments
+            .update(cx, |comments, cx| comments.shows_document(id.0, cx));
         self.editor.update(cx, |editor, cx| {
             editor.set_document(loaded.document, cx);
             editor.set_read_only(false, cx);

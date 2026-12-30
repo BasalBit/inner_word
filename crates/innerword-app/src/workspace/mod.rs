@@ -1811,6 +1811,8 @@ impl Workspace {
                     .update(cx, |library, cx| library.remove_setting(&key, cx))
                     .ok();
                 self.forget_assistant_conversation(*id, cx);
+                self.comments
+                    .update(cx, |comments, _| comments.forget_document(id.0));
             }
             _ => {}
         }

@@ -157,16 +157,18 @@ struct KeptDraft {
     text: String,
     original: String,
     fingerprint: String,
-    /// `Some` while the draft belongs to the document that is open and its
-    /// target is still followed through edits.
+    /// Follows the target through edits while the draft belongs to the
+    /// document that is open, and finds it again when that one is back.
     tracker: Option<RangeTracker>,
     /// The pieces of text a new comment was for, as they were when the
     /// draft was set aside (the cells of a table, or one range).
     pieces: Vec<TextRange>,
     /// Whether the draft belongs to the document that is open now. Once
-    /// that document was replaced, the fingerprint decides where the draft
-    /// fits.
+    /// that document was replaced, its number says where the draft fits, or
+    /// the fingerprint where the app gave none.
     live: bool,
+    /// The document it belongs to ([`CommentsPanel::shows_document`]).
+    document: Option<i64>,
 }
 
 /// One row of the thread list.
@@ -228,6 +230,9 @@ pub struct CommentsPanel {
     pub(crate) draft: Option<Draft>,
     /// Unfinished comments that were set aside, oldest first.
     kept: Vec<KeptDraft>,
+    /// The document the editor shows, by the app's number for it, where the
+    /// app says it ([`CommentsPanel::shows_document`]).
+    document: Option<i64>,
     /// Block changes reported by the editor that the draft targets were
     /// not moved through yet.
     pending_splice: Option<BlockSplice>,
@@ -392,6 +397,7 @@ impl CommentsPanel {
             selected_reply: None,
             draft: None,
             kept: Vec::new(),
+            document: None,
             pending_splice: None,
             confirming: None,
             composer,
@@ -478,10 +484,11 @@ impl CommentsPanel {
             return;
         }
         let had_focus = self.has_focus(window, cx);
-        self.reset_for_new_document(cx);
+        let kept = self.reset_for_new_document(cx);
         self.editor = editor;
         self._editor_subscriptions = Self::subscribe_to_editor(&self.editor, window, cx);
         self.attach_editor(cx);
+        self.say_that_it_waits(kept, cx);
         if had_focus {
             self.editor.read(cx).focus(window);
         }
@@ -753,8 +760,9 @@ impl CommentsPanel {
             EditorEvent::SettingsChanged => self.track_edit(None, cx),
             EditorEvent::DocumentReplaced => {
                 let had_focus = self.has_focus(window, cx);
-                self.reset_for_new_document(cx);
+                let kept = self.reset_for_new_document(cx);
                 self.attach_editor(cx);
+                self.say_that_it_waits(kept, cx);
                 if had_focus {
                     self.editor.read(cx).focus(window);
                 }
@@ -765,26 +773,86 @@ impl CommentsPanel {
 
     /// Drops everything that was derived from the current document. An
     /// unfinished comment is set aside, not applied to the next document
-    /// and not thrown away: it reopens when its document is back.
-    fn reset_for_new_document(&mut self, cx: &mut Context<Self>) {
+    /// and not thrown away: it reopens when its document is back. Returns
+    /// whether there was one.
+    fn reset_for_new_document(&mut self, cx: &mut Context<Self>) -> bool {
         // Whatever was waiting for this document to show comments again
         // now waits for the document itself.
         self.pending_splice = None;
-        for kept in &mut self.kept {
-            kept.live = false;
-            kept.tracker = None;
-        }
-        if self.keep_draft(false, cx) {
-            self.notice(
-                "Your unfinished comment was kept. It reopens when you return to its document.",
-                cx,
-            );
-        }
+        let kept = self.leave_the_drafts(cx);
         self.confirming = None;
         self.set_active(None, false, cx);
         self.threads.clear();
         self.rebuild_rows();
         cx.notify();
+        kept
+    }
+
+    /// The unfinished comments wait for the document that is left. Returns
+    /// whether one was open.
+    fn leave_the_drafts(&mut self, cx: &mut Context<Self>) -> bool {
+        for kept in &mut self.kept {
+            kept.live = false;
+        }
+        self.keep_draft(false, cx)
+    }
+
+    /// (Not of one that is open again: its document was only read anew, or
+    /// a version of it was brought back.)
+    fn say_that_it_waits(&mut self, kept: bool, cx: &mut Context<Self>) {
+        if kept && self.draft.is_none() {
+            self.notice(
+                "Your unfinished comment was kept. It reopens when you return to its document.",
+                cx,
+            );
+        }
+    }
+
+    /// Says which document the editor is about to show, by a number that is
+    /// the document's alone. An unfinished comment then reopens in its own
+    /// document and in no other that reads the same, also when somebody
+    /// else (an agent) wrote in it meanwhile: its words are found again, or
+    /// the composer says that they are gone.
+    pub fn shows_document(&mut self, document: i64, cx: &mut Context<Self>) {
+        if self.document != Some(document) {
+            let kept = self.leave_the_drafts(cx);
+            self.say_that_it_waits(kept, cx);
+            self.document = Some(document);
+        }
+    }
+
+    /// The document was deleted for good: nothing waits for it any more, or
+    /// it would be taken up in a later document that is given its number.
+    pub fn forget_document(&mut self, document: i64) {
+        self.kept.retain(|kept| kept.document != Some(document));
+        if self.document == Some(document) {
+            self.document = None;
+        }
+    }
+
+    /// The document of unfinished comments is back: they are followed again,
+    /// from where their words are now.
+    fn take_up_the_drafts(&mut self, cx: &mut Context<Self>) {
+        let document = self.editor.read(cx).document();
+        let mut any = false;
+        for kept in &mut self.kept {
+            if kept.live || kept.document.is_none() || kept.document != self.document {
+                continue;
+            }
+            if let Some(tracker) = &mut kept.tracker {
+                tracker.find_again(document);
+                if let DraftKind::New { range } = &mut kept.kind {
+                    *range = tracker.range();
+                    kept.quote = quote(document, &tracker.pieces());
+                    kept.fingerprint = tracker.text().to_string();
+                }
+            }
+            kept.live = true;
+            any = true;
+        }
+        if any {
+            self.keep_answers_to_what_is_gone(cx);
+        }
     }
 
     /// Rebuilds the thread list from the document and drops whatever
@@ -1376,8 +1444,9 @@ impl CommentsPanel {
             text,
             original: draft.original,
             fingerprint: draft.fingerprint,
-            tracker: draft.tracker.filter(|_| live),
+            tracker: draft.tracker,
             live,
+            document: self.document,
         });
         if self.kept.len() > KEPT_DRAFTS_MAX {
             self.kept.remove(0);
@@ -1393,20 +1462,24 @@ impl CommentsPanel {
         if self.draft.is_some() || !self.visible || self.kept.is_empty() || self.read_only(cx) {
             return;
         }
+        self.take_up_the_drafts(cx);
         let document = self.editor.read(cx).document();
         let fits = |kept: &KeptDraft| {
-            let listed = kept
-                .kind
-                .thread()
-                .is_none_or(|thread| self.is_listed(thread));
+            if kept.live {
+                // (Also a comment that somebody else resolved meanwhile.)
+                return (kept.kind.thread()).is_none_or(|thread| self.thread(thread).is_some());
+            }
+            let listed = (kept.kind.thread()).is_none_or(|thread| self.is_listed(thread));
+            let may_be_theirs = kept.document.is_none() || self.document.is_none();
             listed
-                && (kept.live
-                    || fingerprint_of_kept(kept, document).as_ref() == Some(&kept.fingerprint))
+                && may_be_theirs
+                && fingerprint_of_kept(kept, document).as_ref() == Some(&kept.fingerprint)
         };
         let Some(ix) = self.kept.iter().rposition(fits) else {
             return;
         };
-        let tracker = match (self.kept[ix].tracker.take(), &self.kept[ix].kind) {
+        let followed = (self.kept[ix].tracker.take()).filter(|_| self.kept[ix].live);
+        let tracker = match (followed, &self.kept[ix].kind) {
             (Some(tracker), _) => Some(tracker),
             (None, DraftKind::New { .. }) => {
                 Some(RangeTracker::over(document, &self.kept[ix].pieces))

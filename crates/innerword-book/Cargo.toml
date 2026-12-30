@@ -1,0 +1,25 @@
+[package]
+name = "innerword-book"
+description = "Books for Inner Word: what a book file is, told by its bytes (PDF, EPUB, Kindle, FB2, comics), its copy protection, title and authors; the manifest the library keeps; the file cut into pieces; the place of the reader and the notes on the pages as JSON, checked."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+# No GPUI, no WebKit, no database: a pure crate (`CARGO_TARGET_DIR=target-pure`). It depends
+# on nothing of ours.
+[lib]
+doctest = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# The names of the pieces and of the whole file.
+sha2 = "0.10"
+# One entry of an archive at a time, with a cap on what comes out (`zip.rs`).
+flate2 = "1"
+# FB2 and old Kindle books are often written in windows-1251 and windows-1252.
+encoding_rs = "0.8"

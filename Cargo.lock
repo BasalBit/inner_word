@@ -3025,6 +3025,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "innerword-book"
+version = "0.13.1"
+dependencies = [
+ "encoding_rs",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "innerword-cli"
 version = "0.13.1"
 dependencies = [

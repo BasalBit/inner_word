@@ -440,8 +440,11 @@ export class FlowEngine {
   side(right) {
     return this.turn(right !== this.rtl ? 1 : -1);
   }
+  /** What scrolls: a still page that is larger than the window. One shown whole never does,
+   * whatever the scroll bars of a mouse take of the window. */
   #scroller() {
-    return this.still && this.view.renderer.scrollHeight > this.view.renderer.clientHeight + 4 ? this.view.renderer : null;
+    const { zoom } = this.reader.settings;
+    return this.still && (zoom === "width" || typeof zoom === "number") && this.view.renderer.scrollHeight > this.view.renderer.clientHeight + 4 ? this.view.renderer : null;
   }
   scroll(count) {
     const scroller = this.#scroller();

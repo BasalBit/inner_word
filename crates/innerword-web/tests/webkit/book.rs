@@ -82,6 +82,9 @@ fn epub(sections: &[String], more: &[(&str, &[u8])]) -> Vec<u8> {
     epub_of(sections, more, "")
 }
 
+/// A section with these words is named by the book and is not in its file.
+const NOT_THERE: &str = "a section that is not there";
+
 /// An EPUB of these sections (the body of each, or a whole document when it begins as one).
 fn epub_of(sections: &[String], more: &[(&str, &[u8])], says: &str) -> Vec<u8> {
     let whole: Vec<(String, String)> = sections
@@ -122,7 +125,12 @@ fn epub_of(sections: &[String], more: &[(&str, &[u8])], says: &str) -> Vec<u8> {
         ("content.opf", package.as_bytes()),
         ("nav.xhtml", nav.as_bytes()),
     ];
-    files.extend(whole.iter().map(|(n, t)| (n.as_str(), t.as_bytes())));
+    files.extend(
+        whole
+            .iter()
+            .filter(|(_, text)| !text.contains(NOT_THERE))
+            .map(|(n, t)| (n.as_str(), t.as_bytes())),
+    );
     files.extend_from_slice(more);
     zipped(&files)
 }
@@ -880,6 +888,115 @@ pub(super) fn nothing_is_told_late_or_as_something_else(report: &mut Report, rul
             &format!("{what}: nothing went wrong ({:?})", book.wrong()),
         );
     }
+}
+
+/// Books that are not as they should be, and a reader who does two things at once.
+pub(super) fn nothing_stands_still_or_goes_astray(report: &mut Report, rules: &Path) {
+    // A page the book names and does not have: the ones after it are read all the same.
+    let still = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>p</title><meta name="viewport" content="width=600, height=800"/></head><body><p>Picture</p></body></html>"#;
+    let mut pages = vec![still.to_string(); 6];
+    pages[2] = NOT_THERE.to_string();
+    let still = r#"<meta property="rendition:layout">pre-paginated</meta>"#;
+    let mut chapters: Vec<String> = (1..=5).map(chapter_html).collect();
+    chapters[1] = NOT_THERE.to_string();
+    let share = |book: &Book| book.placed().map_or(0., |placed| placed.fraction);
+    let how = |columns| {
+        let mut how = How::new("epub");
+        how.settings = Settings {
+            columns,
+            ..Settings::default()
+        };
+        how
+    };
+    for (what, bytes) in [
+        ("still pages", epub_of(&pages, &[], still)),
+        ("text", epub(&chapters, &[])),
+    ] {
+        let book = Book::open(&bytes, &how(1), rules);
+        for _ in 0..30 {
+            book.does(Call::Turn(Turn::Next));
+            wait(Duration::from_millis(40));
+        }
+        wait(Duration::from_millis(500));
+        let there = share(&book);
+        book.does(Call::Turn(Turn::Previous));
+        wait(Duration::from_millis(400));
+        let back = share(&book);
+        report.check(
+            there > 0.6 && back < there,
+            &format!(
+                "{what}: a section that is missing does not end the reading ({there}, back {back})"
+            ),
+        );
+    }
+
+    // Two pages side by side come back when they are wished for again.
+    let shown = |book: &Book| {
+        book.js("return String(document.querySelectorAll('foliate-view').length ? [...document.querySelector('foliate-view').renderer.shadowRoot.querySelectorAll('iframe')].filter((f) => f.getBoundingClientRect().width > 0).length : -1);")
+    };
+    let whole = epub_of(&vec![pages[0].clone(); 6], &[], still);
+    let two = shown(&{
+        let book = Book::open(&whole, &how(2), rules);
+        book.does(Call::Turn(Turn::Next));
+        wait(Duration::from_millis(400));
+        book
+    });
+    let book = Book::open(&whole, &how(1), rules);
+    book.does(Call::Turn(Turn::Next));
+    wait(Duration::from_millis(400));
+    let one = shown(&book);
+    let turned = share(&book);
+    report.check(
+        turned == 0.2,
+        &format!("one press turns a still page that is shown whole ({turned})"),
+    );
+    book.does(Call::Settings(how(2).settings));
+    wait(Duration::from_millis(600));
+    let again = shown(&book);
+    report.check(
+        one == "1" && two == "2" && again == "2",
+        &format!("a still book shows two pages when they are chosen ({one}, {two}, {again})"),
+    );
+    drop(book);
+
+    // A key in the middle of a line: the line stays where it was drawn.
+    let book = Book::open(&pdf(5), &How::new("pdf"), rules);
+    book.does(Call::Tool(Tool::Pencil));
+    let at = |x, y| on_page(&book, 0, x, y);
+    let (from, middle, to) = (at(0.2, 0.2), at(0.3, 0.2), at(0.4, 0.2));
+    book.host.mouse(5, from.0, from.1);
+    book.host.mouse(1, from.0, from.1);
+    book.host.mouse(6, middle.0, middle.1);
+    wait(Duration::from_millis(30));
+    book.does(Call::Turn(Turn::Next));
+    wait(Duration::from_millis(500));
+    book.host.mouse(6, to.0, to.1);
+    wait(Duration::from_millis(30));
+    book.host.mouse(2, to.0, to.1);
+    wait(Duration::from_millis(100));
+    let lines = book.notes();
+    let heights: Vec<f64> = lines
+        .iter()
+        .flat_map(|note| {
+            let data: serde_json::Value =
+                serde_json::from_str(&note.data_json()).unwrap_or_default();
+            data["points"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|point| point[1].as_f64())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    report.check(
+        lines.len() == 1 && heights.iter().all(|y| (y - 0.2).abs() < 0.01),
+        &format!("a page turned in the middle of a line moves no point of it ({heights:?})"),
+    );
+    report.check(
+        book.wrong().is_empty(),
+        &format!("nothing went wrong ({:?})", book.wrong()),
+    );
 }
 
 /// Where on the view a point of a page is, in shares of the page.

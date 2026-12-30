@@ -13,3 +13,5 @@ CLAUDE.local.md
 .env*
 # The whiteboard bundle's build: npm ci installs here (dist/ is committed, node_modules is not).
 crates/innerword-board-web/web/node_modules/
+# The reader bundle's build, as the whiteboard's.
+crates/innerword-book-web/web/node_modules/

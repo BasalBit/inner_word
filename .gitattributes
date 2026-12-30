@@ -20,3 +20,7 @@ docs/** linguist-documentation
 # exactly as written (-text: no line ending is ever converted), because MANIFEST.json names
 # every file with its size and SHA-256 and the app refuses a file that differs.
 crates/innerword-board-web/dist/** -diff -text linguist-generated
+
+# The reader's built folder, kept as the whiteboard's is, and foliate-js as it was copied.
+crates/innerword-book-web/dist/** -diff -text linguist-generated
+crates/innerword-book-web/web/vendor/** -text linguist-vendored

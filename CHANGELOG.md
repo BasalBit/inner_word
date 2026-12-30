@@ -7,6 +7,59 @@ The Writer.
 
 ## [Unreleased]
 
+## [0.14.0] - 2027-01-01
+
+Books: read PDFs, EPUBs and other book files in Inner Word, beside what you write. And six
+faults are fixed, some of which could lose text or pictures.
+
+**Before you add your first book:** from then on versions before 0.14.0 cannot open that
+library any more, and neither can their `innerword` tool. They say so and change nothing. A
+library without a book stays as it was.
+
+### Added
+
+- Books. File > Import Book… takes PDF, EPUB, MOBI, AZW3, FB2 and CBZ files, and so does a
+  drop on the library. The file is kept in the library and never changed, and "Export book
+  file…" gives it back exactly as it came. Books with copy protection open only in their
+  shop's own app, and Inner Word says so. Reading needs macOS 12.3 or later.
+- Inner Word remembers where you are in every book. The library shows how far you have read,
+  and "Continue reading" opens the last book where you left it. After following a link or a
+  search, "Back to where I was" takes you back.
+- You can write on a book: highlight and underline, add notes and bookmarks, and draw with a
+  pencil on PDFs, comics and other books whose pages stand still. The search of the library
+  finds a book by its title, its author and your notes. "Export notes…" writes them as
+  Markdown.
+- Reading works offline. Nothing in a book can run a script or load anything from the
+  internet, and a link opens in your browser only when you click it.
+- Agents can list your books and read your place and your notes, but not the text of a book:
+  `innerword books`.
+- A book takes its size twice on the disk, once in the library and once among the backups.
+  One the disk has no room for is not added. After you delete a book for good its space is
+  free again in thirty days at the earliest.
+- "Read Me First.txt" on the disk image has a section about books, and says how to go back to
+  one of the daily backups.
+
+### Changed
+
+- The list of keyboard shortcuts and the shortcuts file have the commands of books. The keys
+  of a book work while a book is open.
+
+### Fixed
+
+- When something could not be saved, for instance because the disk was full, closing the
+  window, quitting or opening another item lost it. Inner Word now stays the first time and
+  says so, and leaves only when you ask for the same once more.
+- A backup put in the place of the library while Inner Word was open was destroyed at the next
+  launch.
+- A disk that failed for a moment could make Inner Word take the file of pictures and saved
+  web pages for damaged and set it aside. What no backup held was gone.
+- Choosing the assistant's effort before a model had ever been chosen froze the app for good.
+- A comment you had begun to write did not come back with its document when an agent had
+  changed the text meanwhile.
+- An answer to a comment was thrown away when an agent deleted or resolved that comment while
+  you were writing. The answer to a deleted comment is now a comment of its own, and a
+  resolved one stays in the list until you are done.
+
 ## [0.13.1] - 2026-12-24
 
 Inner Word can tell you when a newer version is out, and two faults are fixed.
@@ -419,7 +472,8 @@ The first public release of Inner Word.
   comments, Vim mode, find and replace, the command palette, export to Markdown, DOCX and
   plain text, and an ad-hoc signed disk image.
 
-[Unreleased]: https://github.com/BasalBit/inner_word/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/BasalBit/inner_word/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/BasalBit/inner_word/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/BasalBit/inner_word/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/BasalBit/inner_word/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/BasalBit/inner_word/compare/v0.12.0...v0.12.1

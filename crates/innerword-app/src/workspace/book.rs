@@ -954,8 +954,11 @@ impl Workspace {
     /// the app quits (after [`Workspace::flush`]). `false` when something is
     /// in neither: the file could not be written.
     pub(crate) fn recover_books(&mut self, cx: &mut Context<Self>) -> bool {
-        let books = self.books_held().into_iter();
-        books.fold(true, |all, id| self.recover_book(id, cx) && all)
+        let mut kept = true;
+        for id in self.books_held() {
+            kept &= self.recover_book(id, cx);
+        }
+        kept
     }
 
     /// What book `id` could not store goes into a file beside the library.

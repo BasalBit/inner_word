@@ -423,7 +423,22 @@ fn what_cannot_be_saved_is_left_only_when_it_is_said_twice(cx: &mut TestAppConte
     assert_eq!(disk.shown(vcx), Some(id));
     assert!(editor_text(workspace, vcx).starts_with("precious"));
 
-    // Twice in a row is an answer.
+    // Something else is no answer, and neither is another document.
+    let third = add_document(library, None, &simple_document("Third", "Words."), vcx);
+    let mut asks = |what: &str, vcx: &mut gpui::VisualTestContext| {
+        assert_eq!(disk.shown(vcx), Some(id), "{what}");
+        vcx.executor().advance_clock(ANSWERS_AFTER);
+    };
+    assert!(!quits(vcx));
+    asks("quit", vcx);
+    disk.opens(other, vcx);
+    asks("a document", vcx);
+    disk.opens(third, vcx);
+    asks("another document", vcx);
+    assert!(!vcx.simulate_close());
+    asks("the window", vcx);
+
+    // Twice in a row is one.
     assert!(!quits(vcx));
     vcx.executor().advance_clock(ANSWERS_AFTER);
     assert!(quits(vcx));

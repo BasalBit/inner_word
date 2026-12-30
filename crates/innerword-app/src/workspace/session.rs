@@ -66,6 +66,19 @@ pub const LEAVES_ANYWAY: Duration = Duration::from_secs(10);
 /// Before that the note was not read yet: the second half of a double click, or
 /// a key that is held.
 pub const ANSWERS_AFTER: Duration = Duration::from_secs(1);
+/// What would take away what is not saved. Only the same again is an answer:
+/// somebody who was told at Quit and then opens another document has not said
+/// that the text can go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Leaves {
+    /// The window closes.
+    Window,
+    /// The app quits.
+    App,
+    /// This item takes its place, or none.
+    For(Option<DocumentId>),
+}
+
 /// The minimum age of the newest version snapshot before another is taken.
 pub const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
@@ -257,7 +270,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         // Never leave the open document behind unsaved.
-        if !self.may_leave_the_text(cx) {
+        if !self.may_leave_the_text(Some(id), cx) {
             return false;
         }
         // A page that is open goes (its view with it).
@@ -441,7 +454,7 @@ impl Workspace {
     /// Closes the open document (saving it first) and shows the empty state.
     /// What could not be saved stays open, until it is asked for twice.
     pub fn close_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open_item_id().is_some() && !self.may_leave_the_text(cx) {
+        if self.open_item_id().is_some() && !self.may_leave_the_text(None, cx) {
             return;
         }
         if self.page.is_some() {
@@ -944,19 +957,25 @@ impl Workspace {
     /// take it away. The first time it stays, and the writer is told why
     /// (`true`); the same again within [`LEAVES_ANYWAY`] leaves without it,
     /// but not at once ([`ANSWERS_AFTER`]).
-    fn stays_unsaved(&mut self, so: &str, again: &str, cx: &mut Context<Self>) -> bool {
+    fn stays_unsaved(&mut self, by: Leaves, cx: &mut Context<Self>) -> bool {
         let now = cx.background_executor().now();
-        if let Some(told) = self.told_unsaved.take() {
+        let told = self.told_unsaved.take().filter(|(_, told)| *told == by);
+        if let Some((told, _)) = told {
             let since = now.duration_since(told);
             if since < ANSWERS_AFTER {
-                self.told_unsaved = Some(told);
+                self.told_unsaved = Some((told, by));
                 return true;
             }
             if since < LEAVES_ANYWAY {
                 return false;
             }
         }
-        self.told_unsaved = Some(now);
+        self.told_unsaved = Some((now, by));
+        let (so, again) = match by {
+            Leaves::Window => ("the window stays open", "Close it once more"),
+            Leaves::App => ("Inner Word stays open", "Quit once more"),
+            Leaves::For(_) => ("it stays open", "Do the same once more"),
+        };
         let title = self.display_title();
         let words = format!(
             "“{title}” is not saved yet, so {so}. {again} to leave without what is not saved."
@@ -979,18 +998,21 @@ impl Workspace {
             self.told_unsaved = None;
             return false;
         }
-        match end {
-            End::CloseWindow => {
-                self.stays_unsaved("the window stays open", "Close it once more", cx)
-            }
-            End::Quit => self.stays_unsaved("Inner Word stays open", "Quit once more", cx),
-        }
+        let by = match end {
+            End::CloseWindow => Leaves::Window,
+            End::Quit => Leaves::App,
+        };
+        self.stays_unsaved(by, cx)
     }
 
-    /// Saves what is open before another item takes its place. `false` where
-    /// it could not be saved: it stays on the screen, and is saved again. The
-    /// writer can leave it all the same, by asking twice.
-    pub(super) fn may_leave_the_text(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Saves what is open before another item takes its place (`None`: nothing
+    /// does). `false` where it could not be saved: it stays on the screen, and
+    /// is saved again. The writer can leave it all the same, by asking twice.
+    pub(super) fn may_leave_the_text(
+        &mut self,
+        to: Option<DocumentId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.flush(cx) {
             self.told_unsaved = None;
             return true;
@@ -1001,7 +1023,7 @@ impl Workspace {
         let is_only_here =
             self.holds_a_drawing_only_here() || self.book().is_some_and(|book| book.dirty());
         let is_safe = !is_dirty && (!is_only_here || self.has_room_beside_the_library(cx));
-        is_safe || !self.stays_unsaved("it stays open", "Do the same once more", cx)
+        is_safe || !self.stays_unsaved(Leaves::For(to), cx)
     }
 
     /// A save failed: keep the session dirty, say so once, and try again

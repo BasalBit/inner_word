@@ -804,7 +804,7 @@ impl Workspace {
     }
 
     fn load_board(&mut self, id: DocumentId, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.may_leave_the_text(cx) {
+        if !self.may_leave_the_text(Some(id), cx) {
             return false;
         }
         let stored = match self.library.read(cx).document(id) {

@@ -678,7 +678,7 @@ impl Workspace {
     }
 
     fn load_page(&mut self, id: DocumentId, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.may_leave_the_text(cx) {
+        if !self.may_leave_the_text(Some(id), cx) {
             return false;
         }
         let stored = match self.library.read(cx).document(id) {
@@ -950,7 +950,7 @@ impl Workspace {
     pub(crate) fn open_page_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A drawing or a note that is nowhere yet stays on the screen, as a
         // text does.
-        if !self.may_leave_the_text(cx) {
+        if !self.may_leave_the_text(None, cx) {
             return;
         }
         let had_focus = self.page_has_focus(window);

@@ -42,6 +42,14 @@ pub use menu::CommentMenuTarget;
 /// anchored to while its composer is open.
 pub const DRAFT_HIGHLIGHT_LAYER: &str = "comment-draft";
 
+/// Said when an agent deletes the comment an answer is being written to.
+pub const ITS_COMMENT_IS_GONE: &str =
+    "The comment was deleted meanwhile. What you are writing is a new comment now.";
+
+/// Said when an agent deletes the reply that is being edited.
+pub const ITS_REPLY_IS_GONE: &str =
+    "The reply was deleted meanwhile. What you are writing is a new reply now.";
+
 /// How often the relative times ("5 min ago") are refreshed.
 const TIME_REFRESH: Duration = Duration::from_secs(30);
 
@@ -120,7 +128,9 @@ pub(crate) struct Draft {
     pub(crate) kind: DraftKind,
     /// The quoted target of a new comment, for display.
     pub(crate) quote: String,
-    /// Follows the target of a new comment through edits of the document.
+    /// Follows the target of a new comment through edits of the document. Of
+    /// a reply or an edit, what its thread is about: where a new comment
+    /// goes when somebody else deletes the thread meanwhile.
     tracker: Option<RangeTracker>,
     /// What the draft is about, as text: the target text of a new comment,
     /// or author, time and body of the comment replied to or edited. A
@@ -540,9 +550,12 @@ impl CommentsPanel {
     /// threads come last, under their own heading.
     pub fn listed_threads(&self) -> impl Iterator<Item = &ThreadEntry> {
         let show_resolved = self.show_resolved;
-        self.threads
-            .iter()
-            .filter(move |entry| show_resolved || !entry.is_resolved())
+        // (One that somebody resolves while an answer to it is being written
+        // stays until the answer is done.)
+        let answered = self.draft().and_then(DraftKind::thread);
+        self.threads.iter().filter(move |entry| {
+            show_resolved || !entry.is_resolved() || Some(entry.id) == answered
+        })
     }
 
     /// How many threads are resolved.
@@ -780,10 +793,61 @@ impl CommentsPanel {
         let threads = collect_threads(self.editor.read(cx).document());
         if threads != self.threads {
             self.threads = threads;
+            self.keep_answers_to_what_is_gone(cx);
             self.rebuild_rows();
             cx.notify();
         }
         self.validate(cx);
+    }
+
+    /// The thread an answer was being written to, or the comment being
+    /// edited, was deleted by somebody else (an agent): what was written is
+    /// not thrown away with it. It is a new comment about the same words, or
+    /// a new reply where only the reply is gone.
+    fn keep_answers_to_what_is_gone(&mut self, cx: &mut Context<Self>) {
+        let threads = &self.threads;
+        let becomes = |kind: &DraftKind, tracker: Option<&RangeTracker>| {
+            let thread = kind.thread()?;
+            let Some(entry) = threads.iter().find(|entry| entry.id == thread) else {
+                let range = tracker.map(RangeTracker::range).unwrap_or_default();
+                return Some(DraftKind::New { range });
+            };
+            match *kind {
+                DraftKind::EditReply { reply, .. } if entry.thread.reply(reply).is_none() => {
+                    Some(DraftKind::Reply { thread })
+                }
+                _ => None,
+            }
+        };
+        for kept in self.kept.iter_mut().filter(|kept| kept.live) {
+            if let Some(kind) = becomes(&kept.kind, kept.tracker.as_ref()) {
+                kept.pieces = (kept.tracker.as_ref()).map_or(Vec::new(), RangeTracker::pieces);
+                kept.kind = kind;
+                kept.original.clear();
+            }
+        }
+        let Some(draft) = &mut self.draft else {
+            return;
+        };
+        let Some(kind) = becomes(&draft.kind, draft.tracker.as_ref()) else {
+            return;
+        };
+        let written = self.composer.read(cx).plain_text();
+        if written.trim().is_empty() || written == draft.original {
+            self.discard_draft(cx);
+            return;
+        }
+        let said = match kind {
+            DraftKind::New { .. } => ITS_COMMENT_IS_GONE,
+            _ => ITS_REPLY_IS_GONE,
+        };
+        let placeholder = kind.placeholder();
+        draft.kind = kind;
+        draft.original.clear();
+        self.composer.update(cx, |composer, cx| {
+            composer.update_config(|config| config.placeholder = placeholder.into(), cx);
+        });
+        self.notice(said, cx);
     }
 
     /// Rebuilds the rows of the list from the threads. The list keeps its
@@ -838,11 +902,17 @@ impl CommentsPanel {
         }
         let splice = self.pending_splice.take();
         let document = editor.document();
+        let threads = &self.threads;
         let follow = |kind: &mut DraftKind,
                       text: &mut String,
                       fingerprint: &mut String,
                       tracker: &mut Option<RangeTracker>| {
-            if let Some(tracker) = tracker {
+            if let Some(thread) = kind.thread() {
+                *tracker = anchors_of(threads, thread, document);
+                if let Some(current) = fingerprint_of(kind, document) {
+                    *fingerprint = current;
+                }
+            } else if let Some(tracker) = tracker {
                 tracker.update(document, splice);
                 *kind = DraftKind::New {
                     range: tracker.range(),
@@ -922,27 +992,6 @@ impl CommentsPanel {
                 cx.notify();
             }
         }
-        let draft_target_gone = self.draft.as_ref().is_some_and(|draft| match draft.kind {
-            DraftKind::New { .. } => false,
-            DraftKind::Reply { thread } | DraftKind::EditComment { thread } => {
-                !self.is_listed(thread)
-            }
-            DraftKind::EditReply { thread, reply } => !self
-                .thread(thread)
-                .is_some_and(|entry| self.is_listed(thread) && entry.thread.reply(reply).is_some()),
-        });
-        if draft_target_gone {
-            self.discard_draft(cx);
-        }
-        // A reply or an edit that was set aside goes with its thread.
-        let threads = &self.threads;
-        self.kept.retain(|kept| {
-            !kept.live
-                || kept
-                    .kind
-                    .thread()
-                    .is_none_or(|thread| threads.iter().any(|entry| entry.id == thread))
-        });
     }
 
     /// Marks the thread the caret is in. Only while focus is outside the
@@ -1270,6 +1319,16 @@ fn fingerprint_of(kind: &DraftKind, document: &Document) -> Option<String> {
     }
 }
 
+/// What `thread` is about, to be followed through edits.
+fn anchors_of(
+    threads: &[ThreadEntry],
+    thread: CommentId,
+    document: &Document,
+) -> Option<RangeTracker> {
+    let entry = threads.iter().find(|entry| entry.id == thread)?;
+    Some(RangeTracker::over(document, &entry.ranges))
+}
+
 /// [`fingerprint_of`] for a draft that was set aside: a new comment's text
 /// is that of its pieces (as [`RangeTracker::text`] has it).
 fn fingerprint_of_kept(kept: &KeptDraft, document: &Document) -> Option<String> {
@@ -1300,6 +1359,7 @@ impl CommentsPanel {
         let text = self.composer.read(cx).plain_text();
         self.composer.update(cx, |composer, cx| composer.clear(cx));
         self.refresh_draft_highlight(cx);
+        self.a_draft_went(cx);
         cx.notify();
         if text.trim().is_empty() || text == draft.original {
             return false;
@@ -1351,7 +1411,9 @@ impl CommentsPanel {
             (None, DraftKind::New { .. }) => {
                 Some(RangeTracker::over(document, &self.kept[ix].pieces))
             }
-            _ => None,
+            (None, kind) => {
+                (kind.thread()).and_then(|thread| anchors_of(&self.threads, thread, document))
+            }
         };
         let kept = self.kept.remove(ix);
         let placeholder = kept.kind.placeholder();

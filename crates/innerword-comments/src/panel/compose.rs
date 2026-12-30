@@ -6,7 +6,7 @@ use innerword_core::{Selection, TextRange};
 use innerword_editor::HighlightStyle;
 use innerword_ui::theme::ActiveTheme;
 
-use super::{CommentsPanel, DRAFT_HIGHLIGHT_LAYER, Draft, DraftKind, fingerprint_of};
+use super::{CommentsPanel, DRAFT_HIGHLIGHT_LAYER, Draft, DraftKind, anchors_of, fingerprint_of};
 use crate::{
     threads::{anchoring_selection, quote, selection_pieces, word_range_at},
     track::RangeTracker,
@@ -171,11 +171,11 @@ impl CommentsPanel {
                 Some(RangeTracker::new(document, range))
             }
             DraftKind::New { .. } => Some(RangeTracker::over(document, pieces)),
-            _ => None,
+            _ => (kind.thread()).and_then(|it| anchors_of(&self.threads, it, document)),
         };
-        let fingerprint = match &tracker {
-            Some(tracker) => tracker.text().to_string(),
-            None => fingerprint_of(&kind, document).unwrap_or_default(),
+        let fingerprint = match (&kind, &tracker) {
+            (DraftKind::New { .. }, Some(tracker)) => tracker.text().to_string(),
+            _ => fingerprint_of(&kind, document).unwrap_or_default(),
         };
         self.draft = Some(Draft {
             kind,
@@ -329,6 +329,7 @@ impl CommentsPanel {
         };
         self.composer.update(cx, |composer, cx| composer.clear(cx));
         self.refresh_draft_highlight(cx);
+        self.a_draft_went(cx);
         if draft.return_to_list && self.is_open() {
             window.focus(&self.focus_handle);
         } else {
@@ -344,7 +345,19 @@ impl CommentsPanel {
         if self.draft.take().is_some() {
             self.composer.update(cx, |composer, cx| composer.clear(cx));
             self.refresh_draft_highlight(cx);
+            self.a_draft_went(cx);
             cx.notify();
+        }
+    }
+
+    /// A thread that was resolved while an answer to it was being written
+    /// leaves the list with the answer.
+    pub(super) fn a_draft_went(&mut self, cx: &mut Context<Self>) {
+        if !self.show_resolved && self.resolved_count() > 0 {
+            self.rebuild_rows();
+            if self.active.is_some_and(|id| !self.is_listed(id)) {
+                self.set_active(None, false, cx);
+            }
         }
     }
 }

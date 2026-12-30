@@ -4,7 +4,7 @@ use gpui::{Context, Window};
 use innerword_core::{Change, CommentId, Position};
 use innerword_editor::Autoscroll;
 
-use super::{CommentsPanel, DeleteTarget, PendingDelete};
+use super::{CommentsPanel, DeleteTarget, DraftKind, PendingDelete};
 use crate::threads::ThreadEntry;
 
 impl CommentsPanel {
@@ -100,6 +100,15 @@ impl CommentsPanel {
         let Some(pending) = self.confirming.take() else {
             return;
         };
+        // An answer to it that was set aside goes with it: it is the writer
+        // who deletes it.
+        self.kept.retain(|kept| match (pending.target, &kept.kind) {
+            (DeleteTarget::Thread(thread), kind) => !kept.live || kind.thread() != Some(thread),
+            (DeleteTarget::Reply(_, reply), DraftKind::EditReply { reply: its, .. }) => {
+                !kept.live || *its != reply
+            }
+            _ => true,
+        });
         match pending.target {
             DeleteTarget::Thread(thread) => {
                 let position = self.listed_ids().iter().position(|id| *id == thread);

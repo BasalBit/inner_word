@@ -1,3 +1,4 @@
+mod agents;
 mod compose;
 mod drafts;
 mod layout;

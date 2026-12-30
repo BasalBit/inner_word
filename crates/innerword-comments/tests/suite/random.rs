@@ -98,7 +98,7 @@ fn walk(with_pointer: bool, cx: &mut TestAppContext) {
     let mut saw_resolved = false;
     let mut most_threads = 0;
 
-    for seed in 1..=6u64 {
+    for seed in 1..=10u64 {
         let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut trail: Vec<String> = Vec::new();
         for step in 0..500 {
@@ -242,6 +242,8 @@ fn walk(with_pointer: bool, cx: &mut TestAppContext) {
         "the pointer never was on a card"
     );
     assert!(saw_list && saw_composer, "the walk never entered the panel");
-    assert!(saw_delete_question && saw_reply && saw_resolved);
+    assert!(saw_delete_question, "nothing was asked about");
+    assert!(saw_reply, "nobody answered");
+    assert!(saw_resolved, "nothing was resolved");
     assert!(most_threads >= 3, "only {most_threads} threads at once");
 }

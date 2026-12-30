@@ -361,7 +361,11 @@ Measured in the debug build:
 | Memory while turning the 313 MB PDF | the app 96 to 124 MB, WebKit's page 190 to 580 MB, its drawing 12 to 163 MB |
 | Forty turns and bookmarks in 4 s | the main thread kept a 4 ms timer waiting 5.1 ms at most, no frame over 6.4 ms |
 
-No release build was measured. Run by hand besides: eight `SIGKILL`s at random moments of turning pages, the library
+In the release app of a trial bundle (`ready after`): an EPUB opened again in 0.13 s, the novel in 0.16 s, a scan of
+315 MB in 0.25 s. There seven books (PDF, a 315 MB PDF, EPUB, MOBI, AZW3, FB2, CBZ) were read to a place, marked,
+turned once more and left with `cmd-q` at once: each came back at that last page with its notes.
+
+Run by hand besides: eight `SIGKILL`s at random moments of turning pages, the library
 whole each time and the place never behind what `state` had said last; two books opened in turns, six times
 with a turn and a bookmark and eight times without waiting, each with its own place and notes; a library held
 by another connection for eight seconds, "not saved" said meanwhile and everything stored after it.

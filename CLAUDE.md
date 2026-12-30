@@ -2951,10 +2951,13 @@ kept. The design, with what was built and measured, is `docs/books-design.md`. W
   `book:press:<keys>`, `book:ink:{"tool":"pencil","points":[[0.2,0.2],[0.4,0.3]]}` (a real drag),
   `book:notes`, `book:js:<script>`; `state` has `book=[id=9 kind=pdf state=loaded page=32/300
   fraction=0.1039 furthest=0.5365 tool=read notes=1 dirty=no back=no finished=no side=none zoom=145%
-  overlay=none focus=book closing=no]` (`place="…"` for a flowing book) or `book=[none]`.
+  overlay=none focus=book closing=no]` (`place="…"` for a flowing book) or `book=[none]`. **The step `quit`
+  ends the app as the system does and does not ask the page**: a turn made a moment before it is not kept.
+  A script about the place ends with `keys:cmd-q; wait:1500`, the way a person quits, which keeps it.
 - **What it costs** (debug build): a novel of 400 pages opens in 0.3 s, a scan of 313 MB in 11 s (every
   piece is read once for pdf.js); its import takes 12 to 20 s with the app at 86 MB at most, saves beside
-  it 23 ms at the median and 1.7 s at most. No release build was measured.
+  it 23 ms at the median and 1.7 s at most. In the release app (`ready after` of `book:wait`): an EPUB
+  0.13 s, the novel 0.16 s, a scan of 315 MB 0.25 s.
 - **Not in this version**: the pencil in flowing books, notes drawn into a PDF, books added by agents, a
   book's text in the search or for the assistant, more than one book open at a time, CBR, DjVu, KFX,
   books with copy protection.

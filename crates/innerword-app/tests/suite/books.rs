@@ -28,7 +28,7 @@ use innerword_app::{
     workspace::{
         ADDING_NOTE_DELAY, AddBookmark, AddNote, BOOK_LOADING, BOOK_NOT_RELOADED, BOOK_STOPPED,
         BackInBook, BookExportChoice, BookOutcome, BooksReport, Eraser, ExportBookFile,
-        ExportNotes, FurthestRead, GoToPage, HighlightInBook, IMPORT_IT_AGAIN,
+        ExportNotes, FurthestRead, GoToPage, HighlightInBook, IMPORT_IT_AGAIN, LOADING_PATIENCE,
         NO_COMMENTS_ON_A_BOOK, NO_NOTES_YET, NO_PRINT_OF_A_BOOK, NO_SETTINGS_ON_A_BOOK,
         NOT_SENT_TO_THE_ASSISTANT, NOTHING_READ_YET, NOWHERE_TO_GO_BACK, NextNote, NextPage,
         Pencil, PreviousNote, PreviousPage, RETRY_DELAY, ReadBook, ToggleContents, ToggleFinished,
@@ -2156,7 +2156,7 @@ fn a_book_the_page_cannot_show_says_why(cx: &mut TestAppContext) {
     desk.open(desk.book, vcx);
     desk.fake.post_book(Message::Error {
         code: innerword_book_web::bridge::ErrorCode::Damaged,
-        message: "This file is damaged.".into(),
+        message: "This file is damaged. (Invalid Root reference.)".into(),
     });
     vcx.run_until_parked();
     assert!(
@@ -2173,6 +2173,37 @@ fn a_book_the_page_cannot_show_says_why(cx: &mut TestAppContext) {
     // Its place is not touched by any of this.
     desk.open(desk.text, vcx);
     assert_eq!(desk.stored(vcx).fraction, 0.0);
+}
+
+#[gpui::test]
+fn a_book_that_never_comes_is_told_of(cx: &mut TestAppContext) {
+    let (desk, vcx) = desk(cx);
+    let said = |vcx: &mut VisualTestContext| {
+        let told = "“Walden” is still opening. If nothing comes, its file may be damaged.";
+        desk.toasts(vcx).iter().filter(|t| *t == told).count()
+    };
+    desk.open(desk.book, vcx);
+    vcx.executor()
+        .advance_clock(LOADING_PATIENCE - Duration::from_millis(1));
+    vcx.run_until_parked();
+    assert_eq!(said(vcx), 0);
+    vcx.executor().advance_clock(Duration::from_millis(1));
+    vcx.run_until_parked();
+    assert_eq!(said(vcx), 1);
+    // One that is there, and one that was left, say nothing.
+    desk.open(desk.text, vcx);
+    dispatch(DismissNotifications, vcx);
+    desk.open(desk.book, vcx);
+    desk.fake.book_ready(Layout::Fixed, 400);
+    vcx.run_until_parked();
+    vcx.executor().advance_clock(LOADING_PATIENCE);
+    vcx.run_until_parked();
+    dispatch(ReloadPage, vcx);
+    vcx.run_until_parked();
+    desk.open(desk.text, vcx);
+    vcx.executor().advance_clock(LOADING_PATIENCE);
+    vcx.run_until_parked();
+    assert_eq!(said(vcx), 0);
 }
 
 #[gpui::test]

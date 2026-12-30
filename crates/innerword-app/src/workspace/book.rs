@@ -163,6 +163,8 @@ pub const NO_NOTES_YET: &str = "There are no notes in this book yet.";
 /// Reload when what the page holds could not be stored first.
 pub const BOOK_NOT_RELOADED: &str = "Not reloaded: what you wrote could not be saved first. It \
      is kept, and the save is tried again.";
+/// How long the page of a book may say nothing before the reader is told.
+pub const LOADING_PATIENCE: Duration = Duration::from_secs(20);
 /// What a page says when a piece of its file is not in the library, or not
 /// whole (`UnreadableError` of the reader's `main.js`).
 const FILE_NOT_READ: &str = "The file of this book could not be read.";
@@ -392,7 +394,7 @@ impl Workspace {
     }
 
     fn load_book(&mut self, id: DocumentId, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.may_leave_the_text(cx) {
+        if !self.may_leave_the_text(Some(id), cx) {
             return false;
         }
         let stored = match self.library.read(cx).document(id) {
@@ -556,7 +558,40 @@ impl Workspace {
             window,
             cx,
         );
+        self.say_when_it_takes_long(cx);
         true
+    }
+
+    /// The page of the open book is loading: when it has said nothing after
+    /// [`LOADING_PATIENCE`], neither that the book is there nor why not (a
+    /// file can be damaged so that it is read for ever), the reader is told.
+    fn say_when_it_takes_long(&self, cx: &mut Context<Self>) {
+        let Some(book) = self.book() else {
+            return;
+        };
+        let (session, since) = (book.session, book.loading_since);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LOADING_PATIENCE).await;
+            this.update(cx, |this, cx| {
+                let waits = this.book().is_some_and(|book| {
+                    (book.session, book.loading_since) == (session, since)
+                        && !book.ready
+                        && book.trouble.is_none()
+                });
+                let shown = |page: &super::page::PageSession| {
+                    matches!(page.state, PageState::Loading)
+                        .then(|| super::session_title(&page.title))
+                };
+                if let Some(title) = this.page.as_ref().filter(|_| waits).and_then(shown) {
+                    let sentence = format!(
+                        "“{title}” is still opening. If nothing comes, its file may be damaged."
+                    );
+                    this.show_toast(Toast::new(sentence).duration(Duration::from_secs(12)), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// "Continue reading": the book opened last, where the reader left it.
@@ -683,7 +718,13 @@ impl Workspace {
             }
             Message::Error { code, message } => {
                 eprintln!("Inner Word: a book is not shown ({code:?}): {message}");
-                if message.starts_with(FILE_NOT_READ) {
+                // What the reader's program says about it stands behind the
+                // sentence, for whoever looks for the fault.
+                let message = message
+                    .split_once(" (")
+                    .map_or(message.as_str(), |(sentence, _)| sentence)
+                    .to_string();
+                if message == FILE_NOT_READ {
                     self.toast_error(IMPORT_IT_AGAIN, cx);
                 }
                 if let Some(book) = self.book_of_mut(id) {
@@ -1430,6 +1471,7 @@ impl Workspace {
                     view.set_hidden(false);
                     view.reload();
                 }
+                this.say_when_it_takes_long(cx);
                 cx.notify();
             })
             .ok();

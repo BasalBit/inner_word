@@ -154,7 +154,7 @@ pub(crate) use book::post_book_message;
 pub use book::{
     AT_THE_FURTHEST, AddBookmark, AddNote, BOOK_LOADING, BOOK_NOT_RELOADED, BOOK_STOPPED,
     Back as BackInBook, Eraser, ExportFile as ExportBookFile, ExportNotes, FurthestRead, GoToPage,
-    GoToPageDelegate, Highlight as HighlightInBook, Highlighter, IMPORT_IT_AGAIN,
+    GoToPageDelegate, Highlight as HighlightInBook, Highlighter, IMPORT_IT_AGAIN, LOADING_PATIENCE,
     NO_COMMENTS_ON_A_BOOK, NO_NOTES_YET, NO_PAPER_ON_A_BOOK, NO_PRINT_OF_A_BOOK,
     NO_SETTINGS_ON_A_BOOK, NO_SPELLING_ON_A_BOOK, NO_VERSIONS_OF_A_BOOK, NO_VIM_ON_A_BOOK,
     NOT_SENT_TO_THE_ASSISTANT, NOTHING_READ_YET, NOWHERE_TO_GO_BACK, NextNote, NextPage,
@@ -289,8 +289,8 @@ pub struct Workspace {
     /// A close of the window or a quit that waits for a whiteboard's page.
     pub(crate) ending: Option<board::End>,
     /// When the writer was told last that something is not saved and stays
-    /// ([`LEAVES_ANYWAY`]).
-    pub(crate) told_unsaved: Option<std::time::Instant>,
+    /// ([`LEAVES_ANYWAY`]), and what they had asked for.
+    pub(crate) told_unsaved: Option<(std::time::Instant, session::Leaves)>,
     /// The background half of the autosave.
     pub(crate) saver: saver::Saver,
     /// What the last save cost.

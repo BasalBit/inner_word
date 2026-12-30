@@ -425,7 +425,7 @@ fn what_cannot_be_saved_is_left_only_when_it_is_said_twice(cx: &mut TestAppConte
 
     // Something else is no answer, and neither is another document.
     let third = add_document(library, None, &simple_document("Third", "Words."), vcx);
-    let mut asks = |what: &str, vcx: &mut gpui::VisualTestContext| {
+    let asks = |what: &str, vcx: &mut gpui::VisualTestContext| {
         assert_eq!(disk.shown(vcx), Some(id), "{what}");
         vcx.executor().advance_clock(ANSWERS_AFTER);
     };

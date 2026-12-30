@@ -260,8 +260,6 @@ what a later version would compare between two Macs.
 
 ## 10. As built
 
-(filled in by the builders)
-
 ### The foundations (`innerword-book`, `innerword-store`)
 
 - A zipped FB2 (`.fbz`, `.fb2.zip`) is a kind of its own, `fbz`: the view has to be told to unzip it.
@@ -277,3 +275,23 @@ what a later version would compare between two Macs.
   given back 16 MB at a time. Measured with 512 MB in release: the import 2.3 s, the first copy 3.0 s, the
   stamps of a deleted book 3.6 s, its collection 10.7 s; the longest a small file waited beside them was
   0.7 s, a save of a text 10 ms. A place is written in 0.04 ms, a note in 0.17 ms.
+
+### The reader (`innerword-book-web`, the view in `innerword-web`)
+
+- `dist/` is 199 files, 4.5 MB. pdf.js's own Liberation Sans is an old one under the GPL and is left out:
+  the Mac's fonts stand in for the ones a PDF names and does not bring; two symbol fonts are kept. pdf.js
+  6.5 has no `isEvalSupported` any more; the policy forbids eval as before.
+- The status says the zoom, the find and the open list too, a turn can be asked for by side (`left`,
+  `right`, for books read from right to left), and `collect` answers the messages themselves, so that one
+  reader of messages takes both.
+- **A book is held twice.** Every section is cleaned of all that could run or load, and read again until it
+  is clean; and the policy lets nothing run. The WebKit cases hold each by itself with a hostile book, and
+  its control shows the same section running and reaching the bridge under a loose policy.
+- The place kept is the one that was asked for; only a movement of the reader's replaces it, because
+  foliate drifts on a little after every new look. Held for every format through size, letters, spacing,
+  flow, columns, zoom, theme, window and a relaunch.
+- foliate keeps its frames behind closed shadow roots, and WebKit opens no window for a click in one of its
+  sandboxed frames: a link of a book opened nothing. The roots are opened by the build, and a link of the
+  page's own is pressed in its place, which the app's rule for links then judges as everywhere.
+- A Kindle book that was cut off would open as far as it goes; the reader looks whether its last record is
+  there and says that the file is damaged.

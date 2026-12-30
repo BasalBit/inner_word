@@ -62,8 +62,28 @@ fn chapter_html(chapter: usize) -> String {
     format!("<h1>Chapter {chapter}</h1>{text}")
 }
 
-/// An EPUB of these sections (the body of each, or a whole document when it begins as one).
+/// An EPUB whose pages stand still, as a book of pictures has them.
+fn fixed_epub() -> Vec<u8> {
+    let pages: Vec<String> = (1..=10)
+        .map(|n| {
+            format!(
+                r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{n}</title><meta name="viewport" content="width=600, height=800"/></head><body><p style="position:absolute;left:60px;top:80px">Picture {n} of the river</p></body></html>"#
+            )
+        })
+        .collect();
+    epub_of(
+        &pages,
+        &[],
+        r#"<meta property="rendition:layout">pre-paginated</meta><meta property="rendition:spread">none</meta>"#,
+    )
+}
+
 fn epub(sections: &[String], more: &[(&str, &[u8])]) -> Vec<u8> {
+    epub_of(sections, more, "")
+}
+
+/// An EPUB of these sections (the body of each, or a whole document when it begins as one).
+fn epub_of(sections: &[String], more: &[(&str, &[u8])], says: &str) -> Vec<u8> {
     let whole: Vec<(String, String)> = sections
         .iter()
         .enumerate()
@@ -90,7 +110,7 @@ fn epub(sections: &[String], more: &[(&str, &[u8])]) -> Vec<u8> {
         .map(|n| format!(r#"<li><a href="s{n}.xhtml">Chapter {}</a></li>"#, n + 1))
         .collect();
     let package = format!(
-        r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="i">x</dc:identifier><dc:title>The River</dc:title><dc:creator>Ann Writer</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>{manifest}</manifest><spine>{spine}</spine></package>"#
+        r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="i">x</dc:identifier><dc:title>The River</dc:title><dc:creator>Ann Writer</dc:creator><dc:language>en</dc:language>{says}</metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>{manifest}</manifest><spine>{spine}</spine></package>"#
     );
     let nav = format!(
         r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>{nav}</ol></nav></body></html>"#
@@ -570,19 +590,26 @@ fn same(one: &str, other: &str) -> bool {
 // The cases.
 
 pub(super) fn every_format_opens_and_keeps_its_place(report: &mut Report, rules: &Path) {
-    let books: [(&'static str, Vec<u8>, Layout); 5] = [
-        ("pdf", pdf(24), Layout::Fixed),
-        ("epub", river_epub(), Layout::Flowing),
-        ("mobi", mobi(), Layout::Flowing),
-        ("fb2", fb2(), Layout::Flowing),
-        ("cbz", comic(), Layout::Fixed),
+    let books: [(&'static str, &'static str, Vec<u8>, Layout); 7] = [
+        ("pdf", "pdf", pdf(24), Layout::Fixed),
+        ("epub", "epub", river_epub(), Layout::Flowing),
+        ("epub of still pages", "epub", fixed_epub(), Layout::Fixed),
+        ("mobi", "mobi", mobi(), Layout::Flowing),
+        ("fb2", "fb2", fb2(), Layout::Flowing),
+        (
+            "fbz",
+            "fbz",
+            zipped(&[("river.fb2", &fb2())]),
+            Layout::Flowing,
+        ),
+        ("cbz", "cbz", comic(), Layout::Fixed),
     ];
-    for (kind, bytes, layout) in &books {
+    for (name, kind, bytes, layout) in &books {
         // The reader is given what the library would take.
         let told = innerword_book::sniff(&mut std::io::Cursor::new(bytes));
         report.check(
             told.as_ref().is_ok_and(|told| told.kind.as_str() == *kind),
-            &format!("{kind}: the made book is one the library takes ({told:?})"),
+            &format!("{name}: the made book is one the library takes ({told:?})"),
         );
         let book = Book::open(bytes, &How::new(kind), rules);
         let ready = book.messages().into_iter().flatten().find_map(|m| match m {
@@ -593,10 +620,10 @@ pub(super) fn every_format_opens_and_keeps_its_place(report: &mut Report, rules:
             ready.as_ref().is_some_and(|ready| {
                 ready.layout == *layout && (ready.pages > 0) == (*layout == Layout::Fixed)
             }),
-            &format!("{kind}: it opens ({ready:?})"),
+            &format!("{name}: it opens ({ready:?})"),
         );
         if ready.is_none() {
-            report.note(&format!("{kind}: {:?}", book.wrong()));
+            report.note(&format!("{name}: {:?}", book.wrong()));
             continue;
         }
         let first = book.place();
@@ -613,7 +640,7 @@ pub(super) fn every_format_opens_and_keeps_its_place(report: &mut Report, rules:
             kept.as_ref()
                 .is_some_and(|placed| placed.fraction > 0. && placed.by == By::Reading)
                 && !same(&first, &place),
-            &format!("{kind}: turning pages is reading on ({kept:?})"),
+            &format!("{name}: turning pages is reading on ({kept:?})"),
         );
 
         // Whatever changes how it looks, the same words stay at the top.
@@ -653,19 +680,19 @@ pub(super) fn every_format_opens_and_keeps_its_place(report: &mut Report, rules:
         holds("a large window");
         report.check(
             moved.is_empty(),
-            &format!("{kind}: the place {place} is kept however the book looks ({moved:?})"),
+            &format!("{name}: the place {place} is kept however the book looks ({moved:?})"),
         );
         report.check(
             book.wrong().is_empty(),
             &format!(
-                "{kind}: every message is read and nothing went wrong ({:?})",
+                "{name}: every message is read and nothing went wrong ({:?})",
                 book.wrong()
             ),
         );
         let parts = book.source.parts.load(Ordering::Relaxed);
         report.check(
             parts > 0,
-            &format!("{kind}: the bytes were asked for in parts ({parts})"),
+            &format!("{name}: the bytes were asked for in parts ({parts})"),
         );
         drop(book);
 
@@ -677,7 +704,7 @@ pub(super) fn every_format_opens_and_keeps_its_place(report: &mut Report, rules:
         let now = book.place();
         report.check(
             same(&place, &now),
-            &format!("{kind}: it opens where the reader was ({place}, {now})"),
+            &format!("{name}: it opens where the reader was ({place}, {now})"),
         );
         book.does(Call::Go {
             place: r#"{"fraction":0.9}"#.to_string(),
@@ -686,7 +713,7 @@ pub(super) fn every_format_opens_and_keeps_its_place(report: &mut Report, rules:
         let back = book.place();
         report.check(
             went == Ok(Went { went: true }) && same(&place, &back),
-            &format!("{kind}: a jump comes back ({went:?}, {back})"),
+            &format!("{name}: a jump comes back ({went:?}, {back})"),
         );
     }
 }

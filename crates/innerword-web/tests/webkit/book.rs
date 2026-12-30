@@ -1150,7 +1150,8 @@ pub(super) fn notes_on_pages(report: &mut Report, rules: &Path) {
         at(0.45, 0.98),
     ]);
     let has = |uid: &str| book.notes().iter().any(|note| note.uid == uid);
-    let erased = !has(&ink);
+    // What the pointer did is there a moment later, on a busy Mac a longer one.
+    let erased = testing::run_until(Duration::from_secs(5), || !has(&ink));
     let undone: Result<Changed, String> = book.answer(Call::Undo);
     wait(Duration::from_millis(50));
     let again = has(&ink);
@@ -1196,6 +1197,7 @@ pub(super) fn notes_on_pages(report: &mut Report, rules: &Path) {
     );
     wait(Duration::from_millis(200));
     let alone = book.events.opened.borrow().clone();
+    testing::run_until(Duration::from_secs(5), || at(0.3, 0.09).1 > 0.);
     book.drag(&[at(0.3, 0.09), at(0.3, 0.09)]);
     testing::run_until(Duration::from_secs(5), || {
         !book.events.opened.borrow().is_empty()
@@ -1306,6 +1308,7 @@ pub(super) fn notes_in_a_flowing_book(report: &mut Report, rules: &Path) {
     // nothing here can ask it where its words are).
     book.press("h");
     book.drag(&[(480., 300.), (560., 300.), (640., 300.), (760., 300.)]);
+    testing::run_until(Duration::from_secs(5), || !book.notes().is_empty());
     let notes = book.notes();
     report.check(
         notes.first().is_some_and(|note| {

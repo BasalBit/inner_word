@@ -384,6 +384,9 @@ impl Workspace {
     }
 
     fn load_book(&mut self, id: DocumentId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.may_leave_the_text(cx) {
+            return false;
+        }
         let stored = match self.library.read(cx).document(id) {
             Ok(stored) => stored,
             Err(error) => {
@@ -942,17 +945,18 @@ impl Workspace {
     }
 
     /// What books still hold unsaved goes into a file: the window closes or
-    /// the app quits (after [`Workspace::flush`]).
-    pub(crate) fn recover_books(&mut self, cx: &mut Context<Self>) {
-        for id in self.books_held() {
-            self.recover_book(id, cx);
-        }
+    /// the app quits (after [`Workspace::flush`]). `false` when something is
+    /// in neither: the file could not be written.
+    pub(crate) fn recover_books(&mut self, cx: &mut Context<Self>) -> bool {
+        let books = self.books_held().into_iter();
+        books.fold(true, |all, id| self.recover_book(id, cx) && all)
     }
 
     /// What book `id` could not store goes into a file beside the library.
-    fn recover_book(&mut self, id: DocumentId, cx: &mut Context<Self>) {
+    /// `false` when it could not be written.
+    fn recover_book(&mut self, id: DocumentId, cx: &mut Context<Self>) -> bool {
         let Some(book) = self.book_of(id).filter(|book| !book.writes.is_empty()) else {
-            return;
+            return true;
         };
         let title = self
             .book_session(id)
@@ -976,10 +980,10 @@ impl Workspace {
             .as_ref()
             .is_some_and(|(_, kept)| *kept == text)
         {
-            return;
+            return true;
         }
         let Some(path) = self.write_beside_the_library(id, "", text.clone(), cx) else {
-            return;
+            return false;
         };
         if let Some(book) = self.book_of_mut(id) {
             book.recovered = Some((path.clone(), text));
@@ -991,6 +995,7 @@ impl Workspace {
         .duration(Duration::from_secs(12))
         .on_action("Show in Finder", move |_, cx| cx.reveal_path(&path));
         self.show_toast(toast, cx);
+        true
     }
 
     /// Writes `text` into a new file of the folder where things that could

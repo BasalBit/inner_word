@@ -43,6 +43,7 @@ use innerword_ui::Toast;
 
 use super::{
     Workspace, WorkspaceEvent,
+    board::End,
     saver::{SaveJob, SaveOutcome},
 };
 use crate::{
@@ -59,6 +60,12 @@ pub const AUTOSAVE_DELAY: Duration = Duration::from_millis(800);
 pub const MAX_AUTOSAVE_WAIT: Duration = Duration::from_secs(5);
 /// How long after a failed save the next attempt is made.
 pub const RETRY_DELAY: Duration = Duration::from_secs(5);
+/// What cannot be saved stays on the screen, and a note says so. The same again
+/// within this time is an answer to it.
+pub const LEAVES_ANYWAY: Duration = Duration::from_secs(10);
+/// Before that the note was not read yet: the second half of a double click, or
+/// a key that is held.
+pub const ANSWERS_AFTER: Duration = Duration::from_secs(1);
 /// The minimum age of the newest version snapshot before another is taken.
 pub const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
@@ -250,7 +257,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         // Never leave the open document behind unsaved.
-        self.flush(cx);
+        if !self.may_leave_the_text(cx) {
+            return false;
+        }
         // A page that is open goes (its view with it).
         if self.page.is_some() {
             let had_focus = self.page_has_focus(window);
@@ -430,7 +439,11 @@ impl Workspace {
     }
 
     /// Closes the open document (saving it first) and shows the empty state.
+    /// What could not be saved stays open, until it is asked for twice.
     pub fn close_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_item_id().is_some() && !self.may_leave_the_text(cx) {
+            return;
+        }
         if self.page.is_some() {
             self.close_page(window, cx);
             self.assistant_document_changed(window, cx);
@@ -440,7 +453,6 @@ impl Workspace {
         if self.session.is_none() {
             return;
         }
-        self.flush(cx);
         self.session = None;
         self.character_count = None;
         self.limit_counter = None;
@@ -465,6 +477,10 @@ impl Workspace {
     pub(crate) fn open_document_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let had_editor_focus = self.editor.read(cx).is_focused(window);
         self.close_document(window, cx);
+        // It could not be saved: it stays on the screen, from the trash too.
+        if self.open_document_id().is_some() {
+            return;
+        }
         let next = self
             .library
             .read(cx)
@@ -922,6 +938,70 @@ impl Workspace {
                 false
             }
         }
+    }
+
+    /// What is on the screen could not be saved, and something is about to
+    /// take it away. The first time it stays, and the writer is told why
+    /// (`true`); the same again within [`LEAVES_ANYWAY`] leaves without it,
+    /// but not at once ([`ANSWERS_AFTER`]).
+    fn stays_unsaved(&mut self, so: &str, again: &str, cx: &mut Context<Self>) -> bool {
+        let now = cx.background_executor().now();
+        if let Some(told) = self.told_unsaved.take() {
+            let since = now.duration_since(told);
+            if since < ANSWERS_AFTER {
+                self.told_unsaved = Some(told);
+                return true;
+            }
+            if since < LEAVES_ANYWAY {
+                return false;
+            }
+        }
+        self.told_unsaved = Some(now);
+        let title = self.display_title();
+        let words = format!(
+            "“{title}” is not saved yet, so {so}. {again} to leave without what is not saved."
+        );
+        // Said once, however often something would take its place.
+        let layer = self.toast_layer.read(cx);
+        if !layer.toasts().any(|toast| toast.message == words) {
+            self.show_toast(Toast::new(words).error().duration(LEAVES_ANYWAY), cx);
+        }
+        true
+    }
+
+    /// Whether the window is not closed and the app does not quit yet, because
+    /// the open text, a drawing or a note in a book is neither in the library
+    /// nor in a recovery file after everything was saved that can be.
+    pub(super) fn stays_at_an_end(&mut self, end: End, cx: &mut Context<Self>) -> bool {
+        let is_dirty = self.session.as_ref().is_some_and(|session| session.dirty);
+        let is_safe = !is_dirty && !self.holds_a_drawing_only_here() && self.recover_books(cx);
+        if is_safe {
+            self.told_unsaved = None;
+            return false;
+        }
+        match end {
+            End::CloseWindow => {
+                self.stays_unsaved("the window stays open", "Close it once more", cx)
+            }
+            End::Quit => self.stays_unsaved("Inner Word stays open", "Quit once more", cx),
+        }
+    }
+
+    /// Saves what is open before another item takes its place. `false` where
+    /// it could not be saved: it stays on the screen, and is saved again. The
+    /// writer can leave it all the same, by asking twice.
+    pub(super) fn may_leave_the_text(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.flush(cx) {
+            self.told_unsaved = None;
+            return true;
+        }
+        // A drawing or a note in a book that the library does not take goes
+        // into a file beside it when its page is gone (`board.rs`, `book.rs`).
+        let is_dirty = self.session.as_ref().is_some_and(|session| session.dirty);
+        let is_only_here =
+            self.holds_a_drawing_only_here() || self.book().is_some_and(|book| book.dirty());
+        let is_safe = !is_dirty && (!is_only_here || self.has_room_beside_the_library(cx));
+        is_safe || !self.stays_unsaved("it stays open", "Do the same once more", cx)
     }
 
     /// A save failed: keep the session dirty, say so once, and try again

@@ -4,9 +4,10 @@
 use gpui::{AppContext as _, TestAppContext};
 use innerword_app::{
     SaveState, Workspace,
-    actions::UseTitleFromText,
+    actions::{ImportPage, UseTitleFromText},
+    pages::{self, FakePages},
     settings::keys,
-    workspace::{AUTOSAVE_DELAY, MAX_AUTOSAVE_WAIT, RETRY_DELAY},
+    workspace::{ANSWERS_AFTER, AUTOSAVE_DELAY, LEAVES_ANYWAY, MAX_AUTOSAVE_WAIT, RETRY_DELAY},
 };
 use innerword_core::{Document, EditorState, Movement, Position};
 use innerword_library::{DocumentContent, Library, LibraryItem};
@@ -322,6 +323,287 @@ fn a_failed_save_is_reported_kept_and_retried(cx: &mut TestAppContext) {
     ));
     assert!(toasts(vcx) <= 1);
     assert!(editor_text(&workspace, vcx).contains("precious"));
+}
+
+/// A library on a disk that can be full: every save of a text fails then, and
+/// everything else (a new item, the trash) goes on working.
+struct FullDisk {
+    fake: std::rc::Rc<FakePages>,
+    library: gpui::Entity<Library>,
+    workspace: gpui::Entity<Workspace>,
+    dir: tempfile::TempDir,
+}
+
+impl FullDisk {
+    fn new(cx: &mut TestAppContext) -> (Self, &mut gpui::VisualTestContext) {
+        init(cx);
+        let fake = cx.update(pages::use_fake);
+        let dir = tempfile::tempdir().unwrap();
+        let library = cx.new(|_| Library::open(dir.path().join("library.db")).unwrap());
+        library.update(cx, |library, cx| {
+            let made = library.set_setting(keys::WELCOME_CREATED, &true, cx);
+            made.unwrap();
+        });
+        let (workspace, vcx) = open_workspace(&library, cx);
+        let disk = Self {
+            fake,
+            library,
+            workspace,
+            dir,
+        };
+        (disk, vcx)
+    }
+
+    fn is_full(&self, full: bool) {
+        let file = rusqlite::Connection::open(self.dir.path().join("library.db")).unwrap();
+        file.execute_batch(if full {
+            "CREATE TRIGGER full BEFORE UPDATE OF content ON documents
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;"
+        } else {
+            "DROP TRIGGER full;"
+        })
+        .unwrap();
+    }
+
+    fn opens(&self, id: DocumentId, cx: &mut gpui::VisualTestContext) {
+        self.workspace
+            .update_in(cx, |w, window, cx| w.open_document(id, true, window, cx));
+        cx.run_until_parked();
+    }
+
+    /// The item that is open, whatever kind it is.
+    fn shown(&self, cx: &mut gpui::VisualTestContext) -> Option<DocumentId> {
+        self.workspace.read_with(cx, |w, _| w.open_item_id())
+    }
+
+    /// The note that came last.
+    fn says(&self, cx: &mut gpui::VisualTestContext) -> String {
+        self.workspace.read_with(cx, |w, cx| {
+            let layer = w.toast_layer().read(cx);
+            layer.toasts().last().expect("a note").message.to_string()
+        })
+    }
+}
+
+/// The disk is full. What was written stays on the screen, whatever the writer
+/// opens or ends, until they say it twice; and once there is room everything
+/// goes as it always went.
+#[gpui::test]
+fn what_cannot_be_saved_is_left_only_when_it_is_said_twice(cx: &mut TestAppContext) {
+    let (disk, vcx) = FullDisk::new(cx);
+    let (library, workspace) = (&disk.library, &disk.workspace);
+    let other = add_document(library, None, &simple_document("Other", "Words."), vcx);
+    let id = add_document(library, None, &simple_document("Notes", "Text."), vcx);
+    let quits = |vcx: &mut gpui::VisualTestContext| {
+        vcx.simulate_keystrokes("cmd-q");
+        vcx.run_until_parked();
+        vcx.update(|_, cx| innerword_app::quit::requested(cx))
+    };
+    disk.opens(id, vcx);
+    disk.is_full(true);
+    type_text(workspace, "precious ", vcx);
+
+    // Another document, the window, the app: it stays, and says so.
+    disk.opens(other, vcx);
+    assert_eq!(disk.shown(vcx), Some(id));
+    let words = "“precious Notes” is not saved yet, so it stays open. Do the same once more to leave without what is not saved.";
+    assert_eq!(disk.says(vcx), words);
+    vcx.executor().advance_clock(LEAVES_ANYWAY);
+    assert!(!vcx.simulate_close());
+    let note = disk.says(vcx);
+    let end = "so the window stays open. Close it once more to leave without what is not saved.";
+    assert!(note.ends_with(end), "{note}");
+    vcx.executor().advance_clock(LEAVES_ANYWAY);
+    assert!(!quits(vcx));
+    let note = disk.says(vcx);
+    let end = "so Inner Word stays open. Quit once more to leave without what is not saved.";
+    assert!(note.ends_with(end), "{note}");
+    vcx.executor().advance_clock(LEAVES_ANYWAY);
+    vcx.run_until_parked();
+    assert_eq!(disk.shown(vcx), Some(id));
+    assert!(editor_text(workspace, vcx).starts_with("precious"));
+
+    // Twice in a row is an answer.
+    assert!(!quits(vcx));
+    vcx.executor().advance_clock(ANSWERS_AFTER);
+    assert!(quits(vcx));
+
+    // There is room again: nothing is asked.
+    disk.is_full(false);
+    assert!(vcx.simulate_close());
+    disk.opens(other, vcx);
+    assert_eq!(disk.shown(vcx), Some(other));
+    assert!(stored_text(library, id, vcx).starts_with("precious"));
+
+    disk.is_full(true);
+    type_text(workspace, "gone ", vcx);
+    disk.opens(id, vcx);
+    assert_eq!(disk.shown(vcx), Some(other));
+    vcx.executor().advance_clock(ANSWERS_AFTER);
+    disk.opens(id, vcx);
+    assert_eq!(disk.shown(vcx), Some(id));
+}
+
+/// Every way of putting something else in the place of a text that cannot be
+/// saved: a document, a page, a whiteboard and a book, from the quick opener,
+/// the search, the library and a note, the end of the document, the trash.
+#[gpui::test]
+fn a_text_that_cannot_be_saved_stays_whatever_would_take_its_place(cx: &mut TestAppContext) {
+    let (disk, vcx) = FullDisk::new(cx);
+    let (library, workspace) = (&disk.library, &disk.workspace);
+    let id = add_document(library, None, &simple_document("Notes", "Text."), vcx);
+    let other = add_document(library, None, &simple_document("Harbour", "Boats."), vcx);
+    let book = super::books::add_book(library, "Walden.pdf", &super::books::pdf("walden"), vcx);
+    let board = workspace
+        .update_in(vcx, |w, window, cx| w.new_board(Some("Plan"), window, cx))
+        .unwrap();
+    vcx.run_until_parked();
+    disk.fake.board_ready();
+    vcx.run_until_parked();
+    let file = disk.dir.path().join("orbit.html");
+    let html = "<!doctype html><title>Orbitarium</title><p>The sky.</p>";
+    std::fs::write(&file, html).unwrap();
+    disk.opens(id, vcx);
+    disk.is_full(true);
+    type_text(workspace, "precious ", vcx);
+
+    // Each is asked for once, and the text is there still; what `way` is
+    // called says which one took it away.
+    let stays = |way: &str, vcx: &mut gpui::VisualTestContext| {
+        vcx.run_until_parked();
+        assert_eq!(disk.shown(vcx), Some(id), "{way}");
+        let text = editor_text(workspace, vcx);
+        assert!(text.starts_with("precious"), "{way}: {text}");
+        let note = disk.says(vcx);
+        let start = "“precious Notes” is not saved yet, so it stays open.";
+        assert!(note.starts_with(start), "{way}: {note}");
+        workspace.update_in(vcx, |w, window, cx| w.dismiss_modal(window, cx));
+        workspace.update_in(vcx, |w, window, cx| w.focus_editor(window, cx));
+        vcx.executor().advance_clock(LEAVES_ANYWAY);
+        vcx.run_until_parked();
+    };
+    vcx.update(|_, cx| pages::choose_beforehand(vec![file.clone()], cx));
+    vcx.dispatch_action(ImportPage);
+    for _ in 0..400 {
+        if !workspace.read_with(vcx, |w, _| w.is_adding_pages()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(5));
+        vcx.run_until_parked();
+    }
+    let page = library.read_with(vcx, |library, _| {
+        let all = library.documents_in_folder(None).unwrap();
+        let page = all.iter().find(|item| item.title == "Orbitarium");
+        page.expect("the page is in the library").id
+    });
+    assert_eq!(disk.shown(vcx), Some(id), "a page that was added");
+    vcx.executor().advance_clock(LEAVES_ANYWAY);
+    vcx.run_until_parked();
+
+    // (A double click or a key that is held says it twice, and is one act.)
+    vcx.simulate_keystrokes("cmd-p");
+    vcx.simulate_input("Harbour");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    stays("a document from the quick opener", vcx);
+    vcx.simulate_keystrokes("cmd-p");
+    vcx.simulate_input("Walden");
+    vcx.simulate_keystrokes("enter");
+    stays("a book from the quick opener", vcx);
+    vcx.simulate_keystrokes("cmd-shift-f");
+    vcx.simulate_input("Boats");
+    vcx.run_until_parked();
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    stays("a document from the search", vcx);
+    let panel = workspace.read_with(vcx, |w, _| w.panel().clone());
+    for (item, what) in [
+        (page, "a page from the library"),
+        (board, "a whiteboard from the library"),
+        (book, "a book from the library"),
+        (other, "a document from the library"),
+    ] {
+        vcx.simulate_keystrokes("cmd-0");
+        panel.update(vcx, |panel, cx| {
+            panel.select(Some(LibraryItem::Document(item)), cx)
+        });
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("enter");
+        stays(what, vcx);
+    }
+    workspace.update_in(vcx, |w, window, cx| w.close_document(window, cx));
+    stays("the end of the document", vcx);
+    library.update(vcx, |library, cx| library.trash_document(id, cx).unwrap());
+    stays("the trash", vcx);
+
+    // Said twice is an answer, for each kind of item.
+    for item in [page, board, book, other] {
+        disk.opens(item, vcx);
+        assert_eq!(disk.shown(vcx), Some(id));
+        vcx.executor().advance_clock(ANSWERS_AFTER);
+        disk.opens(item, vcx);
+        assert_eq!(disk.shown(vcx), Some(item));
+        disk.opens(id, vcx);
+        assert_eq!(disk.shown(vcx), Some(id));
+        type_text(workspace, "precious ", vcx);
+        vcx.executor().advance_clock(LEAVES_ANYWAY);
+        vcx.run_until_parked();
+    }
+
+    // There is room again: it is saved, in the trash too, and goes at once.
+    disk.is_full(false);
+    workspace.update_in(vcx, |w, window, cx| w.close_document(window, cx));
+    vcx.run_until_parked();
+    assert_eq!(disk.shown(vcx), None);
+    assert!(stored_text(library, id, vcx).starts_with("precious"));
+}
+
+/// A note in a book, with a library that takes no notes and no room for the
+/// file beside it either: the book stays until the reader says it twice.
+#[gpui::test]
+fn a_note_in_a_book_that_is_nowhere_yet_keeps_the_book_open(cx: &mut TestAppContext) {
+    let (disk, vcx) = FullDisk::new(cx);
+    std::fs::write(disk.dir.path().join("Recovered"), "no folder").unwrap();
+    let id = add_document(&disk.library, None, &simple_document("Notes", "Text."), vcx);
+    let pdf = super::books::pdf("walden");
+    let book = super::books::add_book(&disk.library, "Walden.pdf", &pdf, vcx);
+    disk.opens(book, vcx);
+    disk.fake
+        .book_ready(innerword_book_web::bridge::Layout::Fixed, 400);
+    vcx.run_until_parked();
+    vcx.update(|_, cx| innerword_app::books::fail_book_writes(cx, true));
+    let line = disk.fake.draw_in_book(true);
+    vcx.run_until_parked();
+
+    disk.opens(id, vcx);
+    assert_eq!(disk.shown(vcx), Some(book));
+    let note = disk.says(vcx);
+    let start = "“Walden” is not saved yet, so it stays open.";
+    assert!(note.starts_with(start), "{note}");
+    vcx.executor().advance_clock(LEAVES_ANYWAY);
+    vcx.run_until_parked();
+    assert!(!vcx.simulate_close());
+    vcx.run_until_parked();
+    let note = disk.says(vcx);
+    let start = "“Walden” is not saved yet, so the window stays open.";
+    assert!(note.starts_with(start), "{note}");
+    vcx.executor().advance_clock(LEAVES_ANYWAY);
+    vcx.run_until_parked();
+    assert_eq!(disk.shown(vcx), Some(book));
+
+    vcx.update(|_, cx| innerword_app::books::fail_book_writes(cx, false));
+    disk.opens(id, vcx);
+    assert_eq!(disk.shown(vcx), Some(id));
+    let notes = disk
+        .library
+        .read_with(vcx, |library, _| library.book_notes(book).unwrap());
+    let uids: Vec<&str> = notes.iter().map(|note| note.uid.as_str()).collect();
+    assert_eq!(uids, [line]);
 }
 
 #[gpui::test]

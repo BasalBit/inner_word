@@ -197,8 +197,8 @@ pub use right_panel::{
     DEFAULT_ASSISTANT_PANEL_WIDTH, MAX_RIGHT_PANEL_WIDTH, RIGHT_PANEL_TABS_HEIGHT, RightPanel,
 };
 pub use session::{
-    AUTOSAVE_DELAY, CHANGED_OUTSIDE, MAX_AUTOSAVE_WAIT, RETRY_DELAY, SNAPSHOT_INTERVAL, SaveCost,
-    SaveState, first_occurrence,
+    ANSWERS_AFTER, AUTOSAVE_DELAY, CHANGED_OUTSIDE, LEAVES_ANYWAY, MAX_AUTOSAVE_WAIT, RETRY_DELAY,
+    SNAPSHOT_INTERVAL, SaveCost, SaveState, first_occurrence,
 };
 pub(crate) use session::{Session, display_title as session_title};
 pub use shortcuts::{
@@ -288,6 +288,9 @@ pub struct Workspace {
     pub(crate) shape_library: board::ShapeLibraryState,
     /// A close of the window or a quit that waits for a whiteboard's page.
     pub(crate) ending: Option<board::End>,
+    /// When the writer was told last that something is not saved and stays
+    /// ([`LEAVES_ANYWAY`]).
+    pub(crate) told_unsaved: Option<std::time::Instant>,
     /// The background half of the autosave.
     pub(crate) saver: saver::Saver,
     /// What the last save cost.
@@ -559,6 +562,9 @@ impl Workspace {
                 }
                 this.keep_what_the_tools_hold(window, cx);
                 this.flush_at_an_end(cx);
+                if this.stays_at_an_end(board::End::CloseWindow, cx) {
+                    return false;
+                }
                 this.store_assistant_conversation(cx);
                 this.store_zoom_now(cx);
                 this.save_window_bounds(cx);
@@ -591,6 +597,7 @@ impl Workspace {
             closing_books: Vec::new(),
             shape_library: board::ShapeLibraryState::default(),
             ending: None,
+            told_unsaved: None,
             saver,
             last_save: None,
             sidebar_dragging: false,
@@ -1697,8 +1704,8 @@ impl Workspace {
                 self.vim_save(vim, cx);
             }
             HostRequest::Close { .. } => {
-                // Nothing can be lost by closing: the document is saved
-                // first, with or without the bang.
+                // The document is saved first, with or without the bang, and
+                // stays where it cannot be.
                 self.close_document(window, cx);
             }
             HostRequest::SaveAndClose => {

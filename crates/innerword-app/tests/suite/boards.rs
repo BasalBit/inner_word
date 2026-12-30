@@ -2769,6 +2769,61 @@ fn a_newer_drawing_goes_to_the_recovery_file_after_an_earlier_copy(cx: &mut Test
     );
 }
 
+/// Neither the library nor the recovery file takes the drawing (the disk is
+/// full): the whiteboard stays, the window and the app, until the writer says
+/// it twice.
+#[gpui::test]
+fn a_drawing_that_is_nowhere_yet_keeps_the_window_open(cx: &mut TestAppContext) {
+    init(cx);
+    let fake = cx.update(pages::use_fake);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Recovered"), "no folder").unwrap();
+    let library = cx.new(|_| Library::open(dir.path().join("library.db")).unwrap());
+    let text = add_document(&library, None, &simple_document("Notes", "Words."), cx);
+    let (workspace, vcx) = open_workspace(&library, cx);
+    let board = workspace
+        .update_in(vcx, |w, window, cx| w.new_board(Some("Plan"), window, cx))
+        .unwrap();
+    vcx.run_until_parked();
+    fake.board_ready();
+    vcx.run_until_parked();
+    saves_fail(true, vcx);
+    fake.draw(&scene(&[rect("only here", 0.0, 1)]));
+    settle(vcx);
+    let leaves = innerword_app::workspace::LEAVES_ANYWAY;
+    let opens = |vcx: &mut VisualTestContext| {
+        workspace.update_in(vcx, |w, window, cx| w.open_document(text, true, window, cx));
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |w, _| w.open_item_id())
+    };
+
+    assert!(!vcx.simulate_close());
+    vcx.run_until_parked();
+    let words = "“Plan” is not saved yet, so the window stays open. Close it once more to leave without what is not saved.";
+    assert!(toasts(&workspace, vcx).contains(&words.to_owned()));
+    vcx.executor().advance_clock(leaves);
+    vcx.simulate_keystrokes("cmd-q");
+    vcx.run_until_parked();
+    assert!(!vcx.update(|_, cx| innerword_app::quit::requested(cx)));
+    vcx.executor().advance_clock(leaves);
+    assert_eq!(opens(vcx), Some(board));
+    let words = "“Plan” is not saved yet, so it stays open. Do the same once more to leave without what is not saved.";
+    assert!(toasts(&workspace, vcx).contains(&words.to_owned()));
+    vcx.executor().advance_clock(leaves);
+    library.update(vcx, |library, cx| {
+        library.trash_document(board, cx).unwrap()
+    });
+    vcx.run_until_parked();
+    let shown = workspace.read_with(vcx, |w, _| w.open_item_id());
+    assert_eq!(shown, Some(board));
+    vcx.executor().advance_clock(leaves);
+
+    saves_fail(false, vcx);
+    assert!(vcx.simulate_close());
+    assert_eq!(opens(vcx), Some(text));
+    assert_eq!(ids(&stored(&library, board, vcx)), ["only here"]);
+}
+
 #[gpui::test]
 fn a_shape_library_change_the_page_has_not_posted_is_kept_when_another_item_opens(
     cx: &mut TestAppContext,

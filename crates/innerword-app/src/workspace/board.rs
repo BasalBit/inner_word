@@ -128,6 +128,9 @@ pub const NOT_RELOADED: &str = "Not reloaded: the drawing could not be saved fir
      reloading would lose it. It is kept, and the save is tried again.";
 /// The reason of a recovery file written at an end of the session.
 const CLOSED_BEFORE_SAVED: &str = "the whiteboard was closed before it could be saved";
+/// What a recovery file may need beside what is known of a drawing already:
+/// the last strokes, or the notes of a book.
+const ROOM_TO_SPARE: usize = 1024 * 1024;
 /// The shape library over its limits.
 pub const LIBRARY_TOO_LARGE: &str = "The shape library is too large to keep (over 8 MB). Remove \
      some of its items; until then the last library kept comes back.";
@@ -801,6 +804,9 @@ impl Workspace {
     }
 
     fn load_board(&mut self, id: DocumentId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.may_leave_the_text(cx) {
+            return false;
+        }
         let stored = match self.library.read(cx).document(id) {
             Ok(stored) => stored,
             Err(error) => {
@@ -2206,6 +2212,14 @@ impl Workspace {
     /// closing) still holds unsaved after it goes to the recovery file.
     pub(crate) fn flush_at_an_end(&mut self, cx: &mut Context<Self>) -> bool {
         let saved = self.flush(cx);
+        self.recover_boards(cx);
+        self.recover_books(cx);
+        saved
+    }
+
+    /// What whiteboards (open or closing) hold unsaved goes to a recovery
+    /// file.
+    fn recover_boards(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<DocumentId> = self
             .open_board_id()
             .into_iter()
@@ -2214,8 +2228,38 @@ impl Workspace {
         for id in ids {
             self.recover_if_unsaved(id, CLOSED_BEFORE_SAVED, cx);
         }
-        self.recover_books(cx);
-        saved
+    }
+
+    /// Whether a recovery file could be written now, as large as what is
+    /// open needs it: tried with a file that is removed again. (The real one
+    /// is written once the page of a whiteboard or a book has said the last
+    /// it knows, when the session cannot go on any more.)
+    pub(super) fn has_room_beside_the_library(&self, cx: &Context<Self>) -> bool {
+        let Some(dir) = self.library.read(cx).path().and_then(boards::recovery_dir) else {
+            return true;
+        };
+        let held = self.board().and_then(|board| board.held.as_ref());
+        let size = held.map_or(0, |held| held.json.len()) + ROOM_TO_SPARE;
+        let path = dir.join(format!("room-{}", std::process::id()));
+        let written =
+            std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, vec![0; size]));
+        std::fs::remove_file(&path).ok();
+        // (Only when nothing else is in it.)
+        std::fs::remove_dir(&dir).ok();
+        written.is_ok()
+    }
+
+    /// Whether a whiteboard holds something that is in no library and in no
+    /// recovery file.
+    pub(super) fn holds_a_drawing_only_here(&self) -> bool {
+        let mut all = self
+            .open_board_id()
+            .into_iter()
+            .chain(self.boards_closing());
+        all.any(|id| {
+            self.board_of(id)
+                .is_some_and(|board| board.dirty() && !board.held_is_recovered())
+        })
     }
 
     /// The synchronous save of the open and the closing whiteboard: what the
@@ -4228,6 +4272,10 @@ impl Workspace {
     fn perform_end(&mut self, end: End, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_what_the_tools_hold(window, cx);
         self.flush_at_an_end(cx);
+        if self.stays_at_an_end(end, cx) {
+            crate::quit::stays(cx);
+            return;
+        }
         self.store_assistant_conversation(cx);
         match end {
             End::CloseWindow => {

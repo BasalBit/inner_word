@@ -46,6 +46,12 @@ pub fn request(cx: &mut App) {
     });
 }
 
+/// The window stays, because what is in it cannot be saved: the next quit
+/// asks it again.
+pub(crate) fn stays(cx: &mut App) {
+    cx.set_global(Requested(false));
+}
+
 /// Whether a quit is under way (tests).
 pub fn requested(cx: &App) -> bool {
     cx.try_global::<Requested>()

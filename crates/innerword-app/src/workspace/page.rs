@@ -678,6 +678,9 @@ impl Workspace {
     }
 
     fn load_page(&mut self, id: DocumentId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.may_leave_the_text(cx) {
+            return false;
+        }
         let stored = match self.library.read(cx).document(id) {
             Ok(stored) => stored,
             Err(error) => {
@@ -945,6 +948,11 @@ impl Workspace {
     /// The open page went to the trash or was deleted: as a document does,
     /// the most recently edited item that is left opens, or nothing.
     pub(crate) fn open_page_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A drawing or a note that is nowhere yet stays on the screen, as a
+        // text does.
+        if !self.may_leave_the_text(cx) {
+            return;
+        }
         let had_focus = self.page_has_focus(window);
         self.close_page(window, cx);
         self.assistant_document_changed(window, cx);

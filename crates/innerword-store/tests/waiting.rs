@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use common::*;
 use innerword_store::{
-    BoardContent, Clock, DocumentId, FileId, FolderId, ImageFormat, ImageId, NewImage, OpenOptions,
-    PageContent, SnapshotId, SnapshotPolicy, Store,
+    BoardContent, Clock, DocumentId, FileId, FolderId, ImageFormat, ImageId, NewBookNote,
+    NewBookPlace, NewImage, OpenOptions, PageContent, SnapshotId, SnapshotPolicy, Store,
 };
 use rusqlite::Connection;
 
@@ -75,6 +75,7 @@ struct Things {
     one: DocumentId,
     page: DocumentId,
     board: DocumentId,
+    book: DocumentId,
     version: SnapshotId,
     trashed_document: DocumentId,
     trashed_folder: FolderId,
@@ -106,6 +107,8 @@ fn library(dir: &Path) -> (Store, Things) {
         .unwrap()
         .meta
         .id;
+    let book = store.create_book(None, "A book", NO_FILES).unwrap().id;
+    store.put_book_note(book, &note("a", "words")).unwrap();
     let version = store
         .create_labeled_snapshot(one, "Before an edit")
         .unwrap()
@@ -131,6 +134,7 @@ fn library(dir: &Path) -> (Store, Things) {
         one,
         page,
         board,
+        book,
         version,
         trashed_document,
         trashed_folder,
@@ -138,6 +142,18 @@ fn library(dir: &Path) -> (Store, Things) {
         file,
     };
     (store, things)
+}
+
+fn note<'a>(uid: &'a str, text: &'a str) -> NewBookNote<'a> {
+    NewBookNote {
+        uid,
+        kind: "text",
+        place: "{}",
+        sort: 0.5,
+        data: "{}",
+        quote: "",
+        text,
+    }
 }
 
 type Call = fn(&mut Store, &Things) -> innerword_store::Result<()>;
@@ -179,6 +195,28 @@ fn cases() -> Vec<(&'static str, Call)> {
         }),
         ("save_board", |s, t| {
             s.save_board(t.board, &board(OTHER_SCENE), None).map(drop)
+        }),
+        ("create_book", |s, _| {
+            s.create_book(None, "Another", NO_FILES).map(drop)
+        }),
+        ("book_opened", |s, t| s.book_opened(t.book).map(drop)),
+        ("set_book_place", |s, t| {
+            let place = NewBookPlace {
+                place: "{}",
+                fraction: 0.5,
+                label: "Page 2",
+                by_reading: true,
+            };
+            s.set_book_place(t.book, &place).map(drop)
+        }),
+        ("set_book_finished", |s, t| {
+            s.set_book_finished(t.book, true).map(drop)
+        }),
+        ("put_book_note", |s, t| {
+            s.put_book_note(t.book, &note("b", "more words")).map(drop)
+        }),
+        ("delete_book_note", |s, t| {
+            s.delete_book_note(t.book, "a").map(drop)
         }),
         ("create_folder", |s, _| s.create_folder(None, "C").map(drop)),
         ("rename_folder", |s, t| s.rename_folder(t.folder, "Drafts")),

@@ -503,7 +503,7 @@ pub(crate) fn add_page(session: &mut Session<'_>, request: &AddPageRequest) -> R
             let name = quoted_excerpt(title_of(&meta));
             let a_page = match meta.kind {
                 DocumentKind::Page => true,
-                DocumentKind::Text | DocumentKind::Board => false,
+                DocumentKind::Text | DocumentKind::Board | DocumentKind::Book => false,
             };
             if !a_page
                 || meta.trashed_at.is_some()
@@ -535,7 +535,7 @@ pub(crate) fn add_page(session: &mut Session<'_>, request: &AddPageRequest) -> R
             };
             let a_page = match meta.kind {
                 DocumentKind::Page => true,
-                DocumentKind::Text | DocumentKind::Board => false,
+                DocumentKind::Text | DocumentKind::Board | DocumentKind::Book => false,
             };
             if !a_page
                 || meta.trashed_at.is_none()

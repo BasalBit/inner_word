@@ -196,6 +196,7 @@ impl Library {
                     let format = crate::pages::export_format(meta, request)?;
                     return crate::pages::export(self, store, &index, meta, request, format, path);
                 }
+                DocumentKind::Book => return Err(content::not_in_that_format(meta)),
                 DocumentKind::Board => {
                     crate::boards::export_format(meta, request)?;
                     return crate::boards::export(self, store, &index, meta, request, path);
@@ -250,8 +251,8 @@ impl Library {
                         }
                     }
                 }
-                // Pages and whiteboards have formats of their own and are left out.
-                let (mut pages, mut boards) = (0, 0);
+                // Pages, whiteboards and books are no text and are left out.
+                let (mut pages, mut boards, mut books) = (0, 0, 0);
                 metas.retain(|meta| match meta.kind {
                     DocumentKind::Text => true,
                     DocumentKind::Page => {
@@ -262,9 +263,19 @@ impl Library {
                         boards += 1;
                         false
                     }
+                    DocumentKind::Book => {
+                        books += 1;
+                        false
+                    }
                 });
                 if pages + boards > 0 {
                     warnings.push(left_out(pages, boards));
+                }
+                if books > 0 {
+                    warnings.push(match books {
+                        1 => "1 book was left out: a book is not a text.".to_string(),
+                        books => format!("{books} books were left out: a book is not a text."),
+                    });
                 }
                 if metas.is_empty() {
                     return Err(Error::invalid(match (pages, boards) {

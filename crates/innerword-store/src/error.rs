@@ -88,7 +88,8 @@ pub enum StoreError {
     /// Content of one kind was to be saved over an item of another: a text over a page or
     /// a whiteboard ([`crate::Store::save_document`]), a page over a text or a whiteboard
     /// ([`crate::Store::save_page`]), a whiteboard over a text or a page
-    /// ([`crate::Store::save_board`]). Nothing was written.
+    /// ([`crate::Store::save_board`]); or an item that is no book was asked for its place or
+    /// its notes (`saving` is [`DocumentKind::Book`]). Nothing was written.
     #[error("{}", wrong_kind_message(*.id, *.kind, *.saving))]
     WrongKind {
         /// The raw id of the item.
@@ -98,12 +99,19 @@ pub enum StoreError {
         /// What the caller tried to save over it.
         saving: DocumentKind,
     },
-    /// The content of a page or a whiteboard names files whose bytes the library does not
+    /// The content of a page, a whiteboard or a book names files whose bytes the library does not
     /// have (`images.db`, nor the copy among the backups). Nothing was written.
     #[error("{}", files_missing_message(.ids))]
     FilesMissing {
         /// The files that are not there, in order.
         ids: Vec<FileId>,
+    },
+    /// A note was to be written on one book under the uid of a note of another
+    /// ([`crate::Store::put_book_note`]). Nothing was written.
+    #[error("the note {uid} belongs to another book")]
+    NoteOfAnotherBook {
+        /// The uid of the note.
+        uid: String,
     },
     /// A compare-and-swap save ([`crate::Store::save_board`] with an expected stamp) found
     /// the row's content changed: it is not the content the caller's scene descends from.
@@ -122,6 +130,9 @@ fn wrong_kind_message(id: i64, kind: DocumentKind, saving: DocumentKind) -> Stri
         DocumentKind::Text => "the text of a document",
         DocumentKind::Page => "a page",
         DocumentKind::Board => "a whiteboard",
+        DocumentKind::Book => {
+            return format!("item {id} of the library is a {}, not a book", kind.noun());
+        }
     };
     format!(
         "item {id} of the library is a {}: {what} cannot be saved over it",

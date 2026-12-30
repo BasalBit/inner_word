@@ -55,6 +55,7 @@ impl Library {
             innerword_store::DocumentKind::Page => {
                 return crate::pages::read_version(store, &index, &meta, &snapshot, request.format);
             }
+            innerword_store::DocumentKind::Book => return Err(content::not_a_text(&meta)),
             innerword_store::DocumentKind::Board => {
                 return crate::boards::read_version(
                     store,
@@ -108,6 +109,7 @@ pub(crate) fn restore_version(
         innerword_store::DocumentKind::Page => {
             return crate::pages::restore_version(session, &index, &meta, &snapshot, request);
         }
+        innerword_store::DocumentKind::Book => return Err(content::not_a_text(&meta)),
         innerword_store::DocumentKind::Board => {
             return crate::boards::restore_version(session, &index, &meta, &snapshot, request);
         }

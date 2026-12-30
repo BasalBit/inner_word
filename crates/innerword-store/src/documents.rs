@@ -1,12 +1,14 @@
 //! Library items: opaque JSON content plus derived metadata.
 //!
-//! An item is a row of `documents` of one of three kinds ([`DocumentKind`]): a **text** (a
+//! An item is a row of `documents` of one of four kinds ([`DocumentKind`]): a **text** (a
 //! document of `innerword-core`, what the library held until schema 4), a **page** (an
 //! HTML page kept whole: its content is the page's manifest, the JSON that names its files
 //! in `images.db`, and its plain text is what the page showed) or a **whiteboard** (since
 //! schema 5: its content is the stored scene of `innerword_board`, which names its
 //! pictures in `images.db` `files` as a manifest names a page's files, and its plain text
-//! is the text of its elements). The tree, folders, order, trash, versions and search
+//! is the text of its elements) or a **book** (since schema 7: its content is the manifest
+//! of `innerword_book`, which names the pieces of the file, its plain text the authors and
+//! the words of the notes; see `books.rs`). The tree, folders, order, trash, versions and search
 //! treat them alike. What keeps one from being read as another: whoever parses content
 //! asks [`DocumentMeta::kind`] first, and each save refuses every kind but its own
 //! ([`StoreError::WrongKind`]).
@@ -36,15 +38,19 @@ pub enum DocumentKind {
     /// A whiteboard (schema 5): its content is the stored scene
     /// (`innerword_board::Scene::to_stored`), never a document or a manifest.
     Board,
+    /// A book (schema 7): its content is the manifest of its file
+    /// (`innerword_book::Manifest`), written once and never saved over.
+    Book,
 }
 
 impl DocumentKind {
-    /// The value of the column: `"text"`, `"page"` or `"board"`.
+    /// The value of the column: `"text"`, `"page"`, `"board"` or `"book"`.
     pub fn as_str(self) -> &'static str {
         match self {
             DocumentKind::Text => "text",
             DocumentKind::Page => "page",
             DocumentKind::Board => "board",
+            DocumentKind::Book => "book",
         }
     }
 
@@ -54,27 +60,30 @@ impl DocumentKind {
             "text" => Some(DocumentKind::Text),
             "page" => Some(DocumentKind::Page),
             "board" => Some(DocumentKind::Board),
+            "book" => Some(DocumentKind::Book),
             _ => None,
         }
     }
 
     /// What an item of this kind is called in a reference to it: `"doc"` (`doc:12`),
-    /// `"page"` or `"board"`. The three are read alike; this is the one that is written.
+    /// `"page"`, `"board"` or `"book"`. The four are read alike; this is the one that is written.
     pub fn reference_prefix(self) -> &'static str {
         match self {
             DocumentKind::Text => "doc",
             DocumentKind::Page => "page",
             DocumentKind::Board => "board",
+            DocumentKind::Book => "book",
         }
     }
 
-    /// What an item of this kind is called in a sentence: `"document"`, `"page"` or
-    /// `"whiteboard"`.
+    /// What an item of this kind is called in a sentence: `"document"`, `"page"`,
+    /// `"whiteboard"` or `"book"`.
     pub fn noun(self) -> &'static str {
         match self {
             DocumentKind::Text => "document",
             DocumentKind::Page => "page",
             DocumentKind::Board => "whiteboard",
+            DocumentKind::Book => "book",
         }
     }
 }
@@ -281,7 +290,7 @@ fn kind_of(conn: &Connection, id: DocumentId) -> Result<DocumentKind> {
 
 /// `Ok` when the row `id` is of the kind `saving`; [`StoreError::WrongKind`] when it is of
 /// another, `NotFound` when there is none.
-fn require_kind(conn: &Connection, id: DocumentId, saving: DocumentKind) -> Result<()> {
+pub(crate) fn require_kind(conn: &Connection, id: DocumentId, saving: DocumentKind) -> Result<()> {
     let kind = kind_of(conn, id)?;
     if kind != saving {
         return Err(StoreError::WrongKind {
@@ -314,19 +323,19 @@ fn stamp_of(conn: &Connection, id: DocumentId) -> Result<ContentStamp> {
 }
 
 /// What a new item of the library is made of, whatever its kind.
-struct NewItem<'a> {
-    kind: DocumentKind,
-    title: &'a str,
-    content: &'a str,
-    plain_text: &'a str,
-    word_count: u64,
-    char_count: u64,
-    source_url: Option<&'a str>,
+pub(crate) struct NewItem<'a> {
+    pub(crate) kind: DocumentKind,
+    pub(crate) title: &'a str,
+    pub(crate) content: &'a str,
+    pub(crate) plain_text: &'a str,
+    pub(crate) word_count: u64,
+    pub(crate) char_count: u64,
+    pub(crate) source_url: Option<&'a str>,
 }
 
 /// Inserts an item at the end of the documents of `folder` (checked: live), inside the
 /// caller's transaction.
-fn insert_item(
+pub(crate) fn insert_item(
     tx: &Connection,
     folder: Option<FolderId>,
     item: &NewItem<'_>,
@@ -440,9 +449,9 @@ impl Store {
     /// Deliberately also works on a trashed document, so an autosave racing a delete never
     /// loses text.
     ///
-    /// Refuses a page and a whiteboard with [`StoreError::WrongKind`] and writes nothing:
-    /// the content of a page is its manifest, that of a whiteboard its scene, and a text
-    /// saved over either (the plain-text recovery of content that was read as a document)
+    /// Refuses every other kind with [`StoreError::WrongKind`] and writes nothing: the
+    /// content of a page and of a book is its manifest, that of a whiteboard its scene, and a
+    /// text saved over one (the plain-text recovery of content that was read as a document)
     /// would lose it.
     pub fn save_document(
         &mut self,
@@ -602,7 +611,9 @@ impl Store {
     ///
     /// A page is copied as a page (its kind, its manifest and its text), without its
     /// `source_url`: a copy is not "the page at that address", and a page that is added
-    /// again from that address must find one page.
+    /// again from that address must find one page. A book is copied with the place of the
+    /// reader and the notes, which get uids of their own; the pieces of its file are stored
+    /// once and named by both.
     pub fn duplicate_document(&mut self, id: DocumentId) -> Result<DocumentMeta> {
         let now = self.now();
         let tx = self
@@ -624,6 +635,9 @@ impl Store {
             params![id, title, now],
         )?;
         let copy = DocumentId(tx.last_insert_rowid());
+        if meta.kind == DocumentKind::Book {
+            crate::books::copy_reading_and_notes(&tx, id, copy)?;
+        }
         let mut ids = sibling_ids(&tx, Siblings::Documents, meta.folder_id)?;
         ids.retain(|&other| other != copy.0);
         let at = ids
@@ -682,7 +696,7 @@ impl Store {
     /// transaction; bumps `updated_at`, the search index follows. Folder and position stay.
     /// Returns the new metadata.
     ///
-    /// Refuses a text and a whiteboard with [`StoreError::WrongKind`] (`saving: Page`) and
+    /// Refuses every other kind with [`StoreError::WrongKind`] (`saving: Page`) and
     /// a manifest that names a file the library does not have with
     /// [`StoreError::FilesMissing`], as [`Store::create_page`]; neither writes anything.
     /// Works on a trashed page, as [`Store::save_document`] does.
@@ -853,7 +867,7 @@ impl Store {
     /// position. Works on a trashed whiteboard, as [`Store::save_document`] does.
     ///
     /// Refused, with nothing written to `library.db`:
-    /// - a text or a page: [`StoreError::WrongKind`] (`saving: Board`), which touches no
+    /// - an item of another kind: [`StoreError::WrongKind`] (`saving: Board`), which touches no
     ///   file;
     /// - with `expect` given, a row whose content has another stamp (it changed since the
     ///   content the caller's scene descends from): [`StoreError::Stale`] with the stamp it

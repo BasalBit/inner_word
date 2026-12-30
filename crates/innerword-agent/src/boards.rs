@@ -1254,7 +1254,9 @@ fn live_board(store: &Store, index: &Index, target: &Target) -> Result<DocumentM
     let meta = index.live_document(store, target)?;
     match meta.kind {
         DocumentKind::Board => Ok(meta),
-        DocumentKind::Text | DocumentKind::Page => Err(content::not_a(&meta, DocumentKind::Board)),
+        DocumentKind::Text | DocumentKind::Page | DocumentKind::Book => {
+            Err(content::not_a(&meta, DocumentKind::Board))
+        }
     }
 }
 

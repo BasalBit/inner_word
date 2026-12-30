@@ -807,6 +807,9 @@ fn wrong_kind_message(
         (DocumentKind::Board, _, true) => {
             format!("{name} is a whiteboard, and {BOARD_IS_PDF_ONLY}.")
         }
+        (DocumentKind::Book, _, true) => {
+            format!("{name} is a book, and a book cannot be exported by agents yet.")
+        }
         (DocumentKind::Page, None, false) => format!(
             "{name} is a page: it is kept as it was saved, and its text cannot be changed. To \
              bring a newer copy, add it again with its source address."
@@ -814,6 +817,9 @@ fn wrong_kind_message(
         (DocumentKind::Board, None, false) => format!(
             "{name} is a whiteboard: it is changed with board add, board update and board \
              remove."
+        ),
+        (DocumentKind::Book, None, false) => format!(
+            "{name} is a book: it is kept as the file it came as, and it is read in Inner Word."
         ),
         (kind, Some(wanted), _) if kind != wanted => {
             format!("{name} is a {}, not a {}.", kind.noun(), wanted.noun())

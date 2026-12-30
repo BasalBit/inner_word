@@ -68,6 +68,7 @@ fn size_word(document: &DocumentSummary) -> String {
         DocumentKind::Text => plural(document.words, "word", "words"),
         DocumentKind::Page => "page".to_string(),
         DocumentKind::Board => "whiteboard".to_string(),
+        DocumentKind::Book => "book".to_string(),
     }
 }
 

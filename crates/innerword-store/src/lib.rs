@@ -25,6 +25,11 @@
 //!   ids it names ([`BoardContent::files`]) and the store checks those. Its saves are a
 //!   compare-and-swap against the content the caller's scene descends from
 //!   ([`ContentStamp`], [`StoreError::Stale`]); they never write the title.
+//! - **Books** ([`DocumentKind::Book`]): a file somebody reads, an item of the library as a
+//!   page is. Its content is the manifest of `innerword_book`, which names the pieces of the
+//!   file (`"file"`) and is written once ([`Store::create_book`]). Beside it stand the place
+//!   of the reader ([`BookReading`], [`Store::set_book_place`], which touches nothing else)
+//!   and the notes ([`BookNote`], [`Store::put_book_note`]), whose words are searched.
 //! - **The library tree** ([`LibraryTree`]) for the sidebar, in one call.
 //! - **Trash** ([`TrashEntry`]): deletes are soft; a folder takes its subtree with it.
 //! - **Version snapshots** ([`SnapshotMeta`], [`Snapshot`]) with a pruning policy
@@ -42,7 +47,8 @@
 //!   ([`collect_unused_images`], [`mark_unused_images`]): an image goes only after no
 //!   document, live or trashed, and no version has named it for 30 days, and no kept
 //!   backup can name it.
-//! - **The files of pages** ([`FileId`], [`FileInfo`]): their bytes, stored once each under
+//! - **The files of pages, the pictures of whiteboards and the pieces of books**
+//!   ([`FileId`], [`FileInfo`]): their bytes, stored once each under
 //!   the hash of their bytes as the pictures are, in a second table of the same
 //!   `images.db` ([`Store::put_file`]); the copy, the damaged-file handling and the
 //!   collector cover them as they cover the pictures.
@@ -63,16 +69,17 @@
 //! comes from the other file. Bytes whose hash is not their id are not believed in
 //! either file, and are written over with the right ones where those are found.
 //!
-//! The schema version of the database ([`SCHEMA_VERSION`]) is 6 since a document may hold a
-//! table (5: library items may be whiteboards; 4: pages; 3: documents may hold images). Each step makes a version of the
-//! app or of the tool that does not know what it brought refuse the library
+//! The schema version of the database ([`SCHEMA_VERSION`]) is 7 since a library may hold
+//! books (6: a document may hold a table; 5: library items may be whiteboards; 4: pages; 3:
+//! documents may hold images). Each step makes a version of the app or of the tool that does
+//! not know what it brought refuse the library
 //! ([`StoreError::SchemaTooNew`]) instead of reading an image as an empty paragraph, or a
 //! page's manifest as text, and saving that. An open migrates to [`OPEN_SCHEMA_VERSION`]
-//! (4) only: the step to 5 is taken by the first whiteboard ([`Store::create_board`]) and
-//! the step to 6 by the first document content that holds a table
+//! (4) only: the step to 5 is taken by the first whiteboard ([`Store::create_board`]), the
+//! step to 7 by the first book ([`Store::create_book`]) and the step to 6 by the first document content that holds a table
 //! ([`Store::create_document`], [`Store::save_document`]; never a page's or a whiteboard's
 //! content, which may hold the characters), so a library that holds none stays readable
-//! by a version that knows 4 or 5. `images.db` is at its own version 2 since it
+//! by a version that knows 4, 5 or 6. `images.db` is at its own version 2 since it
 //! holds the files of pages; a file of version 1 is brought up by the first connection
 //! that writes to it, and read as it is (no files) by one that reads.
 //!
@@ -117,6 +124,7 @@
 #![warn(missing_docs)]
 
 mod backup;
+mod books;
 mod clock;
 mod documents;
 mod error;
@@ -137,6 +145,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 
 pub use crate::backup::{DEFAULT_KEEP_BACKUPS, list_backups};
+pub use crate::books::{
+    BookMeta, BookNote, BookNoteCounts, BookReading, NewBookNote, NewBookPlace,
+};
 pub use crate::clock::Clock;
 pub use crate::documents::{
     BoardContent, BoardSaved, ContentStamp, Document, DocumentContent, DocumentKind, DocumentMeta,

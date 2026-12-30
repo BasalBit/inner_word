@@ -163,6 +163,7 @@ impl PickerDelegate for QuickOpenDelegate {
                     innerword_library::DocumentKind::Board => {
                         (IconName::Whiteboard, Some("Whiteboard"))
                     }
+                    innerword_library::DocumentKind::Book => (IconName::Document, Some("Book")),
                     innerword_library::DocumentKind::Text => (IconName::Document, None),
                 };
                 let detail = match (kind, folder.is_empty()) {

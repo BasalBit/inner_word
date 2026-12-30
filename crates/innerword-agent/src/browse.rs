@@ -189,6 +189,7 @@ impl Library {
         match meta.kind {
             innerword_store::DocumentKind::Text => {}
             innerword_store::DocumentKind::Page => return crate::pages::info(store, &index, &meta),
+            innerword_store::DocumentKind::Book => return Err(content::not_a_text(&meta)),
             innerword_store::DocumentKind::Board => {
                 return crate::boards::info(store, &index, &meta);
             }

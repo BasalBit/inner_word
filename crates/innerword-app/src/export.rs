@@ -833,6 +833,14 @@ impl Workspace {
                     session_title(&meta.title)
                 ))
             }
+            (ExportScope::Document, Some(meta))
+                if meta.kind == innerword_library::DocumentKind::Book =>
+            {
+                Err(format!(
+                    "\u{201c}{}\u{201d} is a book, and a book is not a text",
+                    session_title(&meta.title)
+                ))
+            }
             (ExportScope::Document, Some(meta)) => {
                 let title = session_title(&meta.title);
                 Ok(Gathered {

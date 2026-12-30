@@ -552,6 +552,13 @@ impl VersionHistory {
                     },
                 }
             }
+            // A version of a book is its manifest, never a text.
+            Ok(_) if kind == innerword_library::DocumentKind::Book => Preview {
+                snapshot,
+                blocks: Vec::new(),
+                more: 0,
+                error: None,
+            },
             // A version of a page: how many files, then the text the page
             // showed, muted (the preview is text, not the page).
             Ok(stored) if page => match innerword_page::Manifest::from_json(&stored.content) {

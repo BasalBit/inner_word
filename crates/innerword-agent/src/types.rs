@@ -92,6 +92,7 @@ impl Target {
         if let Some(id) = prefixed("doc:")
             .or_else(|| prefixed("document:"))
             .or_else(|| prefixed("page:"))
+            .or_else(|| prefixed("book:"))
             .or_else(|| prefixed("board:"))
             .or_else(|| prefixed("whiteboard:"))
         {

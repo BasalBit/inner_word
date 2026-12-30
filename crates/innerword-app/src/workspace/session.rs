@@ -223,6 +223,8 @@ impl Workspace {
                 Some(innerword_library::DocumentKind::Board) => {
                     return self.open_board(id, focus_editor, window, cx);
                 }
+                // Its content is a manifest, never a text for the editor.
+                Some(innerword_library::DocumentKind::Book) => return false,
                 Some(innerword_library::DocumentKind::Text) | None => {}
             }
         }

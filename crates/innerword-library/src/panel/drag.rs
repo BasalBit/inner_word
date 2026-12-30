@@ -45,6 +45,7 @@ pub fn item_icon(kind: DocumentKind) -> IconName {
         DocumentKind::Text => IconName::Document,
         DocumentKind::Page => IconName::Globe,
         DocumentKind::Board => IconName::Whiteboard,
+        DocumentKind::Book => IconName::Document,
     }
 }
 

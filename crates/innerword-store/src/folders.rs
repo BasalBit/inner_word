@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Store;
 use crate::error::{ItemKind, Result, StoreError, not_found};
-use crate::ids::FolderId;
+use crate::ids::{DocumentId, FolderId};
 
 /// A folder row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,7 +291,8 @@ impl Store {
     /// any depth) next to the original: same parent, directly after it, named
     /// `"<name> copy"`. Inside the copy every name, title and order is kept. Documents are
     /// copied as [`Store::duplicate_document`] copies them (content, plain text, counts,
-    /// view state and kind, a page without its address; no snapshots), and the copies are
+    /// view state and kind, a page without its address, a book with its place and its notes; no
+    /// snapshots), and the copies are
     /// stamped with the current time. Trashed
     /// items inside the folder are not copied. One transaction: all of it or nothing.
     /// Returns the new folder.
@@ -318,9 +319,31 @@ impl Store {
                       created_at, updated_at, view_state, kind)
                  SELECT ?2, title, content, plain_text, word_count, char_count, position,
                         ?3, ?3, view_state, kind
-                 FROM documents WHERE folder_id = ?1 AND trashed_at IS NULL",
+                 FROM documents
+                 WHERE folder_id = ?1 AND trashed_at IS NULL AND kind <> 'book'",
                 params![source, copied, now],
             )?;
+            // A book one by one: its place and its notes go to the row of its copy.
+            let books: Vec<DocumentId> = {
+                let mut stmt = conn.prepare_cached(
+                    "SELECT id FROM documents
+                     WHERE folder_id = ?1 AND trashed_at IS NULL AND kind = 'book' ORDER BY id",
+                )?;
+                stmt.query_map([source], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            for book in books {
+                conn.execute(
+                    "INSERT INTO documents
+                         (folder_id, title, content, plain_text, position, created_at,
+                          updated_at, view_state, kind)
+                     SELECT ?2, title, content, plain_text, position, ?3, ?3, view_state, kind
+                     FROM documents WHERE id = ?1",
+                    params![book, copied, now],
+                )?;
+                let copy = DocumentId(conn.last_insert_rowid());
+                crate::books::copy_reading_and_notes(conn, book, copy)?;
+            }
             // Read the children before copying them: the copies must not be seen as
             // children to copy.
             let children: Vec<(FolderId, String, i64)> = {

@@ -135,9 +135,9 @@ under new uids. `save_document`, `save_page` and `save_board` refuse a book (`Wr
 writing transaction is an immediate one.
 
 **Never lose the place** (what the feature is for): the view posts where the reader is 300 ms
-after they stopped moving and at once when it is hidden; the app writes it in the background;
+after they stopped moving, at least once a second while they do not stop, and at once when it is hidden; the app writes it in the background;
 every end (another item, closing, quitting, the signals) asks the view first, as a whiteboard is
-asked, and writes. Kill the app and at most the last third of a second is missing. **Going
+asked, and writes. Kill the app and at most the last second is missing. **Going
 somewhere is not reading**: following the contents, a link, a find or a note keeps the place
 left behind ("Back to page 132", `cmd-[`), and `furthest` moves only by turning pages and
 scrolling, never by a jump.
@@ -308,8 +308,8 @@ what a later version would compare between two Macs.
   library, and a toast shows where.
 - **Every end asks the page first** for what it has not posted (at most a second): another item, the trash,
   Reload, Save Now, an export, the window, quitting, a signal, an agent's request while a book is closing.
-  A quit nobody announced stores what was posted. The page posts a place 300 ms after the last movement, so a
-  process that is killed while the pages move loses that movement and nothing before it.
+  A quit nobody announced stores what was posted. The page posts a place 300 ms after the last movement and
+  at least once a second while the pages go on moving, so a process that is killed loses a second at most.
 - **Furthest** moves only by reading; reading on where a jump went counts.
 - **Import** of a file whose book is in the trash brings that book back, with its place and its notes. It
   works without a page engine too. A picture chosen with Insert > Image… is never taken for a book.
@@ -323,3 +323,48 @@ what a later version would compare between two Macs.
 - Run by hand with a PDF of 400 pages and one of 600 (315 MB), an EPUB, a MOBI, an AZW3, an FB2 and a CBZ:
   each opened after a relaunch at the place it was left at, with its notes; the PDF, the EPUB also after
   `SIGTERM` right behind a turn and `SIGKILL` a second behind one.
+
+### The review
+
+What was wrong and is mended, most of it shown by a failing check or a run first; the copy's mend and the one
+for a place that failed came together with their tests (`innerword-web`'s cases `book_told` and `book_astray`, the app's `tests/suite/books.rs`):
+
+- **The place**: opening a book again raised "furthest read" to where a jump had gone; going back counted as
+  reading; what an end asked for in the middle of a turn was the page before it, and in the middle of a jump
+  counted as reading; the wait of 300 ms began again with every movement, so whoever kept scrolling was never
+  written down. A place that could not be stored could be stored later over a newer one.
+- **The notes**: words being typed on a page or beside it were posted only when the note was finished. They are
+  posted as drafts 0.8 s after the last key.
+- **Turning**: with a mouse (scroll bars that take room) the first press on a page shown whole did nothing to be
+  seen; two pages side by side did not come back when they were chosen again; a turn that failed is no longer in
+  the way of the next (made safe, never seen to happen).
+- **A copy** of the open book did not have the last turn and the last line. Typing `0` into Go to Page ended a
+  debug build.
+- **A long scan**: pdf.js looks for the last page and asks for hundreds of stretches of the file at once, which
+  held 64 threads. The page now asks for four at a time, in the order of the file.
+
+Measured in the debug build:
+
+| | |
+|---|---|
+| A novel of 400 pages, opened again | 0.29 s |
+| A PDF of 313 MB, 300 scanned pages | 11.1 to 11.3 s (20 to 22 before the queue); every piece is read and its hash checked once, which an unoptimised build does slowly |
+| The import of that PDF | 33 s with a tool writing into the library without a pause beside it, 12 to 20 s alone; the app at 82 to 86 MB |
+| A text saved beside that import | 1,234 appends by the tool, each from its start to its answer: 23 ms at the median, 1.7 s at most |
+| Memory while turning the 313 MB PDF | the app 96 to 124 MB, WebKit's page 190 to 580 MB, its drawing 12 to 163 MB |
+| Forty turns and bookmarks in 4 s | the main thread kept a 4 ms timer waiting 5.1 ms at most, no frame over 6.4 ms |
+
+No release build was measured. Run by hand besides: eight `SIGKILL`s at random moments of turning pages, the library
+whole each time and the place never behind what `state` had said last; two books opened in turns, six times
+with a turn and a bookmark and eight times without waiting, each with its own place and notes; a library held
+by another connection for eight seconds, "not saved" said meanwhile and everything stored after it.
+
+Known and left as it is: a PDF is recognised by its first 1,024 bytes only; a toast lies over the reader's
+tools; a book of one screen is read to 100 % when it is opened; a second bookmark on a page takes the first one
+away (a page can be two turns long); an agent's copy of the open book can lack the last second of what its page
+holds.
+
+**Checked by hand only, or by nothing**: a real pen, trackpad or mouse on the page and in a flowing book, a
+drop from the Finder, the open and the save panel, the keys and the menu bar in a window that is really active,
+a link of a book opening the browser, the clipboard, a macOS older than this one, an Intel Mac, books of many
+publishers, a book on the disk image (`scripts/bundle.sh` has a smoke test for one that was never run).

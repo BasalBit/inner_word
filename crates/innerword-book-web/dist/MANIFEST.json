@@ -4,7 +4,7 @@
     {
       "path": "BUILD-INFO.json",
       "bytes": 5153,
-      "sha256": "7b5ac35ee56016efb010cdbf132fa7140eca640ffef0e022dc58f86e2c21782b",
+      "sha256": "7e8529e54bd93cd6fb73788a8e9a44901a5e62e9bd44de19affe11613f04cd49",
       "type": "application/json"
     },
     {
@@ -56,21 +56,21 @@
       "type": "text/javascript; charset=utf-8"
     },
     {
-      "path": "chunk-G677Y5GH.js",
-      "bytes": 45998,
-      "sha256": "f1f3ccf6bd1ccee225fa8b423d15a687ec5b287c20294b4d47cf6b64331ce9f7",
-      "type": "text/javascript; charset=utf-8"
-    },
-    {
       "path": "chunk-GDNXE3QE.js",
       "bytes": 5637,
       "sha256": "5206bbbc8b6621991633cddfa0b821bd52d97e8def7b7d662dd7b505607c1644",
       "type": "text/javascript; charset=utf-8"
     },
     {
-      "path": "chunk-IUEX622S.js",
-      "bytes": 510872,
-      "sha256": "54727856b070bbbb171fed18640e9fad4282ae51ab2b16f6a3edd2dc1fd448b6",
+      "path": "chunk-GQ66HGYJ.js",
+      "bytes": 510970,
+      "sha256": "dbeb82298acdf0981552379ea7474da94102392e29f38dcd5b7ffe1542a083d8",
+      "type": "text/javascript; charset=utf-8"
+    },
+    {
+      "path": "chunk-KF24FKCO.js",
+      "bytes": 46156,
+      "sha256": "12b5570026fada4bcc6829e55987335b1c7a0f94c9f95625f38ecae63579ab3a",
       "type": "text/javascript; charset=utf-8"
     },
     {
@@ -129,8 +129,8 @@
     },
     {
       "path": "main.js",
-      "bytes": 39211,
-      "sha256": "5a47c0bba6370fa330782ea2d98c6f80698a9fd4a65c940367f922bc85b67311",
+      "bytes": 40687,
+      "sha256": "b3b919e207b48f3b1814bab0d89b7e408c64a742329d5dd8f9ce493f3d6d7b4e",
       "type": "text/javascript; charset=utf-8"
     },
     {

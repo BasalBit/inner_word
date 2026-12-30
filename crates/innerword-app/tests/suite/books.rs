@@ -612,6 +612,41 @@ fn an_item_opened_after_the_book_was_asked_for_again_stays(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_copy_of_the_open_book_has_the_last_turn_and_the_last_line(cx: &mut TestAppContext) {
+    let (desk, vcx) = reading(cx);
+    desk.fake.read_to_unposted(77);
+    desk.fake.draw_in_book(false);
+    vcx.simulate_keystrokes("cmd-0");
+    desk.workspace
+        .read_with(vcx, |w, _| w.panel().clone())
+        .update(vcx, |panel, cx| {
+            panel.select(
+                Some(innerword_library::LibraryItem::Document(desk.book)),
+                cx,
+            )
+        });
+    dispatch(innerword_library::Duplicate, vcx);
+    let copies: Vec<DocumentId> = desk.library.read_with(vcx, |library, _| {
+        let documents = library.documents_in_folder(None).unwrap();
+        documents
+            .iter()
+            .filter(|item| item.kind == DocumentKind::Book && item.id != desk.book)
+            .map(|item| item.id)
+            .collect()
+    });
+    assert_eq!(copies.len(), 1);
+    let (reading, notes) = desk.library.read_with(vcx, |library, _| {
+        (
+            library.book_reading(copies[0]).unwrap().unwrap(),
+            library.book_notes(copies[0]).unwrap(),
+        )
+    });
+    assert!(reading.place.contains("77"), "{}", reading.place);
+    assert_eq!(notes.len(), 1);
+    assert_ne!(notes[0].uid, desk.note_uids(vcx)[0], "a note of its own");
+}
+
+#[gpui::test]
 fn a_book_deleted_for_good_while_it_is_open_goes_without_a_word(cx: &mut TestAppContext) {
     let (desk, vcx) = reading(cx);
     desk.fake.read_to_unposted(5);

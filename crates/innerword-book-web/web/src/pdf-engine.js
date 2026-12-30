@@ -30,8 +30,7 @@ export class PdfEngine {
   #container;
   #viewer;
   #expected = null; // the scroll position this file asked for: its scroll event is no reading
-  #glide = 0;
-  #target = 0; // where the glide ends
+  #glide = null; // the end of the glide that is under way, at its target or where it is now
   #kept = { page: 0, y: 0 };
   #lastTop = 0;
   #finding = null;
@@ -224,7 +223,7 @@ export class PdfEngine {
     this.reader.moved("reading", moved);
   }
   async go(place) {
-    this.#stopGlide();
+    this.#glide?.(false);
     let { page, y = 0 } = place;
     if (page === undefined) {
       const at = clamp(place.fraction ?? 0) * this.pages;
@@ -241,7 +240,7 @@ export class PdfEngine {
   }
   /** Runs what moves the view by itself (a link of the file) and keeps where it ended. */
   async follow(move) {
-    this.#stopGlide();
+    this.#glide?.(false);
     await move();
     this.#expected = this.#container.scrollTop;
     this.#lastTop = this.#container.scrollTop;
@@ -250,36 +249,43 @@ export class PdfEngine {
 
   // ----- turning
 
-  #stopGlide() {
-    if (this.#glide) cancelAnimationFrame(this.#glide);
-    this.#glide = 0;
+  /** Ends a turn that is still moving, where it was going to. */
+  async settle() {
+    this.#glide?.(true);
   }
   /** Moves to `top` in a short glide, which a reader's eye can follow. */
   #glideTo(top) {
-    this.#stopGlide();
+    this.#glide?.(true);
     const container = this.#container;
     const from = container.scrollTop;
-    const to = (this.#target = clamp(top, 0, this.#end()));
+    const to = clamp(top, 0, this.#end());
     const moved = Math.abs(to - from) / container.clientHeight;
     if (moved < 0.002) return Promise.resolve();
     return new Promise((resolve) => {
-      const done = () => {
-        this.#glide = 0;
-        this.#scrollTo(to);
+      let frame = 0;
+      let late = 0;
+      const done = (whole) => {
+        cancelAnimationFrame(frame);
+        clearTimeout(late);
+        this.#glide = null;
+        this.#scrollTo(whole ? to : container.scrollTop);
         this.#kept = this.#top();
         this.reader.moved("reading", moved);
         resolve();
       };
-      if (document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return done();
+      if (document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return done(true);
+      this.#glide = done;
+      // Where nothing is drawn (a window behind others) no frame comes.
+      late = setTimeout(() => done(true), 400);
       const start = performance.now();
       const step = (now) => {
         const t = clamp((now - start) / 170);
-        if (t >= 1) return done();
+        if (t >= 1) return done(true);
         container.scrollTop = from + (to - from) * (1 - (1 - t) ** 3);
         this.#expected = container.scrollTop;
-        this.#glide = requestAnimationFrame(step);
+        frame = requestAnimationFrame(step);
       };
-      this.#glide = requestAnimationFrame(step);
+      frame = requestAnimationFrame(step);
     });
   }
   /** One page on or back: the next page where a whole one fits, else what the window holds
@@ -287,10 +293,7 @@ export class PdfEngine {
   async turn(by) {
     const container = this.#container;
     // A second press while the page still moves goes on from where that ends.
-    if (this.#glide) {
-      this.#stopGlide();
-      this.#scrollTo(this.#target);
-    }
+    this.#glide?.(true);
     const view = container.clientHeight;
     const { page, y } = this.#top();
     const box = this.#page(page).div.getBoundingClientRect();
@@ -307,6 +310,7 @@ export class PdfEngine {
   }
   /** `lines` lines down (or up). */
   scroll(count) {
+    this.#glide?.(true);
     return this.#glideTo(this.#container.scrollTop + count * 56);
   }
   ends(last) {
@@ -342,6 +346,7 @@ export class PdfEngine {
   }
   #resized() {
     if (!this.#container.clientWidth) return;
+    this.reader.desk.finishGesture();
     this.#scale();
     this.#viewer.update();
   }
@@ -362,7 +367,7 @@ export class PdfEngine {
       event.preventDefault();
       this.reader.setZoom(clamp(this.percent * Math.exp(-event.deltaY / 160), 50, 400));
     } else if (this.reader.desk.gesturing) event.preventDefault();
-    else this.#stopGlide();
+    else this.#glide?.(false);
   }
 
   // ----- words

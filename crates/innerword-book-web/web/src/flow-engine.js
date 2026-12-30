@@ -33,6 +33,7 @@ export class FlowEngine {
   #docs = new Map(); // index of a section -> its document
   #stage;
   #file;
+  #spread; // what the book says about showing two pages side by side
   #found = null;
   #search = 0;
   constructor(reader, kind) {
@@ -47,13 +48,17 @@ export class FlowEngine {
     this.still = this.book.rendition?.layout === "pre-paginated";
     this.pages = this.book.sections.length;
     this.rtl = this.book.dir === "rtl";
+    this.#spread = this.book.rendition?.spread;
     await this.#show(place);
     if (!this.#docs.size) throw new Error("the first pages of this book cannot be shown");
     new ResizeObserver(() => this.#resized()).observe(stage);
   }
+  #spreadNow({ columns }) {
+    return columns === 2 ? this.#spread : "none";
+  }
   async #show(place) {
     const { settings } = this.reader;
-    if (this.still) this.book.rendition = { ...this.book.rendition, spread: settings.columns === 2 ? this.book.rendition.spread : "none" };
+    if (this.still) this.book.rendition = { ...this.book.rendition, spread: this.#spreadNow(settings) };
     this.view?.close();
     this.view?.remove();
     this.#docs.clear();
@@ -137,21 +142,26 @@ export class FlowEngine {
     this.view.classList.toggle("dim", this.still && this.reader.dims);
     if (!this.still) renderer.setStyles(this.#styles());
     if (!again) return;
-    if (this.still && (this.book.rendition.spread === "none") !== (this.reader.settings.columns !== 2)) return this.#show(this.#place);
+    if (this.still && this.book.rendition.spread !== this.#spreadNow(this.reader.settings)) return this.#show(this.#place);
     this.#layout();
     for (const index of this.#docs.keys()) this.#marksOf(index);
     // Another size or theme lays the text out again, and foliate stops a little further on.
-    await this.go(this.#place);
+    await this.#stay();
+  }
+  /** Shows the reader's place again, after a turn that is under way. */
+  #stay() {
+    return this.#inTurn(() => this.go(this.#place));
   }
   #width = 0;
   #resized() {
     const { width } = this.#stage.getBoundingClientRect();
     if (!width || width === this.#width) return;
     this.#width = width;
+    this.reader.desk.finishGesture();
     if (this.still) return;
     this.#layout();
     clearTimeout(this.settling);
-    this.settling = setTimeout(() => this.go(this.#place), 60);
+    this.settling = setTimeout(() => this.#stay(), 60);
   }
   /** Sizes a book gives in pixels and points follow the reader's size too: they become shares of
    * the root's, in the sheets of the section and in its own attributes. */
@@ -377,11 +387,22 @@ export class FlowEngine {
 
   // ----- turning
 
+  /** Resolves when every turn is over. */
+  settle() {
+    return this.#busy;
+  }
+  /** One after the other: what moves the view. One that fails (a page the book does not have)
+   * keeps no later one from it. */
+  #inTurn(run) {
+    const done = this.#busy.then(run);
+    this.#busy = done.catch(() => {});
+    return done;
+  }
   /** Turns wait for each other; a held key does not pile them up. */
   #next(run) {
     if (this.#waiting > 2) return this.#busy;
     this.#waiting++;
-    this.#busy = this.#busy.then(async () => {
+    return this.#inTurn(async () => {
       this.#turning = true;
       try {
         await run();
@@ -391,7 +412,6 @@ export class FlowEngine {
         this.#marginals();
       }
     });
-    return this.#busy;
   }
   #glide = { to: 0, until: 0 };
   turn(by) {

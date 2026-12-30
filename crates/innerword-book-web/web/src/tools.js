@@ -1,6 +1,7 @@
 // The gestures of the tools on pages that stand still: the pencil, the eraser, a typed note put
 // down, moved, made wider and written in. What a gesture made becomes a note when it ends.
 
+import { DRAFT_AFTER } from "./beside.js";
 import { INK } from "./colors.js";
 import { el } from "./dom.js";
 import { clamp, short, strokePaths, thin } from "./geometry.js";
@@ -17,6 +18,7 @@ export class Desk {
   #live;
   #gesture = null;
   #editing = null;
+  #draft = 0;
   constructor(reader) {
     this.reader = reader;
     this.surfaces = new Map(); // page -> Surface
@@ -246,6 +248,25 @@ export class Desk {
     selection.collapseToEnd();
     this.reader.statusChanged();
   }
+  #typed({ words }) {
+    return words.innerText.replace(/\r/g, "").replace(/\u00a0/g, " ").replace(/\n+$/, "").slice(0, TEXT_KEPT);
+  }
+  /** The note that is open, with `text` and as high as that is. */
+  #written({ surface, element, note }, text) {
+    const page = surface.parent.getBoundingClientRect();
+    const h = short(clamp(element.getBoundingClientRect().height / page.height, 0, 1 - note.data.box.y));
+    const now = this.reader.notes.get(note.uid) ?? note;
+    return { ...now, text, data: { ...now.data, box: { ...now.data.box, h } } };
+  }
+  /** Tells the app what was typed so far, a little after it was. */
+  #draftSoon() {
+    this.#draft ||= setTimeout(() => {
+      this.#draft = 0;
+      const open = this.#editing;
+      const text = open ? this.#typed(open.element) : "";
+      if (text.trim()) this.reader.notes.draft(this.#written(open, text));
+    }, DRAFT_AFTER);
+  }
   /** Keeps what was typed. Answers whether a note was open. */
   finishText() {
     const open = this.#editing;
@@ -253,18 +274,19 @@ export class Desk {
     this.#editing = null;
     const { surface, element, note, fresh } = open;
     const { words } = element;
-    const text = words.innerText.replace(/\r/g, "").replace(/\u00a0/g, " ").replace(/\n+$/, "").slice(0, TEXT_KEPT);
+    const text = this.#typed(element);
     element.classList.remove("editing");
     for (const name of ["contenteditable", "role", "aria-multiline", "aria-label"]) words.removeAttribute(name);
     if (words.getRootNode().activeElement === words) words.blur();
     if (text.trim()) {
-      const page = surface.parent.getBoundingClientRect();
-      const h = short(clamp(element.getBoundingClientRect().height / page.height, 0, 1 - note.data.box.y));
-      const now = this.reader.notes.get(note.uid) ?? note;
+      const written = this.#written(open, text);
       words.textContent = text;
-      this.reader.notes.put({ ...now, text, data: { ...now.data, box: { ...now.data.box, h } } });
+      this.reader.notes.put(written);
     } else if (fresh) surface.drop(note.uid);
     else this.reader.notes.remove(note.uid);
+    clearTimeout(this.#draft);
+    this.#draft = 0;
+    this.reader.notes.drafted(note.uid);
     this.reader.statusChanged();
     return true;
   }
@@ -336,6 +358,7 @@ export class Desk {
         }
       );
     });
+    element.addEventListener("input", () => this.#draftSoon());
     element.addEventListener("dblclick", (event) => {
       event.stopPropagation();
       this.editText(uid);

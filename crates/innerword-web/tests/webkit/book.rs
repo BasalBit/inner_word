@@ -340,6 +340,7 @@ impl PageSource for BookSource {
 struct How {
     kind: &'static str,
     place: Option<String>,
+    furthest: Option<String>,
     notes: Vec<String>,
     settings: Settings,
     csp: &'static str,
@@ -350,6 +351,7 @@ impl How {
         How {
             kind,
             place: None,
+            furthest: None,
             notes: Vec::new(),
             settings: Settings::default(),
             csp: BOOK_CONTENT_SECURITY_POLICY,
@@ -398,7 +400,7 @@ impl Book {
             name: &format!("river.{}", how.kind),
             len: bytes.len() as u64,
             place: how.place.as_deref(),
-            furthest: None,
+            furthest: how.furthest.as_deref(),
             notes: &how.notes,
             settings: &how.settings,
             theme: Theme::Paper,
@@ -714,6 +716,168 @@ pub(super) fn every_format_opens_and_keeps_its_place(report: &mut Report, rules:
         report.check(
             went == Ok(Went { went: true }) && same(&place, &back),
             &format!("{name}: a jump comes back ({went:?}, {back})"),
+        );
+    }
+}
+
+/// Every place that was posted, in the order it came.
+fn posted_places(book: &Book) -> Vec<Placed> {
+    book.messages()
+        .into_iter()
+        .flatten()
+        .filter_map(|message| match message {
+            Message::Place(placed) => Some(placed),
+            _ => None,
+        })
+        .collect()
+}
+
+fn go_to(book: &Book, fraction: f64) {
+    book.does(Call::Go {
+        place: format!(r#"{{"fraction":{fraction}}}"#),
+    });
+}
+
+/// What `collect` answers when it is asked in the same moment as `call` is made.
+fn collected_at_once(book: &Book, call: &str, argument: &str) -> Option<Placed> {
+    let text = book.js(&format!(
+        "window.innerwordBook.call('{call}', '{argument}'); return await window.innerwordBook.call('collect', '');"
+    ));
+    calls::collected(&text)
+        .ok()?
+        .messages
+        .into_iter()
+        .find_map(|message| match message {
+            Message::Place(placed) => Some(placed),
+            _ => None,
+        })
+}
+
+/// Where the reader is, how far they read, and what they are typing: told in time, and as what
+/// it is.
+pub(super) fn nothing_is_told_late_or_as_something_else(report: &mut Report, rules: &Path) {
+    let books: [(&'static str, Vec<u8>); 3] =
+        [("pdf", pdf(24)), ("epub", river_epub()), ("cbz", comic())];
+    for (kind, bytes) in &books {
+        // A reader who jumped ahead and closed the book has not read as far.
+        let mut how = How::new(kind);
+        how.place = Some(r#"{"fraction":0.6}"#.to_string());
+        how.furthest = Some(r#"{"fraction":0.1}"#.to_string());
+        let book = Book::open(bytes, &how, rules);
+        book.until(|m| matches!(m, Message::Place(_)));
+        let first = posted_places(&book).first().map(|placed| placed.by);
+        report.check(
+            first == Some(By::Jump),
+            &format!("{kind}: a place that was jumped to is still one when the book opens again ({first:?})"),
+        );
+        drop(book);
+
+        let book = Book::open(bytes, &How::new(kind), rules);
+        go_to(&book, 0.5);
+        go_to(&book, 0.9);
+        book.does(Call::Back);
+        let looked = book.placed().map(|placed| placed.by);
+        book.does(Call::Back);
+        let read = book.placed().map(|placed| placed.by);
+        report.check(
+            looked == Some(By::Jump) && read == Some(By::Reading),
+            &format!("{kind}: going back to where a jump went is no reading, back to where was read is ({looked:?}, {read:?})"),
+        );
+
+        // An end that comes in the middle of a movement.
+        let before = book.placed();
+        let turned = collected_at_once(&book, "turn", r#"{"by":1}"#);
+        wait(Duration::from_millis(500));
+        let after = book.placed();
+        let place = |placed: &Option<Placed>| {
+            placed
+                .as_ref()
+                .map(|p| p.place.get().to_string())
+                .unwrap_or_default()
+        };
+        report.check(
+            same(&place(&turned), &place(&after)) && !same(&place(&before), &place(&after)),
+            &format!(
+                "{kind}: a collect in the middle of a turn has the page that is turned to ({}, {}, {})",
+                place(&before),
+                place(&turned),
+                place(&after)
+            ),
+        );
+        let jumped = collected_at_once(&book, "go", r#"{"place":{"fraction":0.8}}"#);
+        report.check(
+            jumped
+                .as_ref()
+                .is_some_and(|p| p.by == By::Jump || p.fraction < 0.5),
+            &format!(
+                "{kind}: a collect in the middle of a jump does not call it reading ({jumped:?})"
+            ),
+        );
+        wait(Duration::from_millis(500));
+
+        // A reader who does not rest is told of all the same.
+        go_to(&book, 0.);
+        wait(Duration::from_millis(500));
+        let told = posted_places(&book).len();
+        let from = std::time::Instant::now();
+        for turn in [Turn::Next, Turn::Next, Turn::Previous].into_iter().cycle() {
+            book.does(Call::Turn(turn));
+            wait(Duration::from_millis(60));
+            if from.elapsed() > Duration::from_millis(1500) {
+                break;
+            }
+        }
+        let on = posted_places(&book).len() - told;
+        report.check(
+            on >= 1,
+            &format!("{kind}: pages turned one after the other are told of on the way ({on})"),
+        );
+    }
+
+    // What is typed is in the library before the note is finished.
+    let texts =
+        |book: &Book| -> Vec<String> { book.notes().into_iter().map(|note| note.text).collect() };
+    let editing = |book: &Book| book.status().is_some_and(|status| status.editing);
+    for (what, kind, bytes) in [
+        ("on a page", "pdf", pdf(3)),
+        ("on words", "epub", river_epub()),
+    ] {
+        let book = Book::open(&bytes, &How::new(kind), rules);
+        wait(Duration::from_millis(500));
+        book.does(Call::NoteHere);
+        testing::run_until(Duration::from_secs(5), || editing(&book));
+        book.press("Why the mill?");
+        wait(Duration::from_millis(1200));
+        let drafted = (editing(&book), texts(&book));
+        book.press(" And when?");
+        book.press("\u{1b}");
+        let finished = (editing(&book), texts(&book));
+        let undone: Result<Changed, String> = book.answer(Call::Undo);
+        wait(Duration::from_millis(50));
+        report.check(
+            drafted == (true, vec!["Why the mill?".to_string()])
+                && finished == (false, vec!["Why the mill? And when?".to_string()])
+                && undone == Ok(Changed { changed: 1 })
+                && texts(&book).is_empty(),
+            &format!("{what}: a note is told of while it is typed, and is one step to undo ({drafted:?}, {finished:?}, {undone:?})"),
+        );
+        // Nothing stays of one that was given up.
+        book.does(Call::NoteHere);
+        testing::run_until(Duration::from_secs(5), || editing(&book));
+        book.press("No");
+        wait(Duration::from_millis(1200));
+        let drafted = texts(&book);
+        book.press("\u{7f}\u{7f}\u{1b}");
+        report.check(
+            drafted == ["No"] && texts(&book).is_empty(),
+            &format!(
+                "{what}: a note whose words were taken out again is gone ({drafted:?}, {:?})",
+                texts(&book)
+            ),
+        );
+        report.check(
+            book.wrong().is_empty(),
+            &format!("{what}: nothing went wrong ({:?})", book.wrong()),
         );
     }
 }

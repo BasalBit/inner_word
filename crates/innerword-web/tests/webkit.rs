@@ -764,6 +764,9 @@ fn main() -> ExitCode {
     if wanted("book_kept") {
         book::every_format_opens_and_keeps_its_place(&mut report, &rules);
     }
+    if wanted("book_told") {
+        book::nothing_is_told_late_or_as_something_else(&mut report, &rules);
+    }
     if wanted("book_pages") {
         book::notes_on_pages(&mut report, &rules);
     }

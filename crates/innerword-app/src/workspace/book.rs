@@ -1976,6 +1976,25 @@ impl Workspace {
                     this.collect_book(id, cx).detach();
                 }
             }))
+            // Duplicate while a book is open: its page is asked first, so that a
+            // copy of it has the last turn and the last line too.
+            .capture_action(
+                cx.listener(|this, _: &innerword_library::Duplicate, _, cx| {
+                    let Some(id) = this.open_book_id().filter(|_| this.book_holds_more()) else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    let collect = this.collect_book(id, cx);
+                    let panel = this.panel.clone();
+                    cx.spawn(async move |_, cx| {
+                        collect.await;
+                        panel
+                            .update(cx, |panel, cx| panel.duplicate_selected(cx))
+                            .ok();
+                    })
+                    .detach();
+                }),
+            )
             .on_action(cx.listener(|this, _: &tools::Find, window, cx| {
                 this.open_find_strip(None, window, cx)
             }))
@@ -2254,7 +2273,7 @@ fn destination(query: &str, pages: u32) -> Option<Destination> {
     let page: u32 = number.parse().ok()?;
     (1..=pages)
         .contains(&page)
-        .then_some(Destination::Page(page - 1))
+        .then(|| Destination::Page(page - 1))
 }
 
 /// The picker of "Go to page…".

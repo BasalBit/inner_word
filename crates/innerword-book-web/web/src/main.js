@@ -31,8 +31,12 @@ const ALLOWED = {
   mark: (x) => COLORS.includes(x),
   width: (x) => Object.hasOwn(WIDTHS, x),
 };
-/** The place is told this long after the last movement, and at once when the window goes. */
+/** The place is told this long after the last movement, but never later than the second after
+ * the first one, and at once when the window goes. */
 const PLACE_AFTER = 300;
+const PLACE_WITHIN = 1000;
+/** An answer to the app waits this long for a movement that is under way. */
+const SETTLES_WITHIN = 400;
 /** After a jump (a link, the contents, a find) the reader reads there once they went on by two
  * screens; until then it is a look, and how far they have come stays. */
 const READS_AFTER = 2;
@@ -49,6 +53,7 @@ class Reader {
   #by = "reading";
   #since = Infinity; // screens read since the last jump
   #placeTimer = 0;
+  #placeSince = 0; // when the first movement was that was not told yet
   #placeWaits = false;
   #lastStatus = "";
   #statusWaits = false;
@@ -61,7 +66,10 @@ class Reader {
     const { book, place, furthest, notes, settings, theme } = await (await fetch("book.json")).json();
     this.book = book;
     this.settings = known(settings ?? {});
-    this.furthest = furthest ?? place ?? null;
+    this.furthest = furthest ?? null;
+    // Who left the book where a jump had brought them has not read as far, and opening it again
+    // there is no reading either.
+    if (place && place.fraction > (furthest?.fraction ?? 0)) this.#looks();
     this.notes = new Notes(notes ?? [], () => ++this.#rev, (uids) => this.#notesChanged(uids));
     this.desk = new Desk(this);
     this.pill = new Pill(this);
@@ -212,9 +220,19 @@ class Reader {
 
   // ----- the place
 
+  /** Here is only looked: it counts as read once the reader went on. */
+  #looks() {
+    this.#by = "jump";
+    this.#since = 0;
+  }
   #turn(run) {
+    this.desk.finishGesture();
     this.beside.closeBubble();
     return run();
+  }
+  /** Waits for a turn that is under way, so that where the reader is is where it ends. */
+  #settled() {
+    return Promise.race([this.engine.settle(), new Promise((resolve) => setTimeout(resolve, SETTLES_WITHIN))]);
   }
   turned(by) {
     this.#turn(() => this.engine.turn(by));
@@ -228,9 +246,11 @@ class Reader {
     this.#placeChanged();
   }
   #placeChanged() {
+    const now = performance.now();
+    if (!this.#placeWaits) this.#placeSince = now;
     this.#placeWaits = true;
     clearTimeout(this.#placeTimer);
-    this.#placeTimer = setTimeout(() => this.#tellPlace(), PLACE_AFTER);
+    this.#placeTimer = setTimeout(() => this.#tellPlace(), Math.max(0, Math.min(PLACE_AFTER, this.#placeSince + PLACE_WITHIN - now)));
     if (!this.open) return;
     this.#ribbon();
     if (this.side.tab === "contents") this.side.follow();
@@ -248,21 +268,29 @@ class Reader {
     this.#tellPlace();
     this.#tellStatus();
   }
-  /** Goes somewhere by `run` as a look: the place before it can be gone back to. */
-  async jump(run, { remember = true, reading = false } = {}) {
+  /** Goes somewhere by `run` as a look: the place before it can be gone back to. With `as` the
+   * place is again what it was, a look or read. */
+  async jump(run, { remember = true, as = { by: "jump", since: 0 } } = {}) {
     if (!this.open) return;
+    this.desk.finishGesture();
+    await this.#settled();
     this.#tellPlace();
-    const from = { place: this.engine.place(), label: this.engine.label() };
+    const from = { place: this.engine.place(), label: this.engine.label(), by: this.#by, since: this.#since };
+    this.#looks();
     this.beside.closeBubble();
     if (document.body.classList.contains("narrow")) this.side.close(false);
-    await this.engine.follow(run);
+    try {
+      await this.engine.follow(run);
+    } catch (error) {
+      [this.#by, this.#since] = [from.by, from.since];
+      throw error;
+    }
     const to = this.engine.place();
     if (remember && (from.place.cfi ? from.place.cfi !== to.cfi : Math.abs(from.place.fraction - to.fraction) > 1e-4)) {
       this.#back.push(from);
       if (this.#back.length > BACK_KEPT) this.#back.shift();
     }
-    this.#by = reading ? "reading" : "jump";
-    this.#since = reading ? Infinity : 0;
+    [this.#by, this.#since] = [as.by, as.since];
     this.#arrived();
   }
   #arrived() {
@@ -281,7 +309,7 @@ class Reader {
   }
   async back() {
     const last = this.#back.pop();
-    if (last) await this.jump(() => this.engine.go(last.place), { remember: false, reading: true });
+    if (last) await this.jump(() => this.engine.go(last.place), { remember: false, as: last });
     return { went: Boolean(last) };
   }
 
@@ -447,6 +475,7 @@ class Reader {
     if (changed.some((name) => !["ink", "mark", "width"].includes(name))) this.#restyled();
   }
   #restyled() {
+    this.desk.finishGesture();
     this.beside.closeBubble();
     const done = this.engine?.restyle();
     this.pill.fillLook();
@@ -565,7 +594,7 @@ class Reader {
       turn: async ({ by, to }) => void (await this.#turn(() => (to ? this.engine.side(to === "right") : this.engine.turn(by < 0 ? -1 : 1)))),
       back: () => this.back(),
       furthest: async () => {
-        if (this.furthest) await this.jump(() => this.engine.go(this.furthest), { reading: true });
+        if (this.furthest) await this.jump(() => this.engine.go(this.furthest), { as: { by: "reading", since: Infinity } });
         return { went: Boolean(this.furthest) };
       },
       tool: ({ name }) => this.setTool(name),
@@ -597,19 +626,22 @@ class Reader {
         }
       },
       // Everything the app does not have yet, in the form of the messages themselves: what is
-      // being typed or drawn is finished first.
-      collect: () => ({
-        messages: holdPosts(() => {
-          if (!this.open) return;
-          this.desk.finishGesture();
-          this.desk.finishText();
-          this.beside.closeCard(false);
-          this.#placeWaits = true;
-          this.#tellPlace();
-          this.#lastStatus = "";
-          this.#tellStatus();
-        }),
-      }),
+      // being typed or drawn is finished first, and so is a turn that is under way.
+      collect: async () => {
+        if (this.open) await this.#settled();
+        return {
+          messages: holdPosts(() => {
+            if (!this.open) return;
+            this.desk.finishGesture();
+            this.desk.finishText();
+            this.beside.closeCard(false);
+            this.#placeWaits = true;
+            this.#tellPlace();
+            this.#lastStatus = "";
+            this.#tellStatus();
+          }),
+        };
+      },
     };
   }
   #step(way) {

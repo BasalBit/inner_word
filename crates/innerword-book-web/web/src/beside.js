@@ -5,6 +5,9 @@ import { COLOR_NAMES, COLORS, INK, MARKER } from "./colors.js";
 import { button, el } from "./dom.js";
 
 const GAP = 8;
+/** What is typed is told to the app this long after it was, and every so often while the reader
+ * types on. */
+export const DRAFT_AFTER = 800;
 
 /** Puts `element` under `rect`, so that the words it is about stay in sight, or above it where
  * there is no room, inside the window. */
@@ -19,6 +22,7 @@ function put(element, rect) {
 
 export class Beside {
   #open = null; // {words} or {note}
+  #draft = 0;
   constructor(reader) {
     this.reader = reader;
     this.bubble = el("div", { id: "bubble", role: "toolbar", "aria-label": "Mark", hidden: true });
@@ -44,6 +48,13 @@ export class Beside {
     });
     this.card.addEventListener("focusout", (event) => {
       if (event.relatedTarget && !this.card.contains(event.relatedTarget)) this.closeCard(false);
+    });
+    this.field.addEventListener("input", () => {
+      this.#draft ||= setTimeout(() => {
+        this.#draft = 0;
+        const text = this.#text();
+        if (this.note && text) this.reader.notes.draft({ ...(this.reader.notes.get(this.note.uid) ?? this.note), text });
+      }, DRAFT_AFTER);
     });
     document.body.append(this.bubble, this.card);
   }
@@ -137,13 +148,22 @@ export class Beside {
     this.#colors();
     this.field.focus({ preventScroll: true });
   }
+  #text() {
+    return this.field.value.replace(/\r/g, "").trimEnd().slice(0, 100_000);
+  }
+  /** The card is closed: what was told of its note while it was written is made good. */
+  #written(uid) {
+    clearTimeout(this.#draft);
+    this.#draft = 0;
+    this.reader.notes.drafted(uid);
+  }
   /** Closes the card and keeps what was typed. Answers whether it was open. */
   closeCard(refocus) {
     if (this.card.hidden) return false;
     this.card.hidden = true;
     const { notes } = this.reader;
     const { note } = this;
-    const text = this.field.value.replace(/\r/g, "").trimEnd().slice(0, 100_000);
+    const text = this.#text();
     this.note = null;
     const known = notes.get(note.uid);
     if (text !== (known ?? note).text || (!known && (text || note.kind !== "text"))) {
@@ -151,6 +171,7 @@ export class Beside {
       if (!text && note.kind === "text") notes.remove(note.uid);
       else notes.put({ ...(known ?? note), text });
     }
+    this.#written(note.uid);
     if (refocus) this.reader.engine.focus();
     this.reader.statusChanged();
     return true;
@@ -161,6 +182,7 @@ export class Beside {
     this.card.hidden = true;
     this.note = null;
     this.reader.notes.remove(note.uid);
+    this.#written(note.uid);
     this.reader.engine.focus();
     this.reader.statusChanged();
   }

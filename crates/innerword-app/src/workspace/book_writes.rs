@@ -147,7 +147,9 @@ impl BookWrites {
                 }),
                 &mut done,
             );
-            if !stored {
+            // One that failed is written again later: what came after it has to be written
+            // after it again, or the reader would be back at the older one.
+            if !stored || !done.failed.places.is_empty() {
                 done.failed.at(place);
             }
         }
@@ -296,5 +298,32 @@ mod tests {
         assert_eq!(stored, ["0.4", "two"]);
         assert_eq!(done.failed.notes, [note(1, "one")]);
         assert!(done.why.is_some() && !done.gone);
+    }
+
+    #[test]
+    fn a_place_that_failed_is_never_stored_over_a_later_one() {
+        let mut writes = BookWrites::default();
+        writes.at(at(0.4, true));
+        writes.at(at(0.1, false));
+        // The library is busy for the first and not any more for the second.
+        let mut library = Vec::new();
+        let mut busy = true;
+        let mut write = |write: OneWrite<'_>| {
+            if let OneWrite::Place(place) = write {
+                if std::mem::take(&mut busy) {
+                    return Err(StoreError::EmptyName);
+                }
+                library.push(place.fraction);
+            }
+            Ok(None)
+        };
+        let done = writes.write_with(false, &mut write);
+        done.failed.write_with(false, &mut write);
+        assert_eq!(
+            library.last(),
+            Some(&0.1),
+            "the reader is there: {library:?}"
+        );
+        assert!(library.contains(&0.4), "and had read that far: {library:?}");
     }
 }

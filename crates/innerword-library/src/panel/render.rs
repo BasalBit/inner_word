@@ -622,7 +622,8 @@ impl LibraryPanel {
                 .then(|| self.rename_field.clone())
                 .flatten();
             let renaming = rename_field.is_some();
-            let detail = self.detail_text(row, now);
+            let detail = self.detail_text(row, now, cx);
+            let finished = detail.as_deref() == Some(super::BOOK_FINISHED);
             // Where a dragged item would land, if on this row.
             let drop_into = matches!(
                 (self.drop_target, row.item),
@@ -640,7 +641,8 @@ impl LibraryPanel {
             let (label_text, label_positions) = row_width
                 .filter(|_| !row.positions.is_empty())
                 .and_then(|width| {
-                    let fit = name_fit(width, row.depth, detail.as_deref());
+                    let shown = detail.as_deref().filter(|_| !finished);
+                    let fit = name_fit(width, row.depth, shown);
                     label_around_match(&row.label, &row.positions, fit)
                 })
                 .map(|(label, positions)| (label.into(), positions))
@@ -756,7 +758,14 @@ impl LibraryPanel {
                             .when(!selected, |el| {
                                 el.group_hover(ROW_GROUP, |style| style.invisible())
                             })
-                            .child(detail),
+                            // A finished book: a tick for the word.
+                            .map(|el| {
+                                if finished {
+                                    el.child(Icon::new(IconName::Check).size(px(12.)))
+                                } else {
+                                    el.child(detail)
+                                }
+                            }),
                     )
                 })
                 .when(!renaming, |el| {

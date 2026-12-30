@@ -29,7 +29,12 @@
 //! the whiteboard's icon ([`item_icon`]). The panel opens neither itself: it emits
 //! [`LibraryPanelEvent::OpenDocument`] for every kind, and the app looks at the kind. The
 //! panel makes whiteboards too ("New Whiteboard" in its menus, [`NewBoard`]) once the app
-//! has given it the scene of an empty one ([`LibraryPanel::set_new_board_content`]).
+//! has given it the scene of an empty one ([`LibraryPanel::set_new_board_content`]). A book
+//! is a file somebody reads, created with [`Library::create_book`]; where its reader is and
+//! what they wrote on it are rows of their own ([`Library::set_book_place`],
+//! [`Library::put_book_note`]), which change without the tree changing
+//! ([`LibraryEvent::BookChanged`]), and its row says how far they are
+//! ([`Library::book_progress`]).
 //!
 //! The bytes of the images that documents hold are stored through the library too
 //! ([`Library::put_image`], [`Library::touch_image`]; the reads go through
@@ -95,16 +100,18 @@
 mod library;
 mod panel;
 
-pub use library::{DocumentEntry, Library, LibraryEvent, OutsideChange};
+pub use library::{
+    BookProgress, DocumentEntry, Library, LibraryEvent, OutsideChange, percent_read,
+};
 pub use panel::{
-    Collapse, CollapseAll, DeleteForever, Dismiss, Duplicate, EXPANDED_FOLDERS_SETTING, EmptyTrash,
-    Expand, ExpandAll, FocusFilter, FocusTree, HEADER_HEIGHT, KEY_CONTEXT, LibraryItem,
-    LibraryMenuTarget, LibraryPanel, LibraryPanelEvent, MoveDown, MoveToFolder, MoveToTrash,
-    MoveUp, NewBoard, NewDocument, NewFolder, OpenSelected, ROOT_ROW_HEIGHT, ROW_DETAIL_SETTING,
-    ROW_HEIGHT, Rename, RestoreSelected, RowDetail, SELECTED_ITEM_SETTING, SelectFirst, SelectLast,
-    SelectNext, SelectPageDown, SelectPageUp, SelectPrevious, ShowTrash, TRASH_ROW_HEIGHT,
-    TREE_KEY_CONTEXT, ToggleRowDetail, UndoTrash, commands, forward_actions, item_icon,
-    key_bindings, new_board_command,
+    BOOK_FINISHED, Collapse, CollapseAll, DeleteForever, Dismiss, Duplicate,
+    EXPANDED_FOLDERS_SETTING, EmptyTrash, Expand, ExpandAll, FocusFilter, FocusTree, HEADER_HEIGHT,
+    KEY_CONTEXT, LibraryItem, LibraryMenuTarget, LibraryPanel, LibraryPanelEvent, MoveDown,
+    MoveToFolder, MoveToTrash, MoveUp, NewBoard, NewDocument, NewFolder, OpenSelected,
+    ROOT_ROW_HEIGHT, ROW_DETAIL_SETTING, ROW_HEIGHT, Rename, RestoreSelected, RowDetail,
+    SELECTED_ITEM_SETTING, SelectFirst, SelectLast, SelectNext, SelectPageDown, SelectPageUp,
+    SelectPrevious, ShowTrash, TRASH_ROW_HEIGHT, TREE_KEY_CONTEXT, ToggleRowDetail, UndoTrash,
+    commands, forward_actions, item_icon, key_bindings, new_board_command,
 };
 
 /// Text helpers of the panel, public only so that the crate's one integration-test binary
@@ -127,7 +134,8 @@ pub use innerword_store::ImageId as StoredImageId;
 /// against and what a save answers, and the files either names (stored in `images.db`
 /// beside the pictures).
 pub use innerword_store::{
-    BoardContent, BoardSaved, ContentStamp, DocumentKind, FileId, FileInfo, PageContent,
+    BoardContent, BoardSaved, BookMeta, BookNote, BookNoteCounts, BookReading, ContentStamp,
+    DocumentKind, FileId, FileInfo, NewBookNote, NewBookPlace, PageContent,
 };
 /// The storage types that appear in this crate's API, re-exported so that consumers do not
 /// need a direct dependency on `innerword-store`.

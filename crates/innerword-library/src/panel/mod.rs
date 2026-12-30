@@ -25,7 +25,7 @@ use gpui::{
     KeyBinding, Pixels, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle,
     Window, actions, prelude::*, px,
 };
-use innerword_store::{BoardContent, DocumentContent, DocumentId, FolderId, Result};
+use innerword_store::{BoardContent, DocumentContent, DocumentId, DocumentKind, FolderId, Result};
 use innerword_ui::context_menu::OpenContextMenu;
 use innerword_ui::toast::show_toast;
 use innerword_ui::{
@@ -411,6 +411,9 @@ pub enum RowDetail {
     Words,
 }
 
+/// The detail of the row of a finished book: drawn as a tick.
+pub const BOOK_FINISHED: &str = "Finished";
+
 /// How the panel asks its host to put it on screen.
 type RevealHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -449,10 +452,11 @@ enum View {
 /// - A filter field (`/`), which narrows the tree by name as you type.
 /// - The tree: nested folders first, then documents, in the user's own order. A page (an
 ///   HTML page kept in the library) is a document row with a globe for its icon, a
-///   whiteboard one with the whiteboard's ([`item_icon`]). Folders
+///   whiteboard and a book ones with their own ([`item_icon`]). Folders
 ///   expand and collapse. The document open in the editor is marked. Each document row has
 ///   a muted detail: how long ago it was edited, or its word count
-///   ([`RowDetail`], switched with `i`).
+///   ([`RowDetail`], switched with `i`); a book that was begun says how far its reader is
+///   ("33 %"), and has a tick once it is finished.
 /// - A "Library" row above the tree: the root. `up` from the first row or `left` from a
 ///   top-level row selects it; with it selected, new documents and folders are created at
 ///   the top level.
@@ -1091,17 +1095,31 @@ impl LibraryPanel {
 
     /// The muted detail drawn at the right of a visible row: for a document its edit time
     /// or word count ([`RowDetail`]), for a folder the number of documents in it (nothing
-    /// when it is empty). `None` when the item has no visible row.
+    /// when it is empty). A book that was begun says how far its reader is ("33 %"), a
+    /// finished one [`BOOK_FINISHED`] (drawn as a tick). `None` when the item has no visible
+    /// row.
     pub fn item_detail(&self, item: LibraryItem, cx: &App) -> Option<String> {
         let row = self.rows.iter().find(|row| row.item == item)?;
-        let now = self.library.read(cx).clock().now_ms();
-        self.detail_text(row, now)
+        self.detail_text(row, self.library.read(cx).clock().now_ms(), cx)
     }
 
-    fn detail_text(&self, row: &Row, now_ms: i64) -> Option<String> {
+    fn detail_text(&self, row: &Row, now_ms: i64, cx: &App) -> Option<String> {
         match row.item {
+            LibraryItem::Document(id)
+                if row.kind == DocumentKind::Book
+                    && let Some(progress) = self.library.read(cx).book_progress(id)
+                    && progress.is_begun() =>
+            {
+                Some(if progress.finished {
+                    BOOK_FINISHED.to_string()
+                } else {
+                    progress.percent()
+                })
+            }
             LibraryItem::Document(_) => Some(match self.detail {
                 RowDetail::Edited => rows::relative_time(now_ms, row.updated_at),
+                // The words of a book are not counted: its text is not read.
+                RowDetail::Words if row.kind == DocumentKind::Book => return None,
                 RowDetail::Words => rows::grouped(row.word_count),
             }),
             LibraryItem::Folder(_) => {
@@ -2172,6 +2190,8 @@ impl LibraryPanel {
                 self.remember_trashed(LibraryItem::Folder(*id))
             }
             LibraryEvent::TrashChanged => self.refresh_trash(cx),
+            // The percent of its row is read as it is drawn.
+            LibraryEvent::BookChanged(_) => cx.notify(),
             _ => {}
         }
     }

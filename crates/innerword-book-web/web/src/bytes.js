@@ -7,17 +7,44 @@ const KEPT_BLOCKS = 24;
 /** The most one answer of the app holds (MAX_PART_BYTES in innerword-web is 8 MB). */
 const LARGEST_REQUEST = 4 * 1024 * 1024;
 
+/** How many requests are under way at once. pdf.js looks for the last page of a long book at the
+ * opening and asks for hundreds of stretches in one moment: each would hold a thread of the app. */
+const AT_ONCE = 4;
+
 export class UnreadableError extends Error {}
+
+const waiting = []; // {from, go}
+let underWay = 0;
+let last = 0;
+/** Runs `ask` when it is its turn: the stretch that follows the one before goes first, because
+ * the app reads the file in pieces of 8 MB and keeps two. */
+async function inTurn(from, ask) {
+  if (underWay >= AT_ONCE) await new Promise((go) => waiting.push({ from, go }));
+  else underWay++;
+  last = from;
+  try {
+    return await ask();
+  } finally {
+    const on = waiting.filter((other) => other.from >= last);
+    const next = (on.length ? on : waiting).reduce((a, b) => (!a || b.from < a.from ? b : a), null);
+    if (next) {
+      waiting.splice(waiting.indexOf(next), 1);
+      next.go();
+    } else underWay--;
+  }
+}
 
 /** The bytes from `from` to `to` (not included) of `url`. */
 export async function readRange(url, from, to) {
   const out = new Uint8Array(to - from);
   let at = from;
   while (at < to) {
-    const last = Math.min(to, at + LARGEST_REQUEST) - 1;
-    const response = await fetch(url, { headers: { Range: `bytes=${at}-${last}` } });
-    if (response.status !== 206) throw new UnreadableError(`the book's file answered ${response.status}`);
-    const part = new Uint8Array(await response.arrayBuffer());
+    const end = Math.min(to, at + LARGEST_REQUEST) - 1;
+    const part = await inTurn(at, async () => {
+      const response = await fetch(url, { headers: { Range: `bytes=${at}-${end}` } });
+      if (response.status !== 206) throw new UnreadableError(`the book's file answered ${response.status}`);
+      return new Uint8Array(await response.arrayBuffer());
+    });
     if (!part.length || at + part.length > to) throw new UnreadableError("the book's file is not as long as it should be");
     out.set(part, at - from);
     at += part.length;

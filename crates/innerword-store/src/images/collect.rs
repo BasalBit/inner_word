@@ -18,6 +18,8 @@
 //! |---|---|
 //! | a live or trashed document, a version | the scan finds it |
 //! | a page's manifest, live, trashed or in a version | the scan finds it (`"file"`); nothing else holds the id of a file of a page: no undo history, no clipboard, no register names one |
+//! | a book's manifest, live, trashed or in a version | the scan finds it (`"file"`, one for each piece of its file) |
+//! | an import of a book that has stored some of its pieces and not yet its row | a piece that nothing names is only stamped, and the import clears the stamp of each when it makes the row |
 //! | a whiteboard's scene, live, trashed or in a version | the scan finds it (`"file"`). The open whiteboard in the app's view holds file ids in Excalidraw's undo history and its own map of pictures, as an editor's undo history holds image ids: only the run at launch deletes, and at launch no view exists |
 //! | the undo history of an open editor, a Vim register, a cut waiting to be pasted | only the run at launch deletes ([`collect_unused_images`]); the look that is repeated while the app stays open ([`mark_unused_images`]) deletes nothing, and at a launch histories and registers are empty |
 //! | the system clipboard, an old answer of the assistant | every way in from there goes through [`crate::Store::touch_image`], which clears the stamp; an image that is gone shows as missing |
@@ -30,8 +32,9 @@
 //! day: then no stamp is more than a day older than the moment its image was last named.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, params};
 
 use super::file::{self, Mode, Table};
 use super::scan::{self, Named};
@@ -209,9 +212,10 @@ impl Run {
     }
 
     /// Steps 1 to 3: `None` when there is no `images.db` or no image and no file in it;
-    /// otherwise what stored content names is read, and in one transaction the stamp of
-    /// every image and file that is named is cleared and every unnamed one without a stamp
-    /// gets one.
+    /// otherwise what stored content names is read, the stamp of every image and file
+    /// that is named is cleared and every unnamed one without a stamp gets one. In batches
+    /// ([`file::in_batches`]): each stamp is right by itself, and one that was not written
+    /// because a run was cut short is written by the next.
     fn look(database: &Path, now_ms: i64) -> Result<Option<Run>> {
         // Opened for writing: a file of version 1 is brought to version 2 here.
         let Some(images) = file::open(&images_path(database), Mode::Write)? else {
@@ -235,57 +239,64 @@ impl Run {
         let named = named_in(database)?;
 
         let mut collected = ImagesCollected::default();
-        let tx = rusqlite::Transaction::new_unchecked(&images, TransactionBehavior::Immediate)?;
         for table in Table::BOTH {
-            if !table.is_in(&tx)? {
+            if !table.is_in(&images)? {
                 continue;
             }
             let counts = collected.of(table);
             let mut clear = Vec::new();
             let mut stamp = Vec::new();
             {
-                let mut stmt = tx.prepare(&format!(
-                    "SELECT id, unreferenced_since FROM {}",
+                let mut stmt = images.prepare(&format!(
+                    "SELECT id, unreferenced_since, byte_len FROM {}",
                     table.name()
                 ))?;
                 let mut rows = stmt.query([])?;
                 while let Some(row) = rows.next()? {
                     let hex: String = row.get(0)?;
                     let since: Option<i64> = row.get(1)?;
+                    let bytes = u64::try_from(row.get::<_, i64>(2)?).unwrap_or(0);
                     *counts.held += 1;
                     // A row whose id cannot be read is named by nothing that can be found.
                     if named.names_hex(table, &hex) {
                         *counts.referenced += 1;
                         if since.is_some() {
-                            clear.push(hex);
+                            clear.push((hex, bytes));
                         }
                     } else if since.is_none() {
-                        stamp.push(hex);
+                        stamp.push((hex, bytes));
                     }
                 }
             }
-            for hex in &clear {
-                tx.execute(
-                    &format!(
-                        "UPDATE {} SET unreferenced_since = NULL WHERE id = ?1",
-                        table.name()
-                    ),
-                    [hex],
-                )?;
-            }
-            for hex in &stamp {
-                tx.execute(
-                    &format!(
-                        "UPDATE {} SET unreferenced_since = ?2
-                         WHERE id = ?1 AND unreferenced_since IS NULL",
-                        table.name()
-                    ),
-                    params![hex, now_ms],
-                )?;
-            }
+            let clearing = format!(
+                "UPDATE {} SET unreferenced_since = NULL WHERE id = ?1",
+                table.name()
+            );
+            file::in_batches(
+                &images,
+                &clear,
+                |(_, bytes)| *bytes,
+                |tx, (hex, _)| {
+                    tx.execute(&clearing, [hex])?;
+                    Ok(())
+                },
+            )?;
+            let stamping = format!(
+                "UPDATE {} SET unreferenced_since = ?2
+                 WHERE id = ?1 AND unreferenced_since IS NULL",
+                table.name()
+            );
+            file::in_batches(
+                &images,
+                &stamp,
+                |(_, bytes)| *bytes,
+                |tx, (hex, _)| {
+                    tx.execute(&stamping, params![hex, now_ms])?;
+                    Ok(())
+                },
+            )?;
             *counts.newly_unreferenced = stamp.len() as u64;
         }
-        tx.commit()?;
 
         Ok(Some(Run {
             database: database.to_path_buf(),
@@ -343,27 +354,33 @@ impl Run {
             // The copy first: a row that is marked there and still here loses the mark at
             // the next look at the copy, while a row deleted here without a mark there
             // would stay in the copy for good.
-            let rows: Vec<(Table, String)> =
-                unused.iter().map(|row| (row.table, row.hex())).collect();
+            let rows: Vec<(Table, String, u64)> = unused
+                .iter()
+                .map(|row| (row.table, row.hex(), row.byte_len))
+                .collect();
             let _ = copy::mark_collected(&self.database, &rows, now_ms);
 
-            let tx =
-                rusqlite::Transaction::new_unchecked(&self.images, TransactionBehavior::Immediate)?;
-            for row in unused {
-                let deleted = tx.execute(
-                    &format!(
-                        "DELETE FROM {} WHERE id = ?1 AND unreferenced_since = ?2",
-                        row.table.name()
-                    ),
-                    params![row.hex(), row.since],
-                )?;
-                if deleted > 0 {
-                    let counts = self.collected.of(row.table);
-                    *counts.deleted += 1;
-                    *counts.bytes_freed += row.byte_len;
-                }
-            }
-            tx.commit()?;
+            let collected = &mut self.collected;
+            file::in_batches(
+                &self.images,
+                unused,
+                |row| row.byte_len,
+                |tx, row| {
+                    let deleted = tx.execute(
+                        &format!(
+                            "DELETE FROM {} WHERE id = ?1 AND unreferenced_since = ?2",
+                            row.table.name()
+                        ),
+                        params![row.hex(), row.since],
+                    )?;
+                    if deleted > 0 {
+                        let counts = collected.of(row.table);
+                        *counts.deleted += 1;
+                        *counts.bytes_freed += row.byte_len;
+                    }
+                    Ok(())
+                },
+            )?;
         }
         if self.collected.deleted + self.collected.files_deleted > 0 {
             give_back_free_pages(&self.images);
@@ -393,16 +410,39 @@ fn named_in(database: &Path) -> Result<Named> {
     Ok(named)
 }
 
-/// Shrinks the file by the pages a deletion freed. The file itself gets smaller when the
-/// WAL is written back into it, which another connection that is reading can put off:
-/// then it happens at a later checkpoint, and nothing is wrong.
+/// How many pages (of 4 KB) one transaction gives back.
+const PAGES_GIVEN_BACK_AT_ONCE: i64 = 4096;
+
+/// Shrinks the file by the pages a deletion freed, some at a time: each page given back moves
+/// one from the end of the file into its place, and a book of 1 GB leaves a quarter of a
+/// million. The file itself gets smaller when the WAL is written back into it, which another
+/// connection that is reading can put off: then it happens at a later checkpoint, and nothing
+/// is wrong.
 pub(crate) fn give_back_free_pages(conn: &Connection) {
     // The pragma answers with a row for every page it frees and frees no more than it
     // is asked rows for.
     let freed = || -> rusqlite::Result<()> {
-        let mut stmt = conn.prepare("PRAGMA incremental_vacuum")?;
-        let mut rows = stmt.query([])?;
-        while rows.next()?.is_some() {}
+        let free = || conn.query_row("PRAGMA freelist_count", [], |r| r.get::<_, i64>(0));
+        let mut before = free()?;
+        while before > 0 {
+            let begun = Instant::now();
+            {
+                let mut stmt = conn.prepare(&format!(
+                    "PRAGMA incremental_vacuum({PAGES_GIVEN_BACK_AT_ONCE})"
+                ))?;
+                let mut rows = stmt.query([])?;
+                while rows.next()?.is_some() {}
+            }
+            let after = free()?;
+            // A file that cannot shrink (made without the setting) stays as it is.
+            if after >= before {
+                break;
+            }
+            before = after;
+            if after > 0 {
+                file::let_others_write(begun);
+            }
+        }
         Ok(())
     };
     let _ = freed();

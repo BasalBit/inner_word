@@ -44,6 +44,9 @@ use crate::paths::{backups_dir, images_backup_path, images_path};
 /// a page of the largest size. The two tables count together.
 pub const IMAGE_BACKUP_SLICE_BYTES: u64 = 32 * 1024 * 1024;
 
+/// The id of a row as the column holds it, and how many bytes the row has.
+type IdAndBytes = (String, u64);
+
 /// What a call of [`back_up_images`] found and did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImagesBackedUp {
@@ -152,20 +155,25 @@ fn back_up_slice(database: &Path, max_bytes: u64) -> Result<ImagesBackedUp> {
     };
     // Per table: the rows the collector once took out and that are stored again (they
     // are rows like any other), and the rows the copy does not have.
-    let mut plan: Vec<(Table, Vec<String>, Vec<String>)> = Vec::new();
+    let mut plan: Vec<(Table, Vec<IdAndBytes>, Vec<String>)> = Vec::new();
     for (table, ids) in stored {
-        let in_copy: std::collections::HashMap<String, Option<i64>> = {
+        let in_copy: std::collections::HashMap<String, (Option<i64>, u64)> = {
             let mut stmt = copy.prepare(&format!(
-                "SELECT id, unreferenced_since FROM {}",
+                "SELECT id, unreferenced_since, byte_len FROM {}",
                 table.name()
             ))?;
-            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?
+            stmt.query_map([], |row| {
+                let bytes = u64::try_from(row.get::<_, i64>(2)?).unwrap_or(0);
+                Ok((row.get(0)?, (row.get(1)?, bytes)))
+            })?
+            .collect::<rusqlite::Result<_>>()?
         };
-        let back: Vec<String> = ids
+        let back: Vec<IdAndBytes> = ids
             .iter()
-            .filter(|id| matches!(in_copy.get(*id), Some(Some(_))))
-            .cloned()
+            .filter_map(|id| match in_copy.get(id) {
+                Some((Some(_), bytes)) => Some((id.clone(), *bytes)),
+                _ => None,
+            })
             .collect();
         let waiting: Vec<String> = ids
             .into_iter()
@@ -180,19 +188,13 @@ fn back_up_slice(database: &Path, max_bytes: u64) -> Result<ImagesBackedUp> {
         return Ok(done);
     }
 
+    for (table, back, _) in &plan {
+        unmark(&copy, *table, back)?;
+    }
     let tx = rusqlite::Transaction::new_unchecked(&copy, TransactionBehavior::Immediate)?;
     let mut copied_any = false;
     let mut bytes_copied = 0u64;
-    for (table, back, waiting) in &plan {
-        for id in back {
-            tx.execute(
-                &format!(
-                    "UPDATE {} SET unreferenced_since = NULL WHERE id = ?1",
-                    table.name()
-                ),
-                [id],
-            )?;
-        }
+    for (table, _, waiting) in &plan {
         let cols = table.info_cols();
         let count = cols.split(',').count();
         let mut read = images.prepare(&format!(
@@ -323,24 +325,48 @@ pub(crate) fn holds_collected(database: &Path) -> bool {
 }
 
 /// Marks, in the copy, the rows the collector is about to delete from `images.db`: each
-/// with its table and its id as the column holds it.
-pub(crate) fn mark_collected(database: &Path, rows: &[(Table, String)], now_ms: i64) -> Result<()> {
+/// with its table, its id as the column holds it and how many bytes it has.
+pub(crate) fn mark_collected(
+    database: &Path,
+    rows: &[(Table, String, u64)],
+    now_ms: i64,
+) -> Result<()> {
     let Some(copy) = file::open(&images_backup_path(database), Mode::Write)? else {
         return Ok(());
     };
-    let tx = rusqlite::Transaction::new_unchecked(&copy, TransactionBehavior::Immediate)?;
-    for (table, hex) in rows {
-        tx.execute(
-            &format!(
-                "UPDATE {} SET unreferenced_since = ?2
-                 WHERE id = ?1 AND unreferenced_since IS NULL",
-                table.name()
-            ),
-            params![hex, now_ms],
-        )?;
-    }
-    tx.commit()?;
-    Ok(())
+    file::in_batches(
+        &copy,
+        rows,
+        |(_, _, bytes)| *bytes,
+        |tx, (table, hex, _)| {
+            tx.execute(
+                &format!(
+                    "UPDATE {} SET unreferenced_since = ?2
+                     WHERE id = ?1 AND unreferenced_since IS NULL",
+                    table.name()
+                ),
+                params![hex, now_ms],
+            )?;
+            Ok(())
+        },
+    )
+}
+
+/// Takes the collector's mark off rows of the copy: each its id and how many bytes it has.
+fn unmark(copy: &Connection, table: Table, rows: &[IdAndBytes]) -> Result<()> {
+    let sql = format!(
+        "UPDATE {} SET unreferenced_since = NULL WHERE id = ?1",
+        table.name()
+    );
+    file::in_batches(
+        copy,
+        rows,
+        |(_, bytes)| *bytes,
+        |tx, (hex, _)| {
+            tx.execute(&sql, [hex])?;
+            Ok(())
+        },
+    )
 }
 
 /// Takes out of the copy what the collector deleted from `images.db`: the marked rows
@@ -355,16 +381,19 @@ pub(crate) fn remove_collected(database: &Path, images: &Connection, named: &Nam
     let Some(copy) = file::open(&images_backup_path(database), Mode::Write)? else {
         return Ok(0);
     };
-    let mut back = Vec::new();
-    let mut gone = Vec::new();
+    let mut back: Vec<(Table, Vec<IdAndBytes>)> = Vec::new();
+    let mut gone: Vec<(Table, String, u64)> = Vec::new();
     for table in Table::BOTH {
         let marked = {
             let mut stmt = copy.prepare(&format!(
-                "SELECT id FROM {} WHERE unreferenced_since IS NOT NULL ORDER BY rowid",
+                "SELECT id, byte_len FROM {} WHERE unreferenced_since IS NOT NULL ORDER BY rowid",
                 table.name()
             ))?;
-            stmt.query_map([], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<String>>>()?
+            stmt.query_map([], |row| {
+                let bytes = u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0);
+                Ok((row.get::<_, String>(0)?, bytes))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
         };
         if marked.is_empty() {
             continue;
@@ -378,46 +407,43 @@ pub(crate) fn remove_collected(database: &Path, images: &Connection, named: &Nam
         } else {
             None
         };
-        for hex in marked {
+        let mut there = Vec::new();
+        for (hex, bytes) in marked {
             let still_there = match stored.as_mut() {
                 Some(stmt) => stmt.query_row([&hex], |row| row.get::<_, bool>(0))?,
                 None => false,
             };
             if still_there {
-                back.push((table, hex));
+                there.push((hex, bytes));
             } else if parse16(hex.as_bytes()).is_some() && !named.names_hex(table, &hex) {
-                gone.push((table, hex));
+                gone.push((table, hex, bytes));
             }
         }
+        back.push((table, there));
     }
     if !gone.is_empty() {
         let kept = named_by_kept_backups(database)?;
-        gone.retain(|(table, hex)| !kept.names_hex(*table, hex));
+        gone.retain(|(table, hex, _)| !kept.names_hex(*table, hex));
     }
-    if back.is_empty() && gone.is_empty() {
-        return Ok(0);
-    }
-    let tx = rusqlite::Transaction::new_unchecked(&copy, TransactionBehavior::Immediate)?;
-    for (table, hex) in &back {
-        tx.execute(
-            &format!(
-                "UPDATE {} SET unreferenced_since = NULL WHERE id = ?1",
-                table.name()
-            ),
-            [hex],
-        )?;
+    for (table, rows) in &back {
+        unmark(&copy, *table, rows)?;
     }
     let mut removed = 0;
-    for (table, hex) in &gone {
-        removed += tx.execute(
-            &format!(
-                "DELETE FROM {} WHERE id = ?1 AND unreferenced_since IS NOT NULL",
-                table.name()
-            ),
-            [hex],
-        )? as u64;
-    }
-    tx.commit()?;
+    file::in_batches(
+        &copy,
+        &gone,
+        |(_, _, bytes)| *bytes,
+        |tx, (table, hex, _)| {
+            removed += tx.execute(
+                &format!(
+                    "DELETE FROM {} WHERE id = ?1 AND unreferenced_since IS NOT NULL",
+                    table.name()
+                ),
+                [hex],
+            )? as u64;
+            Ok(())
+        },
+    )?;
     if removed > 0 {
         give_back_free_pages(&copy);
     }

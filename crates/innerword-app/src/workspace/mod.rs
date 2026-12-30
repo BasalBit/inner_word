@@ -79,6 +79,10 @@ mod assistant;
 mod assistant_draw;
 pub(crate) mod board;
 mod board_pdf;
+pub(crate) mod book;
+mod book_export;
+mod book_import;
+mod book_writes;
 mod fonts;
 mod images;
 mod live;
@@ -146,6 +150,20 @@ pub use board::{
     OpenContextMenu as OpenBoardContextMenu, RELOADED, Recovered, STILL_LOADING,
     ShapeLibraryDelegate, TITLE_OF_A_BOARD, ToggleShapeLibrary, board_key_bindings,
 };
+pub(crate) use book::post_book_message;
+pub use book::{
+    AT_THE_FURTHEST, AddBookmark, AddNote, BOOK_LOADING, BOOK_NOT_RELOADED, BOOK_STOPPED,
+    Back as BackInBook, Eraser, ExportFile as ExportBookFile, ExportNotes, FurthestRead, GoToPage,
+    GoToPageDelegate, Highlight as HighlightInBook, Highlighter, NO_COMMENTS_ON_A_BOOK,
+    NO_NOTES_YET, NO_PAPER_ON_A_BOOK, NO_PRINT_OF_A_BOOK, NO_SETTINGS_ON_A_BOOK,
+    NO_SPELLING_ON_A_BOOK, NO_VERSIONS_OF_A_BOOK, NO_VIM_ON_A_BOOK, NOT_SENT_TO_THE_ASSISTANT,
+    NOTHING_READ_YET, NOWHERE_TO_GO_BACK, NextNote, NextPage, OPEN_A_BOOK_FIRST,
+    OpenContextMenu as OpenBookContextMenu, Pencil, PreviousNote, PreviousPage, Read as ReadBook,
+    TITLE_OF_A_BOOK, ToggleContents, ToggleFinished, Underline as UnderlineInBook, WriteOnPage,
+    book_key_bindings,
+};
+pub use book_export::{BookExportChoice, BookExportPicker};
+pub use book_import::{AddedBook, BookOutcome, BookProgressNow, BooksReport};
 pub use images::{SELECT_AN_IMAGE_FIRST, is_image_command};
 pub use live::{
     AgentChanges, ChangeCost, Names, Offer, Subject, UPDATED_PAGE, Undo as AgentUndo,
@@ -257,12 +275,15 @@ pub struct Workspace {
     pub(crate) focus_handle: FocusHandle,
     pub(crate) settings: Settings,
     pub(crate) session: Option<Session>,
-    /// The open page or whiteboard; never together with a session
-    /// (`page.rs`, `board.rs`).
+    /// The open page, whiteboard or book; never together with a session
+    /// (`page.rs`, `board.rs`, `book.rs`).
     pub(crate) page: Option<page::PageSession>,
     /// The whiteboards whose session ended while their page held more than
     /// it had posted: each view parked until that is saved (`board.rs`).
     pub(crate) closing_boards: Vec<board::ClosingBoard>,
+    /// The books whose session ended, each view parked until its page said
+    /// where the reader was and that is stored (`book.rs`).
+    pub(crate) closing_books: Vec<book::ClosingBook>,
     /// Excalidraw's shape library, one for every whiteboard (`board.rs`).
     pub(crate) shape_library: board::ShapeLibraryState,
     /// A close of the window or a quit that waits for a whiteboard's page.
@@ -315,6 +336,8 @@ pub struct Workspace {
     pub(crate) print: print::PrintState,
     /// The pages that are being added (`page_import.rs`).
     pub(crate) adding: page_import::AddingState,
+    /// The books that are being added (`book_import.rs`).
+    pub(crate) adding_books: book_import::AddingBooks,
     /// Updates: the scheduled looks, the question, the note (`updates.rs`).
     pub(crate) updates: updates::UpdatesState,
     /// Where the pictures of the documents are: the provider the editor
@@ -472,7 +495,8 @@ impl Workspace {
             // (`print.rs`, `print_note_went`; `page_import.rs`).
             cx.observe(&toast_layer, |this, layer, cx| {
                 this.print_note_went(layer.clone(), cx);
-                this.adding_note_went(layer, cx);
+                this.adding_note_went(layer.clone(), cx);
+                this.adding_books_note_went(layer, cx);
             }),
             // A modal that closes gives focus back to where it was. When
             // that place is gone (a popup that closed meanwhile), focus
@@ -523,12 +547,13 @@ impl Workspace {
             });
         });
         // Closing the window (red button, cmd-w through the system) flushes too.
-        // While a whiteboard's page holds more than it posted, the window
-        // stays until that is saved (`board.rs`, `end_then`).
+        // While a whiteboard's page holds more than it posted, or a book is
+        // open, the window stays until that is saved (`board.rs`,
+        // `end_then`).
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |this, cx| {
-                if this.board_holds_more() || this.ending.is_some() {
+                if this.a_page_holds_more() || this.ending.is_some() {
                     this.end_then(board::End::CloseWindow, window, cx);
                     return false;
                 }
@@ -563,6 +588,7 @@ impl Workspace {
             session: None,
             page: None,
             closing_boards: Vec::new(),
+            closing_books: Vec::new(),
             shape_library: board::ShapeLibraryState::default(),
             ending: None,
             saver,
@@ -589,6 +615,7 @@ impl Workspace {
             zoom,
             print: print::PrintState::default(),
             adding: page_import::AddingState::default(),
+            adding_books: book_import::AddingBooks::default(),
             updates: updates::UpdatesState::default(),
             images,
             _subscriptions: subscriptions,
@@ -1137,14 +1164,21 @@ impl Workspace {
         // text are not offered (they have no handler: the menu bar greys
         // them out).
         let board_open = self.open_board_id().is_some();
+        let book_open = self.open_book_id().is_some();
         let mut left_out = if board_open {
             self.commands_not_for_the_open_board(cx)
+        } else if book_open {
+            self.commands_not_for_the_open_book(cx)
         } else {
             self.commands_not_for_the_open_page(cx)
         };
         // The commands of a whiteboard, only while one is open and drawn.
         if !board_open || !self.board_drawable() {
             left_out.extend(Self::board_only_commands());
+        }
+        // The commands of a book, only while one is open.
+        if !book_open {
+            left_out.extend(Self::book_only_commands());
         }
         // The library's own New whiteboard is a row of the list of
         // shortcuts only: the palette has the window's.
@@ -1168,9 +1202,12 @@ impl Workspace {
             ));
         }
         let page_open = self.page.is_some();
+        let book_finished = self.book().map(|book| book.finished);
         let renamed = move |command: &mut innerword_ui::CommandDescriptor| {
             if board_open {
                 Self::board_title_of(command);
+            } else if let Some(finished) = book_finished {
+                Self::book_title_of(command, finished);
             } else if page_open {
                 Self::page_title_of(command);
             }
@@ -1319,6 +1356,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.open_item_id() != Some(id) {
+            return;
+        }
+        if self.open_book_id() == Some(id) {
+            self.say_about_page(book::NO_VERSIONS_OF_A_BOOK, cx);
             return;
         }
         self.flush(cx);
@@ -2051,6 +2092,7 @@ impl Workspace {
         // being added (`page_import.rs`).
         self.notifications_dismissed(cx);
         self.adding_notifications_dismissed(cx);
+        self.adding_books_notifications_dismissed(cx);
     }
 
     pub(crate) fn on_close_window(
@@ -2127,6 +2169,12 @@ impl Workspace {
         // A whiteboard with the keyboard: Undo, Redo and Select All go to
         // Excalidraw through the glue, Copy, Cut and Paste to the view.
         if self.edit_on_board(command, window) {
+            cx.stop_propagation();
+            return;
+        }
+        // A book with the keyboard: Undo and Redo take back notes, the
+        // others are the view's.
+        if self.edit_on_book(command, window) {
             cx.stop_propagation();
             return;
         }

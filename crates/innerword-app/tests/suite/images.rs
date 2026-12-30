@@ -1483,7 +1483,9 @@ fn the_menu_bar_has_insert_image_and_format_image(cx: &mut TestAppContext) {
             "Comment",
             "-",
             "Insert Menu…",
-            // Then a separator and Whiteboard (a submenu: the Add commands).
+            // Then a separator, Whiteboard (a submenu: the Add commands) and
+            // Book (a submenu: what is written on a book).
+            "-",
             "-",
             "-"
         ]

@@ -8,12 +8,13 @@
 
 use innerword_agent::live::{CHANGES_SWITCH, Refusal};
 use innerword_agent::{
-    BoardChanged, BoardInfo, BoardsList, CommentChanged, CommentList, CommentThreadInfo,
-    ContentChanged, DocumentChanged, DocumentCreated, DocumentInfo, DocumentKind, DocumentList,
-    DocumentSummary, DocumentText, ExportFormat, Exported, FindResults, FolderChanged,
-    FolderCreated, FolderInfo, FolderSummary, ImageSummary, LibraryStatus, MatchedAs, PageAdded,
-    PageOutcome, PageSummary, PagesList, SearchResults, Time, TrashEmptied, TrashItem, TrashList,
-    Tree, TreeFolder, VersionInfo, VersionList, VersionRestored, VersionText, Written,
+    BoardChanged, BoardInfo, BoardsList, BookPlaceInfo, BookSummary, BooksList, CommentChanged,
+    CommentList, CommentThreadInfo, ContentChanged, DocumentChanged, DocumentCreated, DocumentInfo,
+    DocumentKind, DocumentList, DocumentSummary, DocumentText, ExportFormat, Exported, FindResults,
+    FolderChanged, FolderCreated, FolderInfo, FolderSummary, ImageSummary, LibraryStatus,
+    MatchedAs, PageAdded, PageOutcome, PageSummary, PagesList, SearchResults, Time, TrashEmptied,
+    TrashItem, TrashList, Tree, TreeFolder, VersionInfo, VersionList, VersionRestored, VersionText,
+    Written,
 };
 
 /// A number with thin grouping: `12,345`.
@@ -55,19 +56,21 @@ pub fn document_name(document: &DocumentSummary) -> String {
 }
 
 /// The reference of a document as it can be passed back: `doc:12`, `page:12` for a page,
-/// `board:12` for a whiteboard.
+/// `board:12` for a whiteboard, `book:12` for a book.
 pub fn reference(document: &DocumentSummary) -> String {
     document.reference()
 }
 
 /// What a line of a list says of a document's size: `1,200 words`, or `page` for a page
 /// (its words are those of the text it shows, which nobody wrote here), `whiteboard` for a
-/// whiteboard (its words are those of its labels).
+/// whiteboard (its words are those of its labels), `book` for a book (nobody counted its
+/// words).
 fn size_word(document: &DocumentSummary) -> String {
     match document.kind {
         DocumentKind::Text => plural(document.words, "word", "words"),
         DocumentKind::Page => "page".to_string(),
         DocumentKind::Board => "whiteboard".to_string(),
+        DocumentKind::Book => "book".to_string(),
     }
 }
 
@@ -312,6 +315,9 @@ pub fn info(info: &DocumentInfo) -> String {
     }
     if let Some(board) = &info.board {
         return board_info(info, board);
+    }
+    if let Some(book) = &info.book {
+        return book_info(info, &book.summary);
     }
     let document = &info.document;
     let settings = &info.settings;
@@ -879,6 +885,144 @@ pub fn boards(list: &BoardsList) -> String {
     out
 }
 
+// ----- books ---------------------------------------------------------------------------------
+
+/// `innerword books`: one line a book, the trashed ones marked.
+///
+/// ```text
+/// book:12  Books/Alice in Wonderland  Lewis Carroll  EPUB  at 33 % (Chapter 4)  5 notes, 2 bookmarks
+/// book:9  Paper  PDF  not opened yet  no notes  (in the trash)
+/// ```
+pub fn books(list: &BooksList) -> String {
+    if list.books.is_empty() {
+        return "No books.\n".to_string();
+    }
+    let mut out = String::new();
+    for listed in &list.books {
+        let book = &listed.book;
+        let mut parts = vec![reference(book), book.path.clone()];
+        match (&listed.summary, &listed.unreadable) {
+            (Some(summary), _) => {
+                if !summary.authors.is_empty() {
+                    parts.push(one_line(&summary.authors.join(", ")));
+                }
+                parts.push(summary.format.label().to_string());
+                parts.push(match &summary.place {
+                    Some(place) => format!("at {}", book_place(place)),
+                    None => "not opened yet".to_string(),
+                });
+                parts.push(book_notes(summary));
+            }
+            (None, why) => parts.push(format!(
+                "cannot be read ({})",
+                one_line(why.as_deref().unwrap_or_default())
+            )),
+        }
+        if listed.trashed {
+            parts.push("(in the trash)".to_string());
+        }
+        out.push_str(&parts.join("  "));
+        out.push('\n');
+    }
+    out
+}
+
+/// Where the reader is: `33 % (Chapter 4)`, `100 % (398), finished`.
+fn book_place(place: &BookPlaceInfo) -> String {
+    let mut out = percent(place.fraction);
+    if !place.label.trim().is_empty() {
+        out.push_str(&format!(" ({})", one_line(&place.label)));
+    }
+    if place.finished_at.is_some() {
+        out.push_str(", finished");
+    }
+    out
+}
+
+fn percent(fraction: f64) -> String {
+    format!("{} %", (fraction * 100.0).round())
+}
+
+/// How much is written on a book: `5 notes, 12 pencil strokes, 2 bookmarks`, only what there
+/// is of it, or `no notes`.
+fn book_notes(summary: &BookSummary) -> String {
+    let kinds = [
+        (summary.notes, "note", "notes"),
+        (summary.strokes, "pencil stroke", "pencil strokes"),
+        (summary.bookmarks, "bookmark", "bookmarks"),
+    ];
+    let said: Vec<String> = kinds
+        .into_iter()
+        .filter(|(count, ..)| *count > 0)
+        .map(|(count, one, many)| plural(count, one, many))
+        .collect();
+    if said.is_empty() {
+        "no notes".to_string()
+    } else {
+        said.join(", ")
+    }
+}
+
+/// `innerword info` for a book: what its file is, where the reader is, what is written on it.
+fn book_info(info: &DocumentInfo, book: &BookSummary) -> String {
+    let document = &info.document;
+    let mut out = String::new();
+    out.push_str(&format!("{}  {}\n", reference(document), document.path));
+    out.push_str(&format!(
+        "title:     {} ({})\n",
+        shown_title(document),
+        if info.custom_title {
+            "chosen by hand"
+        } else {
+            "the book's own"
+        }
+    ));
+    out.push_str(
+        "kind:      a book: kept as the file it came as and read in Inner Word; its text is not \
+         given here\n",
+    );
+    match document.folder_id {
+        Some(folder) => out.push_str(&format!(
+            "folder:    {}  folder:{}\n",
+            document.folder, folder.0
+        )),
+        None => out.push_str("folder:    (the top level of the library)\n"),
+    }
+    if !book.authors.is_empty() {
+        out.push_str(&format!(
+            "authors:   {}\n",
+            one_line(&book.authors.join(", "))
+        ));
+    }
+    if let Some(language) = &book.language {
+        out.push_str(&format!("language:  {}\n", one_line(language)));
+    }
+    out.push_str(&format!(
+        "file:      {}, {}, {}\n",
+        one_line(&book.file_name),
+        book.format.label(),
+        innerword_page::megabytes(book.bytes)
+    ));
+    match &book.place {
+        None => out.push_str("reader:    has not opened it yet\n"),
+        Some(place) => {
+            out.push_str(&format!("reader:    at {}\n", book_place(place)));
+            out.push_str(&format!("furthest:  {}\n", percent(place.furthest)));
+            out.push_str(&format!("opened:    {}\n", time(place.opened_at)));
+            if let Some(finished) = place.finished_at {
+                out.push_str(&format!("finished:  {}\n", time(finished)));
+            }
+        }
+    }
+    out.push_str(&format!("notes:     {}\n", book_notes(book)));
+    out.push_str(&format!("created:   {}\n", time(document.created_at)));
+    out.push_str(&format!("changed:   {}\n", time(document.updated_at)));
+    if let Some(trashed) = document.trashed_at {
+        out.push_str(&format!("trashed:   {} (in the trash)\n", time(trashed)));
+    }
+    out
+}
+
 /// `innerword info` for a folder: the folder and what is directly in it.
 pub fn folder_info(info: &FolderInfo) -> String {
     let mut out = String::new();
@@ -927,7 +1071,8 @@ pub fn text(text: &DocumentText) -> String {
     let mut out = text.content.clone();
     // The text a page showed ends where it ends, and so may the listing of a whiteboard
     // or its scene; printed, each ends with a line.
-    if (text.page.is_some() || text.board.is_some()) && !out.is_empty() && !out.ends_with('\n') {
+    let is_a_text = text.page.is_none() && text.board.is_none() && text.book.is_none();
+    if !is_a_text && !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
     if let Some(threads) = &text.comments {
@@ -1482,13 +1627,18 @@ pub fn exported(exported: &Exported) -> String {
         ExportFormat::PlainText => "plain text",
         ExportFormat::Html => "a web page folder",
         ExportFormat::Pdf => "PDF",
+        ExportFormat::File => "the file as it came",
     };
-    if let [board] = exported.documents.as_slice()
-        && board.is_board()
+    if let [item] = exported.documents.as_slice()
+        && (item.is_board() || item.is_book())
     {
+        let format = match (item.is_book(), exported.format) {
+            (true, ExportFormat::Markdown) => "its notes as Markdown",
+            _ => format,
+        };
         out.push_str(&format!(
             "Exported {} to {} ({format}, {} bytes).\n",
-            document_name(board),
+            document_name(item),
             exported.path.display(),
             count(exported.bytes)
         ));

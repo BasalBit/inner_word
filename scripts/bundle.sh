@@ -49,6 +49,11 @@
 # build.mjs --check). Both executables are built with INNER_WORD_BUNDLED=1, so that they
 # hold no path of this machine and look for the whiteboard's files only in their bundle.
 #
+# The books' reader (pdf.js and foliate-js, built into crates/innerword-book-web/dist, which
+# is committed) goes into Contents/Resources/Reader the same way: checked against what its
+# web/ builds where node is, its licenses there and on the disk image as
+# THIRD-PARTY-LICENSES-READER.txt.
+#
 # The script is non-interactive and stops at the first failing step.
 
 set -euo pipefail
@@ -76,6 +81,11 @@ BOARD_WEB="$ROOT/crates/innerword-board-web"
 BOARD_DIST="$BOARD_WEB/dist"
 BOARD_FOLDER="Whiteboard"
 BOARD_NOTICES_ON_IMAGE="THIRD-PARTY-LICENSES-WHITEBOARD.txt"
+# The books' reader, likewise.
+READER_WEB="$ROOT/crates/innerword-book-web"
+READER_DIST="$READER_WEB/dist"
+READER_FOLDER="Reader"
+READER_NOTICES_ON_IMAGE="THIRD-PARTY-LICENSES-READER.txt"
 # Signing and notarising (see the top of this file).
 DEVELOPER_ID="Developer ID Application: BasalBit GmbH (679U5BD77D)"
 TEAM_ID="679U5BD77D"
@@ -251,6 +261,29 @@ else
 fi
 echo "whiteboard's editor: $(grep -o '"path": *"[^"]*"' "$BOARD_DIST/MANIFEST.json" | wc -l | tr -d ' ') files, $(du -sh "$BOARD_DIST" | awk '{print $1}')"
 
+# ---------------------------------------------------------------- the books' reader
+# check_reader_folder <folder> <where>: the files the app reads first are there, and every
+# file MANIFEST.json lists (and no other, but the manifest itself).
+check_reader_folder() {
+    local folder="$1" where="$2" f listed present
+    for f in index.html boot.js main.js main.css MANIFEST.json NOTICES.txt; do
+        [[ -f "$folder/$f" ]] || die "$f of the books' reader is missing from $where"
+    done
+    listed="$(grep -o '"path": *"[^"]*"' "$folder/MANIFEST.json" | wc -l | tr -d ' ')"
+    present="$(cd "$folder" && find . -type f ! -name MANIFEST.json | wc -l | tr -d ' ')"
+    [[ "$listed" -gt 0 && "$listed" == "$present" ]] \
+        || die "the books' reader in $where has $present files, its MANIFEST.json lists $listed"
+}
+check_reader_folder "$READER_DIST" "crates/innerword-book-web/dist"
+if command -v node >/dev/null && [[ -d "$READER_WEB/web/node_modules" ]]; then
+    step "Checking that the reader's dist/ is what its sources build"
+    (cd "$READER_WEB/web" && node build.mjs --check) \
+        || die "crates/innerword-book-web/dist is not what web/ builds: run node build.mjs there (web/UPGRADING.md) and commit dist/"
+else
+    echo "the reader's build check was skipped: node or its packages are not installed (cd crates/innerword-book-web/web && npm ci --ignore-scripts --no-audit --no-fund)"
+fi
+echo "books' reader: $(grep -o '"path": *"[^"]*"' "$READER_DIST/MANIFEST.json" | wc -l | tr -d ' ') files, $(du -sh "$READER_DIST" | awk '{print $1}')"
+
 # ---------------------------------------------------------------- version and targets
 VERSION="$(cargo pkgid -p "$CRATE" | sed -E 's/.*[#@]//')"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || die "could not read the version of $CRATE (got '$VERSION')"
@@ -347,6 +380,11 @@ ditto "$BOARD_DIST" "$STAGE_APP/Contents/Resources/$BOARD_FOLDER"
 diff -rq "$BOARD_DIST" "$STAGE_APP/Contents/Resources/$BOARD_FOLDER" >/dev/null \
     || die "the whiteboard's editor was not copied whole into the app"
 check_board_folder "$STAGE_APP/Contents/Resources/$BOARD_FOLDER" "the app"
+# The books' reader.
+ditto "$READER_DIST" "$STAGE_APP/Contents/Resources/$READER_FOLDER"
+diff -rq "$READER_DIST" "$STAGE_APP/Contents/Resources/$READER_FOLDER" >/dev/null \
+    || die "the books' reader was not copied whole into the app"
+check_reader_folder "$STAGE_APP/Contents/Resources/$READER_FOLDER" "the app"
 cp "$PLIST_SRC" "$STAGE_APP/Contents/Info.plist"
 printf 'APPL????' > "$STAGE_APP/Contents/PkgInfo"
 "$PLISTBUDDY" -c "Set :CFBundleShortVersionString $VERSION" "$STAGE_APP/Contents/Info.plist"
@@ -659,8 +697,35 @@ if [[ $SMOKE -eq 1 ]]; then
     grep -q 'live=\[channel=open switch=on waiting=0 changes=2' "$BOARD_LOG" \
         || die "the app did not carry out the two changes to the whiteboard"
     TOOL_LOG="$TOOL_LOG_SAVED"
-    unset INNER_WORD_DATA_DIR
     echo "smoke test passed: a whiteboard made, drawn on, read and exported as a PDF by the bundled tool"
+
+    # A book: the bundled app adds one and shows it with the reader in
+    # Contents/Resources/Reader, and the bundled tool lists it and writes its file back.
+    step "Smoke test: a book in the bundled app"
+    BOOK_LOG="$WORK/book-app.log"
+    SMOKE_BOOK="$WORK/smoke-book.fb2"
+    cat >"$SMOKE_BOOK" <<'FB2'
+<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info>
+<author><first-name>Smoke</first-name><last-name>Author</last-name></author>
+<book-title>Smoke Book</book-title><lang>en</lang></title-info></description>
+<body><section><title><p>One</p></title><p>A page of the smoke test.</p></section></body></FictionBook>
+FB2
+    INNER_WORD_AUTOMATION="wait:1500; book:import:$SMOKE_BOOK; book:wait; state; quit" \
+        "$APP/Contents/MacOS/$BIN_NAME" >"$BOOK_LOG" 2>&1 &
+    APP_PID=$!
+    wait_for_app "$BOOK_LOG"
+    grep -qE 'book=\[id=[0-9]+ kind=fb2 state=loaded' "$BOOK_LOG" \
+        || die "the bundled app did not show the book in its reader"
+    run_tool 0 books
+    sed 's/^/    /' "$TOOL_OUT"
+    tool_said "Smoke Author  FB2"
+    SMOKE_BOOK_ID="$(sed -n -E 's/^(book:[0-9]+) .*Smoke Book.*/\1/p' "$TOOL_OUT" | head -1)"
+    run_tool 0 export "$SMOKE_BOOK_ID" "$WORK/smoke-book-again.fb2"
+    cmp -s "$SMOKE_BOOK" "$WORK/smoke-book-again.fb2" \
+        || die "the book was not exported as the file it came as"
+    unset INNER_WORD_DATA_DIR
+    echo "smoke test passed: a book added and shown by the bundled app, listed and exported by the bundled tool"
 else
     step "Smoke test skipped (--no-smoke-test)"
 fi
@@ -739,6 +804,7 @@ awk -v keep="$README_KEEPS" '
 cp "$LICENSE_FILE" "$DMG_STAGE/LICENSE"
 cp "$NOTICES" "$DMG_STAGE/THIRD-PARTY-LICENSES.txt"
 cp "$BOARD_DIST/NOTICES.txt" "$DMG_STAGE/$BOARD_NOTICES_ON_IMAGE"
+cp "$READER_DIST/NOTICES.txt" "$DMG_STAGE/$READER_NOTICES_ON_IMAGE"
 rm -f "$DMG"
 # ULMO (lzma) needs macOS 10.15 to mount, which is also the app's minimum.
 hdiutil create -volname "$APP_NAME" -srcfolder "$DMG_STAGE" -fs HFS+ -format ULMO -ov -quiet "$DMG"
@@ -764,6 +830,10 @@ done
 cmp -s "$MOUNT_POINT/$BOARD_NOTICES_ON_IMAGE" "$MOUNT_POINT/$APP_NAME.app/Contents/Resources/$BOARD_FOLDER/NOTICES.txt" \
     || die "$BOARD_NOTICES_ON_IMAGE on the disk image is not the NOTICES.txt of the whiteboard's editor in the app"
 check_board_folder "$MOUNT_POINT/$APP_NAME.app/Contents/Resources/$BOARD_FOLDER" "the app on the disk image"
+[[ -f "$MOUNT_POINT/$READER_NOTICES_ON_IMAGE" ]] || die "$READER_NOTICES_ON_IMAGE is missing from the disk image"
+cmp -s "$MOUNT_POINT/$READER_NOTICES_ON_IMAGE" "$MOUNT_POINT/$APP_NAME.app/Contents/Resources/$READER_FOLDER/NOTICES.txt" \
+    || die "$READER_NOTICES_ON_IMAGE on the disk image is not the NOTICES.txt of the books' reader in the app"
+check_reader_folder "$MOUNT_POINT/$APP_NAME.app/Contents/Resources/$READER_FOLDER" "the app on the disk image"
 [[ "$(readlink "$MOUNT_POINT/Applications")" == "/Applications" ]] || die "the Applications link is missing from the disk image"
 codesign --verify --deep --strict "$MOUNT_POINT/$APP_NAME.app" || die "the app inside the disk image fails signature verification"
 codesign --verify --strict "$MOUNT_POINT/$APP_NAME.app/Contents/MacOS/$TOOL_NAME" || die "the $TOOL_NAME tool inside the disk image fails signature verification"
@@ -792,6 +862,7 @@ step "Done"
 echo "app:     $APP ($(du -sh "$APP" | awk '{print $1}'))"
 echo "tool:    $APP/Contents/MacOS/$TOOL_NAME ($(du -h "$APP/Contents/MacOS/$TOOL_NAME" | awk '{print $1}'))"
 echo "editor:  $APP/Contents/Resources/$BOARD_FOLDER ($(du -sh "$APP/Contents/Resources/$BOARD_FOLDER" | awk '{print $1}'))"
+echo "reader:  $APP/Contents/Resources/$READER_FOLDER ($(du -sh "$APP/Contents/Resources/$READER_FOLDER" | awk '{print $1}'))"
 echo "dmg:     $DMG"
 echo "size:    $(stat -f %z "$DMG") bytes ($(du -h "$DMG" | awk '{print $1}'))"
 echo "sha256:  $(shasum -a 256 "$DMG" | awk '{print $1}')"

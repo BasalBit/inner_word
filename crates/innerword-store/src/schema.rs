@@ -18,21 +18,25 @@ pub(crate) const APPLICATION_ID: i32 = 0x5752_4954;
 
 /// The newest schema version this build understands. A library is taken to it lazily:
 /// opening one brings it to [`OPEN_SCHEMA_VERSION`] only, and the step to 5 is taken by
-/// the first whiteboard and the step to 6 by the first table made in it ([`crate::Store::create_board`]), so that a library in
-/// which nobody made a whiteboard stays readable by a version that knows schema 4.
+/// the first whiteboard ([`crate::Store::create_board`]), the step to 6 by the first table
+/// and the step to 7 by the first book ([`crate::Store::create_book`]), so that a library in
+/// which nobody made any of them stays readable by a version that knows schema 4.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// The schema version an open migrates a library to (and creates a new one at). The steps
 /// above it are taken by the operation that first needs them, inside its own transaction.
 pub const OPEN_SCHEMA_VERSION: i64 = 4;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
 
 /// The schema a library takes with its first whiteboard.
 pub(crate) const BOARD_SCHEMA_VERSION: i64 = 5;
 
 /// The schema a library takes with its first document that holds a table.
 pub(crate) const TABLE_SCHEMA_VERSION: i64 = 6;
+
+/// The schema a library takes with its first book.
+pub(crate) const BOOK_SCHEMA_VERSION: i64 = 7;
 
 const V1: &str = r#"
 CREATE TABLE folders (
@@ -182,6 +186,52 @@ const V6: &str = r#"
 SELECT 1;
 "#;
 
+/// Version 7: library items may be books (kind 'book'; the pieces of their files are in
+/// images.db `files`, named by "file" in the manifest as a page's files are).
+///
+/// Two tables: `book_reading`, where the reader is in a book, and `book_notes`, what they
+/// wrote on it. The place is not in `documents`, because it is written several times a minute
+/// and every write there moves the indexes of the listings. `book_notes_by_book` has the kind
+/// too, so that notes are counted without reading a pencil stroke. A version that does not
+/// know books refuses the library ([`StoreError::SchemaTooNew`]) instead of taking a manifest
+/// for a text.
+///
+/// It is taken lazily, by [`take_steps_up_to`] in the transaction of the first book
+/// ([`crate::Store::create_book`]), never by an open.
+const V7: &str = r#"
+CREATE TABLE book_reading (
+    document_id    INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    place          TEXT    NOT NULL,            -- JSON of innerword_book::Place
+    fraction       REAL    NOT NULL,            -- 0..1, where the reader is
+    furthest       REAL    NOT NULL,            -- 0..1, never lowered
+    furthest_place TEXT    NOT NULL,
+    label          TEXT    NOT NULL DEFAULT '', -- the page or the chapter, as it was shown
+    finished_at    INTEGER,                     -- unix ms
+    opened_at      INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL
+);
+
+CREATE TABLE book_notes (
+    id          INTEGER PRIMARY KEY,
+    uid         TEXT    NOT NULL UNIQUE,         -- 32 lowercase hex digits
+    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    kind        TEXT    NOT NULL,                -- 'ink' | 'highlight' | 'underline' | 'text' | 'bookmark'
+    place       TEXT    NOT NULL,                -- JSON of innerword_book::Place
+    sort        REAL    NOT NULL,                -- 0..1, the order in the book
+    data        TEXT    NOT NULL,                -- JSON, by kind
+    quote       TEXT    NOT NULL DEFAULT '',     -- the words it marks
+    text        TEXT    NOT NULL DEFAULT '',     -- what the reader wrote
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+CREATE INDEX book_notes_by_book ON book_notes(document_id, sort, id, kind);
+"#;
+
+/// The schema version the database is at.
+pub(crate) fn version(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+}
+
 /// Applies the per-connection pragmas that do not modify the file: busy timeout, foreign
 /// keys, in-memory temp storage.
 pub(crate) fn configure(conn: &Connection) -> Result<()> {
@@ -275,7 +325,7 @@ pub(crate) fn content_holds_a_table(content: &str) -> bool {
 /// steps it has not seen yet. Nothing is committed here: when the caller's transaction
 /// is rolled back, the steps and the version go with it. Called by the operation that
 /// first writes what a later step announces (a whiteboard takes the library to 5 and no
-/// further, a table to 6). A database already at or above `target` is left as it is.
+/// further, a table to 6, a book to 7). A database already at or above `target` is left as it is.
 pub(crate) fn take_steps_up_to(tx: &rusqlite::Transaction<'_>, target: i64) -> Result<()> {
     let current: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if current >= target {
@@ -356,7 +406,7 @@ mod tests {
             .unwrap();
         assert_eq!(version, OPEN_SCHEMA_VERSION);
         assert_eq!(OPEN_SCHEMA_VERSION, 4);
-        assert_eq!(SCHEMA_VERSION, 6);
+        assert_eq!(SCHEMA_VERSION, 7);
         let (title, words): (String, i64) = conn
             .query_row("SELECT title, word_count FROM documents", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -617,6 +667,55 @@ mod tests {
             ),
         }
         assert_eq!(inspect(&conn).unwrap().user_version, 6);
+    }
+
+    /// What step 7 is for: a build whose newest schema is 6 (0.13) refuses a library that
+    /// holds a book, and this one opens it. The step goes with its transaction, and changes
+    /// nothing of what the library held.
+    #[test]
+    fn a_version_that_knows_6_refuses_a_library_at_7() {
+        let mut conn = version_4();
+        let before = rows_of(&conn, "SELECT * FROM documents");
+        let tx = conn.transaction().unwrap();
+        take_steps_up_to(&tx, BOOK_SCHEMA_VERSION).unwrap();
+        drop(tx);
+        assert_eq!(inspect(&conn).unwrap().user_version, 4);
+        assert!(conn.prepare("SELECT * FROM book_notes").is_err());
+        let tx = conn.transaction().unwrap();
+        take_steps_up_to(&tx, BOOK_SCHEMA_VERSION).unwrap();
+        tx.commit().unwrap();
+        match inspect_as(&conn, 6) {
+            Err(StoreError::SchemaTooNew { found, supported }) => {
+                assert_eq!((found, supported), (7, 6));
+            }
+            other => panic!(
+                "expected SchemaTooNew, got {:?}",
+                other.map(|h| h.user_version)
+            ),
+        }
+        assert_eq!(inspect(&conn).unwrap().user_version, 7);
+        assert_eq!(rows_of(&conn, "SELECT * FROM documents"), before);
+        // Nothing after it takes a library down again.
+        let tx = conn.transaction().unwrap();
+        take_steps_up_to(&tx, BOARD_SCHEMA_VERSION).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(inspect(&conn).unwrap().user_version, 7);
+    }
+
+    /// The list of books reads no manifest and no pencil stroke.
+    #[test]
+    fn the_list_of_books_is_answered_from_the_indexes() {
+        let mut conn = version_4();
+        let tx = conn.transaction().unwrap();
+        take_steps_up_to(&tx, BOOK_SCHEMA_VERSION).unwrap();
+        tx.commit().unwrap();
+        let books = plan(&conn, &crate::books::books_query());
+        assert!(books.contains("COVERING INDEX documents_meta"), "{books}");
+        let counts = plan(&conn, crate::books::counts_query());
+        assert!(
+            counts.contains("COVERING INDEX book_notes_by_book"),
+            "{counts}"
+        );
     }
 
     #[test]

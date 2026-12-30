@@ -17,7 +17,7 @@
 //! view's own origin (a `srcdoc` frame inherits it) can call
 //! `top.webkit.messageHandlers.<name>.postMessage`, and WebKit reports that message as the
 //! main frame's, since the handler object it used is the main frame's. What keeps such a
-//! frame from the bridge is that it never runs: a view with a bridge loads no subframe at
+//! frame from the bridge is that it never runs: a whiteboard's view loads no subframe at
 //! all (the navigation delegate cancels every subframe navigation of such a view,
 //! `view::ViewHost::subframe_may_load`: a file, `srcdoc`, `data:`, `about:blank` with a
 //! source). The whiteboard's policies alone would not be enough: they refuse a frame of a
@@ -26,6 +26,14 @@
 //! program, `frames_never_reach_the_bridge`). A frame the page makes itself without a
 //! source (an empty `about:blank`) has only what the page's own script puts in it, and a
 //! message it posts through its own handlers is a subframe's and dropped.
+//!
+//! **A book's view shows frames** (`ViewExtras::blob_frames`: the sections of a book, which
+//! are somebody else's documents), only from a `blob:` address of its own origin, which
+//! nothing but a script of the page can make. There the same rule holds in another way: no
+//! script ever runs in such a frame, because the bundle takes every one out before it makes
+//! the `blob:`, the document has `script-src 'none'` of its own, and the view's policy, which
+//! it inherits, has no inline script and no eval ([`crate::BOOK_CONTENT_SECURITY_POLICY`]).
+//! The WebKit program holds each of the last two by itself with a hostile book.
 //!
 //! The handler holds a `Weak` of the view's shared state: the controller retains its
 //! handlers, and a strong reference would keep the view's state alive with it.

@@ -118,6 +118,15 @@ innerword board list --json
 innerword export board:12 ~/Desktop/architecture.pdf
 ```
 
+Books. A book is a PDF, an EPUB or another book file that the user added in the app to read there. `innerword books` lists them with their authors and how far the user has read. `innerword get book:12` prints the title, the authors, where the user is in it, and the notes they wrote on it in the order of the book. The text of the book itself is not given: ask the user for the passage you need, or export the file. `innerword export` writes a book as the very file it came as, or its notes as Markdown (a path ending in `.md`). A book is moved, renamed, copied and trashed like a document. Its place and its notes are the user's own, and nothing here changes them (exit code 15).
+
+```
+innerword book list
+innerword get book:12
+innerword export book:12 ~/Desktop/alice.epub
+innerword export book:12 ~/Desktop/alice-notes.md
+```
+
 Organise:
 
 ```
@@ -185,6 +194,6 @@ innerword export "The Salt Road" --to ~/Desktop/salt-road.docx
 - 12: the file an export would write exists. Choose another path, or pass `--overwrite`.
 - 13: the stored document cannot be read as a document. Leave it alone and tell the user.
 - 14: the page could not be kept whole: it needs something that cannot be stored (data from a service, an embedded site, a piece that could not be fetched). Nothing was saved. Tell the user the reasons the message gives; do not try to rewrite the page.
-- 15: a page or a whiteboard where a document is needed, or the reverse. A page cannot be edited; to bring a newer copy, add it again with `page add` and its source address. A whiteboard is changed with `board add`, `board update` and `board remove`, and exported as a PDF only.
+- 15: a page, a whiteboard or a book where a document is needed, or the reverse. A page cannot be edited; to bring a newer copy, add it again with `page add` and its source address. A whiteboard is changed with `board add`, `board update` and `board remove`, and exported as a PDF only. A book is read in the app; `get` gives its notes, and it is exported as its own file or its notes.
 
 Installed by Inner Word {{VERSION}}. The app's Agents panel updates or removes this skill.

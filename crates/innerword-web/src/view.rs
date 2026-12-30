@@ -98,6 +98,9 @@ pub(crate) struct ViewShared {
     /// (`bridge.rs`, its notes: a frame of the view's own origin could post as the main
     /// frame).
     pub bridged: Cell<bool>,
+    /// A book's view (`ViewExtras::blob_frames`): frames of `blob:` documents of the view's
+    /// own origin load although it has the bridge.
+    pub blob_frames: Cell<bool>,
     /// Messages of the bridge handed on, and dropped.
     pub messages_received: Cell<u64>,
     pub messages_dropped: Cell<u64>,
@@ -134,6 +137,7 @@ impl ViewShared {
             one_document: Cell::new(false),
             own_load: Cell::new(false),
             bridged: Cell::new(false),
+            blob_frames: Cell::new(false),
             messages_received: Cell::new(0),
             messages_dropped: Cell::new(0),
         }
@@ -199,11 +203,13 @@ impl Host for ViewHost {
         entry && self.0.own_load.replace(false)
     }
 
-    fn subframe_may_load(&self, _url: &str) -> bool {
+    fn subframe_may_load(&self, url: &str) -> bool {
         // A view with the bridge shows no frame: neither a file of its own nor `srcdoc`,
         // `about:blank` with a source, `data:` or `blob:` (a frame of the view's origin
-        // could reach the bridge through `top`). A page's view keeps its frames.
+        // could reach the bridge through `top`). A book's view shows the `blob:` documents
+        // its own page made, and nothing else. A page's view keeps its frames.
         !self.0.bridged.get()
+            || (self.0.blob_frames.get() && crate::http::is_blob_of(url, &self.0.host))
     }
 
     fn alert(&self, message: String) {
@@ -460,8 +466,9 @@ fn link_at(x: f64, y: f64) -> String {
     try { inner = element.contentDocument; } catch (_) {}
     if (!inner) return '';
     const box = element.getBoundingClientRect();
-    x -= box.left + element.clientLeft;
-    y -= box.top + element.clientTop;
+    const scale = box.width && element.offsetWidth ? box.width / element.offsetWidth : 1;
+    x = (x - box.left) / scale - element.clientLeft;
+    y = (y - box.top) / scale - element.clientTop;
     element = inner.elementFromPoint(x, y);
   }
   return element ? linkOf(element) : '';"#;

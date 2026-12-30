@@ -29,6 +29,7 @@
 //! | Export | [`export`](Library::export) |
 //! | Pages | [`add_page`](Library::add_page), [`pages`](Library::pages) (and every read, item and history operation above works on a page) |
 //! | Whiteboards | [`create_board`](Library::create_board), [`add_to_board`](Library::add_to_board), [`update_board`](Library::update_board), [`remove_from_board`](Library::remove_from_board), [`boards`](Library::boards) (and every read, item and history operation above works on a whiteboard; its export is a PDF) |
+//! | Books | [`books`](Library::books) (and every read and item operation above works on a book; its export is the file it came as, or its notes) |
 //!
 //! # The rules
 //!
@@ -116,10 +117,17 @@
 //! fails on a whiteboard with [`Error::WrongKind`], and a whiteboard is exported as a PDF
 //! only, by the [`PageChecker`] of the library.
 //!
+//! **A book is read by the person, not by an agent.** A library item can be a book: a PDF,
+//! an EPUB, a Kindle or FB2 book, a comic, kept as the file it came as. An agent sees what
+//! it is, where the reader is in it and the notes they wrote ([`BookInfo`]), never the text
+//! of the book, and nothing here changes a place or a note. An operation on the text of a
+//! document fails on a book with [`Error::WrongKind`]. Its file is exported by the process
+//! that was asked, a piece at a time, whether the app is open or not.
+//!
 //! # Naming things
 //!
 //! A [`Target`] names a document or a folder by id (`12`, `doc:12`, `page:12`, `board:12`,
-//! `folder:3`) or by its path in the library (`The Salt Road/Part one/Chapter 1`). A name
+//! `book:12`, `folder:3`) or by its path in the library (`The Salt Road/Part one/Chapter 1`). A name
 //! that fits several items fails with [`Error::Ambiguous`], which lists the candidates
 //! with their ids. Every result carries ids, so the next request can be exact.
 //!
@@ -181,6 +189,7 @@
 
 mod attach;
 mod boards;
+mod books;
 mod browse;
 mod checker;
 mod comments;
@@ -207,8 +216,8 @@ pub use checker::{
     PageChecker, ProcessChecker, StaticChecker,
 };
 pub use error::{
-    BOARD_IS_PDF_ONLY, Candidate, Error, ErrorKind, ErrorReport, ItemKind, Occurrence,
-    PAGE_IS_NOT_A_TEXT_FILE, Refusal, Result,
+    BOARD_IS_PDF_ONLY, BOOK_FORMATS, Candidate, Error, ErrorKind, ErrorReport, ItemKind,
+    Occurrence, PAGE_IS_NOT_A_TEXT_FILE, Refusal, Result,
 };
 pub use innerword_store::{Clock, DATA_DIR_ENV};
 pub use library::{DEFAULT_AUTHOR, FETCH_LOCAL_ENV, Library};

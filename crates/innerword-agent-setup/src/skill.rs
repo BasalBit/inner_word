@@ -464,6 +464,7 @@ mod tests {
             vec!["board", "update"],
             vec!["board", "remove"],
             vec!["board", "list"],
+            vec!["book", "list"],
         ] {
             let expected: Vec<String> = expected.into_iter().map(str::to_string).collect();
             assert!(commands.contains(&expected), "{expected:?} is not shown");
@@ -527,6 +528,23 @@ mod tests {
         }
     }
 
+    /// What an agent has to know about books: how they are listed, what is read of one and
+    /// what is not, how one is exported, and that nothing here changes one.
+    #[test]
+    fn the_text_says_what_there_is_of_a_book() {
+        let text = spec().render();
+        for needed in [
+            "Books. A book is a PDF, an EPUB or another book file",
+            "`innerword books` lists them",
+            "The text of the book itself is not given",
+            "the very file it came as, or its notes as Markdown",
+            "nothing here changes them (exit code 15).",
+        ] {
+            assert!(text.contains(needed), "the skill does not say: {needed}");
+        }
+        assert!(DESCRIPTION.contains("books"));
+    }
+
     /// What the text says about whiteboards, as the design has it (section 7.8).
     #[test]
     fn the_text_says_what_a_whiteboard_is_and_how_one_is_drawn_on() {
@@ -550,7 +568,7 @@ mod tests {
             "A whiteboard is exported as a PDF only: `innerword export board:12 \
              ~/Desktop/architecture.pdf`.",
             "Its text is not edited with `edit` or `append` (exit code 15).",
-            "- 15: a page or a whiteboard where a document is needed, or the reverse. A page \
+            "- 15: a page, a whiteboard or a book where a document is needed, or the reverse. A page \
              cannot be edited;",
             "A whiteboard is changed with `board add`, `board update` and `board remove`",
         ] {

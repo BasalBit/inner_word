@@ -194,6 +194,14 @@ fn base_menus() -> Vec<Menu> {
                     "Show Report of Pages Added Last…",
                     crate::actions::ShowPageReport,
                 ),
+                // Books: Cancel is greyed out while nothing is being added.
+                MenuItem::action("Import Book…", crate::actions::ImportBook),
+                MenuItem::action("Cancel Adding Books", crate::actions::CancelAddingBooks),
+                MenuItem::action(
+                    "Show Report of Books Added Last…",
+                    crate::actions::ShowBookReport,
+                ),
+                MenuItem::action("Continue Reading", crate::actions::ContinueReading),
                 MenuItem::separator(),
                 MenuItem::action("Open Document…", QuickOpen),
                 MenuItem::action("Search Library…", SearchLibrary),
@@ -220,6 +228,9 @@ fn base_menus() -> Vec<Menu> {
                     "Open Page Address in Browser",
                     crate::actions::OpenPageAddress,
                 ),
+                // An open book.
+                MenuItem::action("Export Book File…", crate::workspace::ExportBookFile),
+                MenuItem::action("Export Notes of Book…", crate::workspace::ExportNotes),
                 MenuItem::separator(),
                 MenuItem::action("Close Window", CloseWindow),
             ],
@@ -409,6 +420,22 @@ fn base_menus() -> Vec<Menu> {
                         ),
                     ],
                 }),
+                // An open book: notes on its pages.
+                MenuItem::submenu(Menu {
+                    name: "Book".into(),
+                    items: vec![
+                        MenuItem::action("Highlight Words", crate::workspace::HighlightInBook),
+                        MenuItem::action("Underline Words", crate::workspace::UnderlineInBook),
+                        MenuItem::action("Note…", crate::workspace::AddNote),
+                        MenuItem::action("Bookmark", crate::workspace::AddBookmark),
+                        MenuItem::separator(),
+                        MenuItem::action("Read", crate::workspace::ReadBook),
+                        MenuItem::action("Pencil", crate::workspace::Pencil),
+                        MenuItem::action("Highlighter", crate::workspace::Highlighter),
+                        MenuItem::action("Write on the Page", crate::workspace::WriteOnPage),
+                        MenuItem::action("Eraser", crate::workspace::Eraser),
+                    ],
+                }),
             ],
         },
         Menu {
@@ -416,6 +443,26 @@ fn base_menus() -> Vec<Menu> {
             items: vec![
                 // An open page.
                 MenuItem::action("Reload Page", crate::actions::ReloadPage),
+                // An open book: going about in it.
+                MenuItem::submenu(Menu {
+                    name: "Book".into(),
+                    items: vec![
+                        MenuItem::action("Next Page", crate::workspace::NextPage),
+                        MenuItem::action("Previous Page", crate::workspace::PreviousPage),
+                        MenuItem::action("Go to Page…", crate::workspace::GoToPage),
+                        MenuItem::action("Back to Where I Was", crate::workspace::BackInBook),
+                        MenuItem::action("Go to Furthest Read", crate::workspace::FurthestRead),
+                        MenuItem::separator(),
+                        MenuItem::action("Contents and Notes", crate::workspace::ToggleContents),
+                        MenuItem::action("Next Note", crate::workspace::NextNote),
+                        MenuItem::action("Previous Note", crate::workspace::PreviousNote),
+                        MenuItem::separator(),
+                        MenuItem::action(
+                            "Mark as Finished or Not",
+                            crate::workspace::ToggleFinished,
+                        ),
+                    ],
+                }),
                 MenuItem::separator(),
                 MenuItem::action("Show or Hide Library", ToggleSidebar),
                 MenuItem::action("Show or Hide Comments", comments::ToggleComments),

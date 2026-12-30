@@ -71,6 +71,10 @@ innerword-board.workspace = true
 # Whiteboards: the bundle of Excalidraw (its files, the bridge's messages,
 # the calls, the whiteboard's own keys).
 innerword-board-web.workspace = true
+# A book: what is in its file (its kind, its pieces, places and notes), and the
+# page it is read in.
+innerword-book.workspace = true
+innerword-book-web.workspace = true
 innerword-update.workspace = true
 # A picture pasted on a whiteboard arrives as a data URL.
 base64 = "0.22"

@@ -2,7 +2,7 @@
 //! on disk: a folder and a document, rich text written with shortcuts,
 //! Markdown rules, the format menu, the slash menu, the link popover and
 //! the font picker, a comment, page view, Vim mode, both exports, and
-//! everything found again after the library is reopened.
+//! everything found again after the library is reopened, and a book read beside it.
 
 use std::path::Path;
 
@@ -584,4 +584,45 @@ fn a_writing_session_from_first_launch_to_reopening(cx: &mut TestAppContext) {
             .read(cx)
             .is_open::<innerword_app::version_history::VersionHistory>()
     }));
+    vcx.simulate_keystrokes("escape");
+
+    // ----- a book beside the writing ------------------------------------------
+    let shelf = tempfile::tempdir().unwrap();
+    let file = shelf.path().join("Tide tables.pdf");
+    std::fs::write(&file, super::books::pdf("tides")).unwrap();
+    let fake = vcx.update(|_, cx| {
+        innerword_app::pages::choose_beforehand(vec![file], cx);
+        innerword_app::pages::use_fake(cx)
+    });
+    vcx.simulate_keystrokes("cmd-shift-p");
+    vcx.simulate_input("import book");
+    vcx.simulate_keystrokes("enter");
+    super::books::wait_until_added(&workspace, vcx);
+    let book = workspace
+        .read_with(vcx, |w, _| w.open_book_id())
+        .expect("the book is open");
+    fake.book_ready(innerword_book_web::bridge::Layout::Fixed, 200);
+    fake.read_to(50);
+    fake.draw_in_book(true);
+    // Back to the chapter, and on with the reading where it was.
+    workspace.update_in(vcx, |w, window, cx| {
+        w.open_document(document_id, true, window, cx);
+    });
+    vcx.run_until_parked();
+    assert!(editor_text(&workspace, vcx).ends_with("Larger gg"));
+    vcx.simulate_keystrokes("cmd-shift-p");
+    vcx.simulate_input("continue reading");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        workspace.read_with(vcx, |w, _| w.open_book_id()),
+        Some(book)
+    );
+    assert_eq!(
+        workspace.read_with(vcx, |w, _| w.book_place_label()),
+        Some("Page 51 of 200 \u{b7} 25 %".to_string())
+    );
+    library.read_with(vcx, |library, _| {
+        assert_eq!(library.book_notes(book).unwrap().len(), 1);
+    });
 }

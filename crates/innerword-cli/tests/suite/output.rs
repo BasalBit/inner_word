@@ -85,14 +85,15 @@ fn the_overview_lists_every_command_and_each_has_help_with_an_example() {
         "board update",
         "board remove",
         "boards",
+        "books",
     ] {
         assert!(
             names.iter().any(|name| name == expected),
             "{expected} is not in the overview: {names:?}"
         );
     }
-    // 41 before the five commands of whiteboards.
-    assert_eq!(names.len(), 46, "{names:?}");
+    // 41 before the five commands of whiteboards, 46 before the one of books.
+    assert_eq!(names.len(), 47, "{names:?}");
 
     for name in &names {
         let mut args: Vec<&str> = name.split(' ').collect();

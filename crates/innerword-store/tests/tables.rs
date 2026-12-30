@@ -15,7 +15,7 @@ const EMPTY_MANIFEST: &str = r#"{"page":1,"entry":"index.html","files":[],"origi
 
 #[test]
 fn a_library_without_a_table_stays_at_schema_5() {
-    assert_eq!((OPEN_SCHEMA_VERSION, SCHEMA_VERSION), (4, 6));
+    assert_eq!((OPEN_SCHEMA_VERSION, SCHEMA_VERSION), (4, 7));
     let (mut store, _) = common::store();
     let doc = store
         .create_document(None, &content("Text", "words", WITHOUT_TABLE))

@@ -36,8 +36,9 @@ image instead, or follow "Read Me First.txt" on the old one to approve it once.
 
 - macOS 10.15.7 or later on an Intel Mac.
 - macOS 11 or later on a Mac with Apple silicon.
-- Pages (saved web pages) and whiteboards need macOS 12.3 or later. On an older macOS a page
-  shows its text, a whiteboard the list of its elements, and neither can be added.
+- Pages (saved web pages), whiteboards and books need macOS 12.3 or later. On an older macOS a
+  page shows its text, a whiteboard the list of its elements, a book its notes, and none of
+  them can be added.
 
 ## What it does
 
@@ -55,6 +56,8 @@ image instead, or follow "Read Me First.txt" on the old one to approve it once.
 - **Whiteboards.** Excalidraw built into the app and offline: shapes, arrows, text, frames,
   pictures and Mermaid to drawing, saved as you draw, with versions, the trash and search,
   exported and printed as a PDF.
+- **Books.** PDFs, EPUBs and other book files read in the app, offline: it keeps your place
+  in each one, and you can highlight, write notes and draw with a pencil on a PDF.
 - **Export and print.** Markdown, DOCX, plain text and PDF, of a document or a whole folder.
   Print through the macOS print panel, laid out as page view shows it.
 - **Spell checking** with the macOS spell checker, in the language of each paragraph or one
@@ -159,7 +162,9 @@ the test commands and the rules for working on the code.
 | `innerword-page` | The bundler of pages: an HTML file or folder to the files a page is served from, every piece from the web fetched once. |
 | `innerword-board` | A whiteboard's scene in Rust: its stored form, its listing, agents' and the assistant's drawings made into Excalidraw's elements, the merge. |
 | `innerword-board-web` | Excalidraw built offline (`web/`, the committed `dist/`) and the bridge's contract with the app. |
-| `innerword-web` | Everything that talks to WebKit: the view of an open page or a whiteboard, the offline check, the PDF of a page. |
+| `innerword-book` | Book files: what a file is by its bytes, its pieces, its record, a place in it and the notes. |
+| `innerword-book-web` | The books' reader built offline from pdf.js and foliate-js (`web/`, the committed `dist/`) and its contract with the app. |
+| `innerword-web` | Everything that talks to WebKit: the view of an open page, a whiteboard or a book, the offline check, the PDF of a page. |
 | `innerword-print` | Printed pages as data, the PDF writer, a PDF reader for tests, the macOS print operation. |
 | `innerword-export` | Markdown, DOCX and plain-text export, and the Markdown importer. |
 | `innerword-vim` | The Vim engine over the editing engine. |

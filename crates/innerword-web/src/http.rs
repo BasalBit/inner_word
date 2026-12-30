@@ -168,6 +168,65 @@ pub(crate) fn answer_with(
     }
 }
 
+/// The answer to a request for a file that is served in parts, before a byte of it is read:
+/// `body` is what is to be read ([`crate::PageSource::read_part`]), at most
+/// [`crate::MAX_PART_BYTES`]. A longer range is answered with its beginning; the whole of a
+/// longer file is refused (416, which says its size).
+pub(crate) fn answer_large(
+    file: &crate::LargeFile,
+    range: Option<&str>,
+    head: bool,
+    csp: &str,
+) -> Answer {
+    let most = crate::MAX_PART_BYTES as u64;
+    let total = file.bytes;
+    let mut headers = common_headers(csp);
+    let (status, body) = match parse_range(range, total) {
+        Range::Whole if head || total <= most => (200, Some((0, total))),
+        Range::Whole | Range::Unsatisfiable => (416, None),
+        Range::Part { first, last } => (206, Some((first, last.min(first + most - 1) + 1))),
+    };
+    match body {
+        Some((start, end)) => {
+            headers.push(("Content-Type", file.media_type.clone()));
+            headers.push(("Content-Length", (end - start).to_string()));
+            if status == 206 {
+                headers.push((
+                    "Content-Range",
+                    format!("bytes {start}-{}/{total}", end - 1),
+                ));
+            }
+        }
+        None => {
+            headers.push(("Content-Type", "text/plain; charset=utf-8".to_string()));
+            headers.push(("Content-Range", format!("bytes */{total}")));
+            headers.push(("Content-Length", "0".to_string()));
+        }
+    }
+    Answer {
+        status,
+        headers,
+        body: body
+            .filter(|_| !head)
+            .map(|(start, end)| (start as usize, end as usize)),
+        text: "",
+    }
+}
+
+/// The answer when a part of a large file could not be read.
+pub(crate) fn answer_unread(csp: &str) -> Answer {
+    const TEXT: &str = "This file could not be read.";
+    let mut headers = common_headers(csp);
+    headers.push(("Content-Type", "text/plain; charset=utf-8".to_string()));
+    headers.push(("Content-Length", TEXT.len().to_string()));
+    Answer {
+        status: 500,
+        headers,
+        body: None,
+        text: TEXT,
+    }
+}
+
 /// The media type an answer is served with. The type comes from the manifest; HTML is
 /// the one exception: what it says about its encoding is decided by its bytes. With a
 /// byte order mark or a `<meta charset>` of its own it is served without a charset
@@ -247,6 +306,13 @@ pub(crate) fn split_url(url: &str) -> Option<(String, String)> {
     let rest = rest.split(['?', '#']).next().unwrap_or("");
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     Some((host.to_ascii_lowercase(), percent_decode(path)))
+}
+
+/// Whether `url` is a `blob:` address of the origin `innerword-page://<host>`.
+pub(crate) fn is_blob_of(url: &str, host: &str) -> bool {
+    url.strip_prefix("blob:")
+        .and_then(split_url)
+        .is_some_and(|(of, path)| of == host.to_ascii_lowercase() && !path.is_empty())
 }
 
 /// `%xx` sequences as the bytes they stand for; bytes that are not UTF-8 afterwards
@@ -357,6 +423,74 @@ mod tests {
         assert_eq!(parse_range(Some("items=0-1"), 10), Range::Whole);
         assert_eq!(parse_range(Some("bytes=a-b"), 10), Range::Whole);
         assert_eq!(parse_range(Some("bytes=-"), 10), Range::Whole);
+    }
+
+    #[test]
+    fn a_large_file_is_answered_in_the_parts_that_are_asked_for() {
+        let csp = crate::BOOK_CONTENT_SECURITY_POLICY;
+        let most = crate::MAX_PART_BYTES as u64;
+        let book = |bytes| crate::LargeFile {
+            media_type: "application/pdf".to_string(),
+            bytes,
+        };
+        let large = book(3 * most);
+        let part = answer_large(&large, Some("bytes=100-199"), false, csp);
+        assert_eq!((part.status, part.body), (206, Some((100, 200))));
+        assert_eq!(header(&part, "Content-Length"), Some("100"));
+        assert_eq!(
+            header(&part, "Content-Range"),
+            Some(format!("bytes 100-199/{}", 3 * most).as_str())
+        );
+        assert_eq!(header(&part, "Content-Type"), Some("application/pdf"));
+        assert_eq!(header(&part, "Content-Security-Policy"), Some(csp));
+
+        // A range longer than one answer holds: its beginning, and the header says so.
+        let long = answer_large(&large, Some("bytes=10-"), false, csp);
+        assert_eq!(long.body, Some((10, 10 + most as usize)));
+        assert_eq!(
+            header(&long, "Content-Range"),
+            Some(format!("bytes 10-{}/{}", 9 + most, 3 * most).as_str())
+        );
+        // The whole of it is never read, and its size is still told.
+        let whole = answer_large(&large, None, false, csp);
+        assert_eq!((whole.status, whole.body), (416, None));
+        assert_eq!(
+            header(&whole, "Content-Range"),
+            Some(format!("bytes */{}", 3 * most).as_str())
+        );
+        let head = answer_large(&large, None, true, csp);
+        assert_eq!((head.status, head.body), (200, None));
+        assert_eq!(
+            header(&head, "Content-Length"),
+            Some((3 * most).to_string().as_str())
+        );
+        // A small one whole, a range past the end refused, an empty file.
+        assert_eq!(answer_large(&book(5), None, false, csp).body, Some((0, 5)));
+        assert_eq!(
+            answer_large(&book(5), Some("bytes=5-9"), false, csp).status,
+            416
+        );
+        assert_eq!(answer_large(&book(0), None, false, csp).body, Some((0, 0)));
+    }
+
+    #[test]
+    fn a_blob_is_the_views_own_only_with_its_host() {
+        let own = |url| super::is_blob_of(url, "book-12-1731600000000");
+        assert!(own("blob:innerword-page://book-12-1731600000000/0f0e-1a2b"));
+        for other in [
+            "blob:innerword-page://book-13-1731600000000/0f0e",
+            "blob:innerword-page://book-12-1731600000000/",
+            "blob:innerword-page://book-12-1731600000000",
+            "blob:null/0f0e",
+            "blob:https://book-12-1731600000000/0f0e",
+            "innerword-page://book-12-1731600000000/index.html",
+            "about:srcdoc",
+            "about:blank",
+            "data:text/html,x",
+            "blob:blob:innerword-page://book-12-1731600000000/0f0e",
+        ] {
+            assert!(!own(other), "{other}");
+        }
     }
 
     #[test]

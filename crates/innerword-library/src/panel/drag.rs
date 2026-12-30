@@ -35,7 +35,7 @@ pub(super) fn row_icon(item: LibraryItem, kind: DocumentKind, open: bool) -> Ico
 
 /// The icon of a library item of `kind`, as the sidebar draws it on its row, in the trash
 /// and under a drag: a text has the document, a page the globe, a whiteboard its own
-/// ([`IconName::Whiteboard`]). For whatever else shows an item beside its name (quick open,
+/// ([`IconName::Whiteboard`]) and so has a book. For whatever else shows an item beside its name (quick open,
 /// the library search), so that every place draws the same one.
 ///
 /// No kind of document is drawn open or closed: only a folder is, and a folder is no
@@ -45,6 +45,7 @@ pub fn item_icon(kind: DocumentKind) -> IconName {
         DocumentKind::Text => IconName::Document,
         DocumentKind::Page => IconName::Globe,
         DocumentKind::Board => IconName::Whiteboard,
+        DocumentKind::Book => IconName::Book,
     }
 }
 

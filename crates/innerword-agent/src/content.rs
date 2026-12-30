@@ -71,7 +71,8 @@ pub(crate) fn not_a_text(meta: &DocumentMeta) -> Error {
 }
 
 /// The error of an export of what `meta` is in a format it does not have: a page as
-/// Markdown or DOCX, a whiteboard as anything but a PDF.
+/// Markdown or DOCX, a whiteboard as anything but a PDF, a book as another format than
+/// its own.
 pub(crate) fn not_in_that_format(meta: &DocumentMeta) -> Error {
     Error::WrongKind {
         id: meta.id.0,
@@ -93,15 +94,17 @@ pub(crate) fn not_a(meta: &DocumentMeta, wanted: DocumentKind) -> Error {
     }
 }
 
-/// Loads the document `meta` names. A page and a whiteboard are refused with
-/// [`Error::WrongKind`]: the content of the one is its manifest and of the other its
+/// Loads the document `meta` names. A page, a book and a whiteboard are refused with
+/// [`Error::WrongKind`]: the content of the first two is their manifest and of the last its
 /// scene, never a document, and every operation on the text of a document comes through
 /// here.
 pub(crate) fn load(store: &Store, meta: &DocumentMeta) -> Result<Loaded> {
     let stored = store.document(meta.id)?;
     match stored.meta.kind {
         DocumentKind::Text => {}
-        DocumentKind::Page | DocumentKind::Board => return Err(not_a_text(&stored.meta)),
+        DocumentKind::Page | DocumentKind::Board | DocumentKind::Book => {
+            return Err(not_a_text(&stored.meta));
+        }
     }
     let document = parse(&stored.meta, &stored.content)?;
     let custom_title = title_is_chosen(store, &stored.meta, &document);

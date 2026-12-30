@@ -262,6 +262,9 @@ pub struct PreparedExport {
     /// How many whiteboards of the folder were left out (a whiteboard is
     /// exported as a PDF).
     pub boards_left_out: usize,
+    /// How many books of the folder were left out (a book is exported as the
+    /// file it is).
+    pub books_left_out: usize,
 }
 
 /// What an export holds, taken as it is when the export is chosen
@@ -285,6 +288,8 @@ pub(crate) struct Gathered {
     /// left out of a Markdown, DOCX or plain-text export, a page each after
     /// the documents in its PDF.
     pub boards: Vec<DocumentId>,
+    /// How many books of the folder were left out.
+    pub books_left_out: usize,
 }
 
 /// What an export of a folder says about the pages and whiteboards it left
@@ -311,6 +316,18 @@ pub fn left_out_sentence(pages: usize, boards: usize) -> String {
             counted(boards, "whiteboard", "whiteboards")
         ),
     }
+}
+
+/// What an export of a folder says about the books it left out.
+pub fn books_left_out_sentence(books: usize) -> String {
+    format!(
+        "{} left out: a book is exported on its own, as the file it is.",
+        if books == 1 {
+            "1 book was".to_string()
+        } else {
+            format!("{books} books were")
+        }
+    )
 }
 
 /// What an export of a folder says about the pages it left out.
@@ -628,12 +645,22 @@ impl Workspace {
         let page = match target {
             ExportTarget::Open => self
                 .open_page_id()
-                .filter(|_| self.open_board_id().is_none()),
+                .filter(|_| self.open_board_id().is_none() && self.open_book_id().is_none()),
             ExportTarget::Document(id) if self.is_page(id, cx) => Some(id),
             _ => None,
         };
         if let Some(page) = page {
             self.show_page_export(page, window, cx);
+            return;
+        }
+        // A book: its file, and its notes.
+        let book = match target {
+            ExportTarget::Open => self.open_book_id(),
+            ExportTarget::Document(id) if self.is_book(id, cx) => Some(id),
+            _ => None,
+        };
+        if let Some(book) = book {
+            self.show_book_export(book, window, cx);
             return;
         }
         // A whiteboard: one row, "PDF file".
@@ -786,6 +813,7 @@ impl Workspace {
             documents: gathered.parts.len(),
             pages_left_out: gathered.pages_left_out,
             boards_left_out: gathered.boards.len(),
+            books_left_out: gathered.books_left_out,
         })
     }
 
@@ -833,6 +861,14 @@ impl Workspace {
                     session_title(&meta.title)
                 ))
             }
+            (ExportScope::Document, Some(meta))
+                if meta.kind == innerword_library::DocumentKind::Book =>
+            {
+                Err(format!(
+                    "\u{201c}{}\u{201d} is a book, and a book is not a text",
+                    session_title(&meta.title)
+                ))
+            }
             (ExportScope::Document, Some(meta)) => {
                 let title = session_title(&meta.title);
                 Ok(Gathered {
@@ -843,6 +879,7 @@ impl Workspace {
                     modified: meta.updated_at,
                     pages_left_out: 0,
                     boards: Vec::new(),
+                    books_left_out: 0,
                 })
             }
             (ExportScope::Folder, meta) => {
@@ -875,6 +912,11 @@ impl Workspace {
                     .filter(|meta| meta.kind == innerword_library::DocumentKind::Board)
                     .map(|meta| meta.id)
                     .collect();
+                // A book is exported on its own, as the file it is.
+                let books_left_out = metas
+                    .iter()
+                    .filter(|meta| meta.kind == innerword_library::DocumentKind::Book)
+                    .count();
                 let metas: Vec<DocumentMeta> = metas
                     .into_iter()
                     .filter(|meta| meta.kind == innerword_library::DocumentKind::Text)
@@ -894,6 +936,7 @@ impl Workspace {
                     modified: metas.iter().map(|m| m.updated_at).max().unwrap_or(0),
                     pages_left_out,
                     boards,
+                    books_left_out,
                 })
             }
         }
@@ -1027,6 +1070,13 @@ impl Workspace {
                                 }
                                 said.push(' ');
                                 said.push_str(&left_out);
+                            }
+                            if prepared.books_left_out > 0 {
+                                if !said.ends_with('.') {
+                                    said.push('.');
+                                }
+                                said.push(' ');
+                                said.push_str(&books_left_out_sentence(prepared.books_left_out));
                             }
                             this.show_toast(Toast::new(said).success(), cx);
                         }

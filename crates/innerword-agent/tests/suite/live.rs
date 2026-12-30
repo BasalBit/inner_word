@@ -1416,6 +1416,7 @@ fn nothing_writes_to_a_library_but_through_the_table() {
         "with_fetcher",
         "pages",
         "boards",
+        "books",
     ];
     fn sources(dir: &Path, out: &mut Vec<(String, String)>) {
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -2297,17 +2298,17 @@ fn versions_of_the_channel_that_do_not_fit_tell_each_other() {
     // A newer app refuses this tool's request, in a form every version reads.
     let app = RawApp::open(&fx, |_| {
         b"{\"version\":7,\"answer\":\"refused\",\"refusal\":{\"why\":\"protocol\",\"app\":7,\
-          \"tool\":5},\"more\":[1,2]}\n"
+          \"tool\":6},\"more\":[1,2]}\n"
             .to_vec()
     });
     let error = change(&fx.library).unwrap_err();
     let message = error.to_string();
     assert_eq!(
         refusal(Err::<(), _>(error)),
-        Refusal::Protocol { app: 7, tool: 5 }
+        Refusal::Protocol { app: 7, tool: 6 }
     );
     assert!(
-        message.contains("the app speaks version 7 of their channel, this tool version 5"),
+        message.contains("the app speaks version 7 of their channel, this tool version 6"),
         "{message}"
     );
     assert!(message.contains("nothing was changed"), "{message}");
@@ -2336,13 +2337,13 @@ fn versions_of_the_channel_that_do_not_fit_tell_each_other() {
         BufReader::new(stream).read_line(&mut answer).unwrap();
         serde_json::from_str(&answer).unwrap_or_else(|_| panic!("{answer:?}"))
     };
-    let answer = ask(r#"{"version":6,"op":"teleport","request":{"document":3,"to":"Mars"}}"#);
+    let answer = ask(r#"{"version":7,"op":"teleport","request":{"document":3,"to":"Mars"}}"#);
     assert_eq!(
         answer,
         serde_json::json!({
-            "version": 5,
+            "version": 6,
             "answer": "refused",
-            "refusal": {"why": "protocol", "app": 5, "tool": 6},
+            "refusal": {"why": "protocol", "app": 6, "tool": 7},
         })
     );
     // And a tool from before images (0.6.0 spoke version 1): its requests bring no
@@ -2358,9 +2359,9 @@ fn versions_of_the_channel_that_do_not_fit_tell_each_other() {
         assert_eq!(
             ask(&line),
             serde_json::json!({
-                "version": 5,
+                "version": 6,
                 "answer": "refused",
-                "refusal": {"why": "protocol", "app": 5, "tool": 1},
+                "refusal": {"why": "protocol", "app": 6, "tool": 1},
             }),
             "{line}"
         );
@@ -2378,9 +2379,9 @@ fn versions_of_the_channel_that_do_not_fit_tell_each_other() {
         assert_eq!(
             ask(&line),
             serde_json::json!({
-                "version": 5,
+                "version": 6,
                 "answer": "refused",
-                "refusal": {"why": "protocol", "app": 5, "tool": 2},
+                "refusal": {"why": "protocol", "app": 6, "tool": 2},
             }),
             "{line}"
         );
@@ -2398,9 +2399,9 @@ fn versions_of_the_channel_that_do_not_fit_tell_each_other() {
         assert_eq!(
             ask(&line),
             serde_json::json!({
-                "version": 5,
+                "version": 6,
                 "answer": "refused",
-                "refusal": {"why": "protocol", "app": 5, "tool": 3},
+                "refusal": {"why": "protocol", "app": 6, "tool": 3},
             }),
             "{line}"
         );
@@ -2418,17 +2419,31 @@ fn versions_of_the_channel_that_do_not_fit_tell_each_other() {
         assert_eq!(
             ask(&line),
             serde_json::json!({
-                "version": 5,
+                "version": 6,
                 "answer": "refused",
-                "refusal": {"why": "protocol", "app": 5, "tool": 4},
+                "refusal": {"why": "protocol", "app": 6, "tool": 4},
             }),
             "{line}"
         );
     }
+    // And a tool from before books (0.13 spoke version 5): the answer about a book would
+    // be one it cannot read, after the change was made.
+    let line = format!(
+        r#"{{"version":5,"wait_ms":10000,"op":"trash_document","request":{{"document":"doc:{}"}}}}"#,
+        chapter.id
+    );
+    assert_eq!(
+        ask(&line),
+        serde_json::json!({
+            "version": 6,
+            "answer": "refused",
+            "refusal": {"why": "protocol", "app": 6, "tool": 5},
+        })
+    );
     assert_eq!(fx.markdown(chapter.id), "# Chapter 1\n\nText.\n");
     app.names();
     // What is no request is answered as a failure.
-    for line in ["nonsense", "{}", r#"{"version":5,"op":"sing"}"#] {
+    for line in ["nonsense", "{}", r#"{"version":6,"op":"sing"}"#] {
         let answer = ask(line);
         assert_eq!(answer["answer"], "failed", "{line}");
         assert_eq!(answer["error"]["code"], "invalid", "{line}");
@@ -2436,24 +2451,24 @@ fn versions_of_the_channel_that_do_not_fit_tell_each_other() {
     assert_eq!(app.names(), [] as [&str; 0], "none of it reached the app");
     // A request as the documentation writes it is served.
     let answer = ask(&format!(
-        r#"{{"version":5,"wait_ms":10000,"op":"edit","request":{{"document":"doc:{}","old_text":"Text","new_text":"Words","author":"Claude"}}}}"#,
+        r#"{{"version":6,"wait_ms":10000,"op":"edit","request":{{"document":"doc:{}","old_text":"Text","new_text":"Words","author":"Claude"}}}}"#,
         chapter.id
     ));
-    assert_eq!(answer["version"], 5);
+    assert_eq!(answer["version"], 6);
     assert_eq!(answer["answer"], "done");
     assert_eq!(answer["result"]["replacements"], 1);
     assert_eq!(answer["result"]["changed"], true);
     assert_eq!(app.changes(), ["edit"]);
-    let answer = ask(r#"{"version":5,"wait_ms":1000,"op":"flush"}"#);
+    let answer = ask(r#"{"version":6,"wait_ms":1000,"op":"flush"}"#);
     assert_eq!(
         answer["result"],
         serde_json::json!({"takes_changes": true, "app_version": env!("CARGO_PKG_VERSION")})
     );
-    let answer = ask(r#"{"version":5,"wait_ms":1000,"op":"hello"}"#);
+    let answer = ask(r#"{"version":6,"wait_ms":1000,"op":"hello"}"#);
     assert_eq!(answer["result"]["takes_changes"], true);
     // A failure travels with its kind and comes out as the error it was.
     let answer = ask(&format!(
-        r#"{{"version":5,"wait_ms":10000,"op":"edit","request":{{"document":{},"old_text":"gone","new_text":"x"}}}}"#,
+        r#"{{"version":6,"wait_ms":10000,"op":"edit","request":{{"document":{},"old_text":"gone","new_text":"x"}}}}"#,
         chapter.id
     ));
     assert_eq!(answer["answer"], "failed");
@@ -2472,11 +2487,11 @@ fn an_app_from_before_images_refuses_a_request_that_brings_one_whole() {
     let chapter = fx.create(None, "# Chapter 1\n\nText.\n");
     let file = fx.picture("harbour.png", (64, 40), [30, 90, 160]);
     let before = fx.dump();
-    // What the listener of 0.6.0 writes for a request of version 5 (its `parse_request`
+    // What the listener of 0.6.0 writes for a request of this version (its `parse_request`
     // compares the number first and reads nothing else of the line).
     let app = RawApp::open(&fx, |_| {
         b"{\"version\":1,\"answer\":\"refused\",\"refusal\":{\"why\":\"protocol\",\"app\":1,\
-          \"tool\":5}}\n"
+          \"tool\":6}}\n"
             .to_vec()
     });
     let added = fx.library.add_image(&AddImageRequest {
@@ -2497,7 +2512,7 @@ fn an_app_from_before_images_refuses_a_request_that_brings_one_whole() {
         assert_eq!(error.exit_code(), 5);
         let message = error.to_string();
         assert!(
-            message.contains("the app speaks version 1 of their channel, this tool version 5"),
+            message.contains("the app speaks version 1 of their channel, this tool version 6"),
             "{message}"
         );
         assert!(message.contains("nothing was changed"), "{message}");
@@ -2506,7 +2521,7 @@ fn an_app_from_before_images_refuses_a_request_that_brings_one_whole() {
         assert_eq!(report.nothing_changed, Some(true));
         assert_eq!(
             refusal(Err::<(), _>(error)),
-            Refusal::Protocol { app: 1, tool: 5 }
+            Refusal::Protocol { app: 1, tool: 6 }
         );
     }
     // Both requests said which version they are, and brought the bytes of the file.
@@ -2519,7 +2534,7 @@ fn an_app_from_before_images_refuses_a_request_that_brings_one_whole() {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&file).unwrap());
     for line in &lines {
-        assert_eq!(line["version"], 5);
+        assert_eq!(line["version"], 6);
         assert_eq!(line["request"]["images"][0]["data"], bytes.as_str());
     }
     assert_eq!(lines[0]["op"], "add_image");
@@ -2535,7 +2550,7 @@ fn an_app_from_before_images_refuses_a_request_that_brings_one_whole() {
 /// directions, so no table ever reaches an app that would keep it as text and answer
 /// "done".
 #[test]
-fn a_version_4_app_and_a_version_5_tool_refuse_each_other() {
+fn a_version_4_app_and_the_tool_of_today_refuse_each_other() {
     let fx = closed_fixture();
     let chapter = fx.create(None, "# Chapter 1\n\nText.\n");
     let before = fx.dump();
@@ -2543,7 +2558,7 @@ fn a_version_4_app_and_a_version_5_tool_refuse_each_other() {
     // line of another version.
     let app = RawApp::open(&fx, |_| {
         b"{\"version\":4,\"answer\":\"refused\",\"refusal\":{\"why\":\"protocol\",\"app\":4,\
-          \"tool\":5}}\n"
+          \"tool\":6}}\n"
             .to_vec()
     });
     let error = fx
@@ -2558,14 +2573,14 @@ fn a_version_4_app_and_a_version_5_tool_refuse_each_other() {
     assert_eq!(error.exit_code(), 5);
     let message = error.to_string();
     assert!(
-        message.contains("the app speaks version 4 of their channel, this tool version 5"),
+        message.contains("the app speaks version 4 of their channel, this tool version 6"),
         "{message}"
     );
     assert!(message.contains("nothing was changed"), "{message}");
     assert_eq!(error.report().nothing_changed, Some(true));
     assert_eq!(
         refusal(Err::<(), _>(error)),
-        Refusal::Protocol { app: 4, tool: 5 }
+        Refusal::Protocol { app: 4, tool: 6 }
     );
     let lines: Vec<serde_json::Value> = app
         .requests
@@ -2573,7 +2588,7 @@ fn a_version_4_app_and_a_version_5_tool_refuse_each_other() {
         .map(|line| serde_json::from_str(&line).unwrap())
         .collect();
     assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0]["version"], 5);
+    assert_eq!(lines[0]["version"], 6);
     assert_eq!(lines[0]["op"], "insert");
     assert_eq!(
         lines[0]["request"]["markdown"],
@@ -2598,9 +2613,9 @@ fn a_version_4_app_and_a_version_5_tool_refuse_each_other() {
     assert_eq!(
         answer,
         serde_json::json!({
-            "version": 5,
+            "version": 6,
             "answer": "refused",
-            "refusal": {"why": "protocol", "app": 5, "tool": 4},
+            "refusal": {"why": "protocol", "app": 6, "tool": 4},
         })
     );
     assert_eq!(app.names(), [] as [&str; 0], "none of it reached the app");
@@ -2625,7 +2640,7 @@ fn an_app_from_before_pages_refuses_a_page_whole() {
     let before = fx.dump();
     let app = RawApp::open(&fx, |_| {
         b"{\"version\":2,\"answer\":\"refused\",\"refusal\":{\"why\":\"protocol\",\"app\":2,\
-          \"tool\":5}}\n"
+          \"tool\":6}}\n"
             .to_vec()
     });
     let error = fx
@@ -2639,14 +2654,14 @@ fn an_app_from_before_pages_refuses_a_page_whole() {
     assert_eq!(error.exit_code(), 5);
     let message = error.to_string();
     assert!(
-        message.contains("the app speaks version 2 of their channel, this tool version 5"),
+        message.contains("the app speaks version 2 of their channel, this tool version 6"),
         "{message}"
     );
     assert!(message.contains("nothing was changed"), "{message}");
     assert_eq!(error.report().nothing_changed, Some(true));
     assert_eq!(
         refusal(Err::<(), _>(error)),
-        Refusal::Protocol { app: 2, tool: 5 }
+        Refusal::Protocol { app: 2, tool: 6 }
     );
     let lines: Vec<serde_json::Value> = app
         .requests
@@ -2654,7 +2669,7 @@ fn an_app_from_before_pages_refuses_a_page_whole() {
         .map(|line| serde_json::from_str(&line).unwrap())
         .collect();
     assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0]["version"], 5);
+    assert_eq!(lines[0]["version"], 6);
     assert_eq!(lines[0]["op"], "add_page");
     let page = &lines[0]["request"]["prepared"];
     assert_eq!(page["state"], "page");

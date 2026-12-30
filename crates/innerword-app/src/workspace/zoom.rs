@@ -136,6 +136,9 @@ impl Workspace {
         if let Some(status) = self.board_status() {
             return percent_label((status.zoom.max(0.0) * 100.0) as f32);
         }
+        if let Some(percent) = self.book_zoom() {
+            return percent_label(percent as f32);
+        }
         if let Some(percent) = self.page_zoom() {
             return percent_label(f32::from(percent));
         }
@@ -200,6 +203,9 @@ impl Workspace {
     ) -> Stateful<gpui::Div> {
         if self.open_board_id().is_some() {
             return self.board_zoom_actions(root, cx);
+        }
+        if self.open_book_id().is_some() {
+            return self.book_zoom_actions(root, cx);
         }
         if self.page.is_some() {
             return self.page_zoom_actions(root, cx);
@@ -271,6 +277,39 @@ impl Workspace {
                 action.as_ref(),
                 cx.listener(move |this, _: &dyn gpui::Action, _, _| {
                     this.zoom_board(Canvas::To(f64::from(percent) / 100.0))
+                }),
+            );
+        }
+        root
+    }
+
+    /// The zoom commands on an open book: the size of its pages, or of its
+    /// text where it flows; life size and Automatic say what a book is.
+    fn book_zoom_actions(
+        &self,
+        root: Stateful<gpui::Div>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        use innerword_book_web::calls::ZoomTo;
+        let mut root = root
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_book(ZoomTo::In, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_book(ZoomTo::Out, cx)))
+            .on_action(
+                cx.listener(|this, _: &ActualSize, _, cx| this.zoom_book(ZoomTo::Actual, cx)),
+            )
+            .on_action(cx.listener(|this, _: &FitWidth, _, cx| this.zoom_book(ZoomTo::Width, cx)))
+            .on_action(cx.listener(|this, _: &FitPage, _, cx| this.zoom_book(ZoomTo::Page, cx)));
+        for percent in MENU_STEPS {
+            let Some(action) = zoom::step_action(percent) else {
+                continue;
+            };
+            if percent == 100 {
+                continue;
+            }
+            root = root.on_boxed_action(
+                action.as_ref(),
+                cx.listener(move |this, _: &dyn gpui::Action, _, cx| {
+                    this.zoom_book(ZoomTo::Percent(percent), cx)
                 }),
             );
         }
@@ -437,6 +476,10 @@ impl Workspace {
         if self.open_board_id().is_some() && !self.board_ready() {
             return None;
         }
+        // Nor has a book, until its page is there.
+        if self.open_book_id().is_some() && !self.book_ready() {
+            return None;
+        }
         let label = self.zoom_label(cx);
         let hint = KeyHint::for_action(&ZoomIn, cx);
         let item = self
@@ -480,6 +523,36 @@ impl Workspace {
                     items.push(
                         ContextMenuItem::action_boxed(percent_label(f32::from(percent)), action)
                             .checked(current == i64::from(percent)),
+                    );
+                }
+            }
+            return items;
+        }
+        // A book: in, out, actual size, the two fits where its pages stand
+        // still, and the steps.
+        if let Some(current) = self.book_zoom() {
+            let mut items = vec![
+                ContextMenuItem::action("Zoom In", ZoomIn),
+                ContextMenuItem::action("Zoom Out", ZoomOut),
+                ContextMenuItem::separator(),
+                ContextMenuItem::action("Actual Size", ActualSize).checked(current == 100),
+            ];
+            if self
+                .book()
+                .is_some_and(super::book::BookState::stands_still)
+            {
+                items.push(ContextMenuItem::action("Fit Width", FitWidth));
+                items.push(ContextMenuItem::action("Fit Page", FitPage));
+            }
+            items.push(ContextMenuItem::separator());
+            for percent in MENU_STEPS {
+                if percent == 100 {
+                    continue;
+                }
+                if let Some(action) = zoom::step_action(percent) {
+                    items.push(
+                        ContextMenuItem::action_boxed(percent_label(f32::from(percent)), action)
+                            .checked(current == u32::from(percent)),
                     );
                 }
             }
@@ -674,6 +747,26 @@ impl Workspace {
                     self.zoom_board(Canvas::To(percent / 100.0));
                 }
             }
+            return Ok(());
+        }
+        if self.open_book_id().is_some() {
+            use innerword_book_web::calls::ZoomTo;
+            let to =
+                match what {
+                    "in" => ZoomTo::In,
+                    "out" => ZoomTo::Out,
+                    "actual" => ZoomTo::Actual,
+                    "fit" | "width" | "fit-width" => ZoomTo::Width,
+                    "page" | "fit-page" => ZoomTo::Page,
+                    "life" | "auto" | "automatic" => {
+                        self.say_about_page(super::NO_PAPER_ON_A_BOOK, cx);
+                        return Ok(());
+                    }
+                    other => ZoomTo::Percent(other.trim_end_matches('%').trim().parse().map_err(
+                        |_| anyhow::anyhow!("on a book: in, out, actual, fit, page or a percent"),
+                    )?),
+                };
+            self.zoom_book(to, cx);
             return Ok(());
         }
         // A page has its own zoom: in, out, actual size and a percentage;

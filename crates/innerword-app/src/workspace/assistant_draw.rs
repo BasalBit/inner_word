@@ -745,7 +745,7 @@ impl Workspace {
             .or_else(|| {
                 self.page
                     .as_ref()
-                    .filter(|page| !page.is_board())
+                    .filter(|page| !page.is_board() && !page.is_book())
                     .map(|page| (page.id, page.title.clone()))
             })
         else {

@@ -136,7 +136,9 @@ fn meaning(kind: ErrorKind) -> &'static str {
         ErrorKind::FileExists => "the file exists",
         ErrorKind::Unreadable => "the document cannot be read",
         ErrorKind::PageIncomplete => "the page could not be kept whole",
-        ErrorKind::WrongKind => "a page or a whiteboard where a document is needed, or the reverse",
+        ErrorKind::WrongKind => {
+            "a page, a whiteboard or a book where a document is needed, or the reverse"
+        }
     }
 }
 
@@ -171,6 +173,7 @@ fn left_column(spec: &Spec) -> String {
         "image list" => "images",
         "page list" => "pages",
         "board list" => "boards",
+        "book list" => "books",
         "comment list" => "comments",
         "history list" => "history",
         "agents list" => "agents",
@@ -408,9 +411,10 @@ mod tests {
             );
         }
         // (70 before the two commands about images, 72 before the two about pages and
-        // their two exit codes, 75 before the five about whiteboards.)
+        // their two exit codes, 75 before the five about whiteboards, 81
+        // before the one about books.)
         assert!(
-            overview.lines().count() <= 81,
+            overview.lines().count() <= 82,
             "the overview has {} lines",
             overview.lines().count()
         );
@@ -426,13 +430,13 @@ mod tests {
         assert!(overview.contains("While Inner Word is open, a change is carried out by the app"));
         assert!(overview.contains("13 the document cannot be read,"));
         assert!(overview.contains("14 the page could not be kept whole,"));
-        assert!(
-            overview
-                .contains("15 a page or a whiteboard where a document is needed, or the reverse.")
-        );
+        assert!(overview.contains(
+            "15 a page, a whiteboard or a book where a document is needed, or the reverse."
+        ));
         assert!(overview.contains("pages [<folder>]"), "{overview}");
         assert!(overview.contains("boards [<folder>]"), "{overview}");
         assert!(overview.contains("board add <board>"), "{overview}");
+        assert!(overview.contains("books [<folder>]"), "{overview}");
         assert!(overview.is_ascii(), "the overview is plain ASCII");
     }
 

@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, params};
 
@@ -122,6 +122,57 @@ impl Table {
             Table::Files => has_files(conn),
         }
     }
+}
+
+/// How many bytes of rows one transaction of the collector writes at most (always at least
+/// one row).
+///
+/// A row is written again whole when its stamp changes, because the stamp stands before the
+/// bytes and is as long as nothing or as a number: the pieces of a book of 1 GB stamped in
+/// one transaction are 1 GB of journal, and everybody who stores a picture meanwhile waits
+/// until it is written.
+const BATCH_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Hands `rows` to `write` in batches of at most [`BATCH_BYTES`], each in an immediate
+/// transaction of its own on `conn`. `bytes` says how many bytes a row has. After a batch
+/// others get as long as it took.
+pub(crate) fn in_batches<R>(
+    conn: &Connection,
+    rows: &[R],
+    bytes: impl Fn(&R) -> u64,
+    mut write: impl FnMut(&Connection, &R) -> Result<()>,
+) -> Result<()> {
+    let mut rest = rows;
+    while !rest.is_empty() {
+        let mut sum = 0u64;
+        let count = rest
+            .iter()
+            .take_while(|row| {
+                let first = sum == 0;
+                sum = sum.saturating_add(bytes(row).max(1));
+                first || sum <= BATCH_BYTES
+            })
+            .count();
+        let (batch, after) = rest.split_at(count);
+        let begun = Instant::now();
+        let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        for row in batch {
+            write(&tx, row)?;
+        }
+        tx.commit()?;
+        rest = after;
+        if !rest.is_empty() {
+            let_others_write(begun);
+        }
+    }
+    Ok(())
+}
+
+/// Between two transactions of a long run: waits as long as the one that began at `begun`
+/// took. SQLite asks for a lock only now and then while it waits, and would find it taken
+/// again and again.
+pub(crate) fn let_others_write(begun: Instant) {
+    std::thread::sleep(begun.elapsed().min(Duration::from_millis(250)));
 }
 
 /// Whether the images database `conn` has open has the table `files` (version 2). Asked

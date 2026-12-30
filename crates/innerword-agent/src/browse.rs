@@ -189,6 +189,7 @@ impl Library {
         match meta.kind {
             innerword_store::DocumentKind::Text => {}
             innerword_store::DocumentKind::Page => return crate::pages::info(store, &index, &meta),
+            innerword_store::DocumentKind::Book => return crate::books::info(store, &index, &meta),
             innerword_store::DocumentKind::Board => {
                 return crate::boards::info(store, &index, &meta);
             }
@@ -213,6 +214,7 @@ impl Library {
             settings: content::settings_info(document.settings()),
             page: None,
             board: None,
+            book: None,
         })
     }
 

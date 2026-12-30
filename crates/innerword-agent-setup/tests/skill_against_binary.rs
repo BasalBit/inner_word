@@ -243,7 +243,10 @@ fn the_exit_codes_of_the_skill_are_the_ones_of_the_tool() {
         (12, "exists"),
         (13, "cannot be read"),
         (14, "kept whole"),
-        (15, "a page or a whiteboard where a document is needed"),
+        (
+            15,
+            "a page, a whiteboard or a book where a document is needed",
+        ),
     ] {
         let tool = &of_the_tool[code as usize].1;
         let skill = of_the_skill[code as usize].1;
@@ -563,6 +566,106 @@ fn the_examples_of_whiteboards_run_against_the_built_tool() {
     assert!(all.contains("removed from board:12"), "{all}");
     assert!(all.contains("rectangle  api"), "the listing: {all}");
     assert!(home.join("Desktop/architecture.pdf").is_file());
+}
+
+/// The examples of books run against the built tool. The book they name is an EPUB made
+/// here with the system's `zip` and added as the app adds one, because the tool adds none.
+#[test]
+fn the_examples_of_books_run_against_the_built_tool() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let root = root.path().canonicalize().unwrap();
+    let (home, library, epub, tmp) = (
+        root.join("home"),
+        root.join("library"),
+        root.join("epub"),
+        root.join("tmp"),
+    );
+    for dir in [
+        &home.join("Desktop"),
+        &library,
+        &epub.join("META-INF"),
+        &tmp,
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(epub.join("mimetype"), "application/epub+zip").unwrap();
+    std::fs::write(
+        epub.join("META-INF/container.xml"),
+        r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        epub.join("book.opf"),
+        "<package><metadata><title>Alice</title><creator>Lewis Carroll</creator></metadata></package>",
+    )
+    .unwrap();
+    let zipped = Command::new("/usr/bin/zip")
+        .args(["-q", "-0", "-X", "../alice.epub", "mimetype"])
+        .args(["META-INF/container.xml", "book.opf"])
+        .current_dir(&epub)
+        .status()
+        .expect("run zip");
+    assert!(zipped.success());
+    let bytes = std::fs::read(root.join("alice.epub")).unwrap();
+    // The examples name book:12: eleven documents come first.
+    for n in 1..=11 {
+        let made = Command::new(writer())
+            .args(["create", &format!("Note {n}"), "--content", "Note."])
+            .env_clear()
+            .env("HOME", &home)
+            .env("TMPDIR", &tmp)
+            .env("INNER_WORD_DATA_DIR", &library)
+            .output()
+            .expect("run the tool");
+        assert!(made.status.success());
+    }
+    {
+        let mut store = innerword_store::Store::open(library.join("library.db")).unwrap();
+        let sniffed = innerword_book::sniff(&mut std::io::Cursor::new(&bytes)).unwrap();
+        let pieces =
+            innerword_book::Pieces::read(&bytes[..], |piece| store.put_file(piece.bytes).map(drop))
+                .unwrap();
+        let manifest = innerword_book::Manifest::new("alice.epub", sniffed, pieces);
+        let book = store
+            .create_book(None, &manifest.title, &manifest.to_json())
+            .unwrap();
+        assert_eq!(book.id.0, 12);
+    }
+    let tool = format!("'{}'", writer().display());
+    let examples: Vec<&str> = example_lines()
+        .into_iter()
+        .filter(|line| line.contains("book:12") || line.starts_with("innerword book"))
+        .collect();
+    assert_eq!(examples.len(), 4, "{examples:?}");
+    let mut all = String::new();
+    for line in examples {
+        let output = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(line.replacen("innerword", &tool, 1))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .env("TMPDIR", &tmp)
+            .env("INNER_WORD_DATA_DIR", &library)
+            .current_dir(&root)
+            .output()
+            .expect("run the shell");
+        assert!(
+            output.status.success(),
+            "{line}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        all.push_str(&String::from_utf8(output.stdout).expect("output is text"));
+    }
+    assert!(
+        all.contains("book:12  Alice  Lewis Carroll  EPUB  not opened yet  no notes\n"),
+        "{all}"
+    );
+    assert_eq!(
+        std::fs::read(home.join("Desktop/alice.epub")).unwrap(),
+        bytes
+    );
+    assert!(home.join("Desktop/alice-notes.md").is_file());
 }
 
 #[test]

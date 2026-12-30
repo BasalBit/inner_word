@@ -13,6 +13,7 @@
 //! | The character-limit indicator | click or right-click | the network to count against, off |
 //! | The zoom ("125 %") | click or right-click | zoom in and out, actual size, fit width, fit page, life size, the steps (`zoom.rs`) |
 //! | "Table, row 2 of 5" (only while the caret is in a table) | click or right-click | the commands of Format > Table, Header Row and the column's alignment checked (`tables.rs`) |
+//! | "Page 132 of 400 · 33 %" (an open book) | click or right-click | back, go to page, furthest read, mark as finished (`book.rs`) |
 //! | The Vim mode chip | click or right-click (the Vim crate's own menu) | plus "Settings…" from here |
 //! | The text | right-click or `ctrl-enter` (the editor tools' menu) | plus "Add Comment" and "Go to Comment" from here, and "Ask the Assistant" while the assistant is shown |
 //! | A word marked as misspelled | the same menu | led by the suggestions, "Learn Spelling" and "Ignore Spelling" (the spell checker's rows, put first from here) |
@@ -63,11 +64,13 @@ pub enum MenuKind {
     /// The caret's table: on the item "Table" of the status bar, while the
     /// caret is in a table.
     Table,
+    /// Where the reader of the open book is: on its place in the status bar.
+    Book,
 }
 
 impl MenuKind {
     /// Every menu of the workspace.
-    pub const ALL: [MenuKind; 7] = [
+    pub const ALL: [MenuKind; 8] = [
         MenuKind::Title,
         MenuKind::Save,
         MenuKind::Statistics,
@@ -75,6 +78,7 @@ impl MenuKind {
         MenuKind::Limit,
         MenuKind::Zoom,
         MenuKind::Table,
+        MenuKind::Book,
     ];
 
     /// The name of the menu in scripted runs (`menu:title`).
@@ -87,6 +91,7 @@ impl MenuKind {
             MenuKind::Limit => "limit",
             MenuKind::Zoom => "zoom",
             MenuKind::Table => "table",
+            MenuKind::Book => "book",
         }
     }
 
@@ -106,6 +111,7 @@ impl MenuKind {
             MenuKind::Limit => "status-limit",
             MenuKind::Zoom => "status-zoom",
             MenuKind::Table => "status-table",
+            MenuKind::Book => "status-book",
         }
     }
 
@@ -121,7 +127,7 @@ impl MenuKind {
 /// menu opened from the keyboard, from a script or by a plain click drops
 /// down from (or rises above) its control.
 #[derive(Clone, Default)]
-pub struct Anchors(Rc<[Cell<Option<Bounds<Pixels>>>; 7]>);
+pub struct Anchors(Rc<[Cell<Option<Bounds<Pixels>>>; 8]>);
 
 impl Anchors {
     /// Where the control of `kind` was drawn, if it was.
@@ -151,12 +157,70 @@ impl Anchors {
     }
 }
 
+/// "Import Book…" of a menu of the library, into `folder`.
+fn import_book_item(
+    workspace: &gpui::WeakEntity<Workspace>,
+    folder: Option<innerword_library::FolderId>,
+) -> ContextMenuItem {
+    let workspace = workspace.clone();
+    ContextMenuItem::new("Import Book…", move |window, cx| {
+        workspace
+            .update(cx, |this, cx| {
+                this.choose_books_to_import(folder, window, cx)
+            })
+            .ok();
+    })
+}
+
+/// What the app adds to the menu of book `id`'s row in the library.
+fn book_row_items(
+    workspace: &gpui::WeakEntity<Workspace>,
+    id: DocumentId,
+    cx: &gpui::App,
+) -> Vec<ContextMenuItem> {
+    let finished = workspace.upgrade().is_some_and(|this| {
+        let library = this.read(cx).library.read(cx);
+        library
+            .book_progress(id)
+            .is_some_and(|progress| progress.finished)
+    });
+    let item =
+        |label: &'static str,
+         act: fn(&mut Workspace, DocumentId, &mut Window, &mut Context<Workspace>)| {
+            let workspace = workspace.clone();
+            ContextMenuItem::new(label, move |window, cx| {
+                workspace
+                    .update(cx, |this, cx| act(this, id, window, cx))
+                    .ok();
+            })
+        };
+    vec![
+        item(
+            if finished {
+                "Mark as Not Finished"
+            } else {
+                "Mark as Finished"
+            },
+            |this, id, _, cx| this.toggle_book_finished(id, cx),
+        ),
+        item("Export Notes…", |this, id, window, cx| {
+            this.export_book_notes(id, window, cx)
+        }),
+        item("Export Book File…", |this, id, window, cx| {
+            this.export_book_file(id, window, cx)
+        }),
+    ]
+}
+
 impl Workspace {
     /// The items of the workspace menu `kind` as things are now. Empty
     /// when the menu has nothing to act on (no document is open).
     pub fn menu_items(&self, kind: MenuKind, cx: &mut Context<Self>) -> Vec<ContextMenuItem> {
         if self.open_board_id().is_some() {
             return self.board_menu_items(kind, cx);
+        }
+        if self.open_book_id().is_some() {
+            return self.book_menu_items_of(kind, cx);
         }
         if self.page.is_some() {
             return self.page_menu_items(kind, cx);
@@ -236,6 +300,7 @@ impl Workspace {
             }
             MenuKind::Zoom => self.zoom_menu_items(cx),
             MenuKind::Table => self.table_menu_items(cx),
+            MenuKind::Book => Vec::new(),
             MenuKind::Limit => {
                 let mut items = vec![ContextMenuItem::section("Count the text against")];
                 items.extend(self.limit_items(cx));
@@ -317,7 +382,33 @@ impl Workspace {
                     .checked(on),
                 ]
             }
-            MenuKind::Save | MenuKind::Page | MenuKind::Limit | MenuKind::Table => Vec::new(),
+            MenuKind::Save
+            | MenuKind::Page
+            | MenuKind::Limit
+            | MenuKind::Table
+            | MenuKind::Book => Vec::new(),
+        }
+    }
+
+    /// The menus of the title and the status bar items while a book is open:
+    /// the title's has everything there is to do with a book, the place's
+    /// going about in it, the zoom's the reader's.
+    fn book_menu_items_of(&self, kind: MenuKind, cx: &mut Context<Self>) -> Vec<ContextMenuItem> {
+        match kind {
+            MenuKind::Title => {
+                let mut items = vec![ContextMenuItem::action("Rename…", RenameDocument)];
+                items.extend(self.book_menu_items());
+                items.push(ContextMenuItem::separator());
+                items.push(ContextMenuItem::action(
+                    "Reveal in Library",
+                    RevealInLibrary,
+                ));
+                items
+            }
+            MenuKind::Book => self.book_place_items(),
+            MenuKind::Save => vec![ContextMenuItem::action("Save Now", SaveNow)],
+            MenuKind::Zoom => self.zoom_menu_items(cx),
+            MenuKind::Statistics | MenuKind::Page | MenuKind::Limit | MenuKind::Table => Vec::new(),
         }
     }
 
@@ -377,7 +468,7 @@ impl Workspace {
                 ));
                 items
             }
-            MenuKind::Page | MenuKind::Limit | MenuKind::Table => Vec::new(),
+            MenuKind::Page | MenuKind::Limit | MenuKind::Table | MenuKind::Book => Vec::new(),
         }
     }
 
@@ -519,11 +610,18 @@ impl Workspace {
 
         // A row of the library: export and version history; on the row of a
         // page with an address, the address; on the library and a folder,
-        // "Import Page…" (with a page engine), which adds pages there.
+        // "Import Page…" (with a page engine) and "Import Book…", which add
+        // them there. A book has no versions: its row has what it has.
         let weak = cx.weak_entity();
         self.panel.update(cx, |panel, _| {
             panel.set_menu_extension(move |target, _, cx| match target {
                 LibraryMenuTarget::Document(id) => {
+                    let book = weak
+                        .upgrade()
+                        .is_some_and(|this| this.read(cx).is_book(id, cx));
+                    if book {
+                        return book_row_items(&weak, id, cx);
+                    }
                     let (export, history) = (weak.clone(), weak.clone());
                     let source = weak.upgrade().and_then(|this| {
                         this.read(cx)
@@ -591,15 +689,23 @@ impl Workspace {
                                 .ok();
                         }));
                     }
+                    items.push(import_book_item(&weak, Some(id)));
                     items
                 }
-                LibraryMenuTarget::Library if crate::pages::engine(cx).is_some() => {
-                    let import = weak.clone();
-                    vec![ContextMenuItem::new("Import Page…", move |window, cx| {
-                        import
-                            .update(cx, |this, cx| this.choose_pages_to_import(None, window, cx))
-                            .ok();
-                    })]
+                LibraryMenuTarget::Library => {
+                    let mut items = Vec::new();
+                    if crate::pages::engine(cx).is_some() {
+                        let import = weak.clone();
+                        items.push(ContextMenuItem::new("Import Page…", move |window, cx| {
+                            import
+                                .update(cx, |this, cx| {
+                                    this.choose_pages_to_import(None, window, cx)
+                                })
+                                .ok();
+                        }));
+                    }
+                    items.push(import_book_item(&weak, None));
+                    items
                 }
                 _ => Vec::new(),
             });

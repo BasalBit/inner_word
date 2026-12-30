@@ -8,6 +8,7 @@ use std::path::PathBuf;
 pub use innerword_board::{
     AddedElement, BoardSummary, Bounds, ElementChange, ListedElement, ListedStyle, Skeleton,
 };
+pub use innerword_book::BookKind;
 pub use innerword_store::{DocumentId, DocumentKind, FolderId, SnapshotId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -39,7 +40,7 @@ use crate::error::{Occurrence, Refusal};
 /// | Written | Means |
 /// |---|---|
 /// | `12`, `#12`, `id:12` | the id 12 (of a document or a folder, whichever the request asks for) |
-/// | `doc:12`, `document:12`, `page:12`, `board:12`, `whiteboard:12` | the document 12 (a page and a whiteboard are documents of the library) |
+/// | `doc:12`, `document:12`, `page:12`, `board:12`, `whiteboard:12`, `book:12` | the document 12 (a page, a whiteboard and a book are documents of the library) |
 /// | `folder:3` | the folder 3 |
 /// | anything else | a path |
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -92,6 +93,7 @@ impl Target {
         if let Some(id) = prefixed("doc:")
             .or_else(|| prefixed("document:"))
             .or_else(|| prefixed("page:"))
+            .or_else(|| prefixed("book:"))
             .or_else(|| prefixed("board:"))
             .or_else(|| prefixed("whiteboard:"))
         {
@@ -417,14 +419,17 @@ pub enum ExportFormat {
     /// [`ExportRequest::original`], the files it was added from). Only for a page.
     #[serde(alias = "folder", alias = "htm")]
     Html,
-    /// A page as WebKit prints it, `.pdf`, on the default paper. Only for a page.
+    /// A page as WebKit prints it, `.pdf`, on the default paper; a whiteboard, one page the
+    /// size of the drawing. A book that is a PDF is written as the file it is.
     Pdf,
+    /// The file a book came as, byte for byte. Only for a book.
+    File,
 }
 
 impl ExportFormat {
     /// Reads a name or a file extension: `markdown` or `md`, `docx` or `word`, `text`,
-    /// `txt`, `plain` or `plain_text`, `html`, `htm` or `folder`, `pdf` (case does not
-    /// matter, a leading dot is ignored).
+    /// `txt`, `plain` or `plain_text`, `html`, `htm` or `folder`, `pdf`, `file` (case does
+    /// not matter, a leading dot is ignored).
     pub fn parse(name: &str) -> Option<ExportFormat> {
         match name
             .trim()
@@ -437,11 +442,13 @@ impl ExportFormat {
             "text" | "txt" | "plain" | "plain_text" | "plaintext" => Some(ExportFormat::PlainText),
             "html" | "htm" | "folder" => Some(ExportFormat::Html),
             "pdf" => Some(ExportFormat::Pdf),
+            "file" => Some(ExportFormat::File),
             _ => None,
         }
     }
 
-    /// The name JSON carries: `"markdown"`, `"docx"`, `"plain_text"`, `"html"`, `"pdf"`.
+    /// The name JSON carries: `"markdown"`, `"docx"`, `"plain_text"`, `"html"`, `"pdf"`,
+    /// `"file"`.
     pub fn name(self) -> &'static str {
         match self {
             ExportFormat::Markdown => "markdown",
@@ -449,24 +456,29 @@ impl ExportFormat {
             ExportFormat::PlainText => "plain_text",
             ExportFormat::Html => "html",
             ExportFormat::Pdf => "pdf",
+            ExportFormat::File => "file",
         }
     }
 
     /// The file extension without the dot: `"md"`, `"docx"`, `"txt"`, `"pdf"`; `""` for
-    /// a folder (`Html`).
+    /// a folder (`Html`) and for a book's file, which has the ending it came with.
     pub fn extension(self) -> &'static str {
         match self {
             ExportFormat::Markdown => "md",
             ExportFormat::Docx => "docx",
             ExportFormat::PlainText => "txt",
-            ExportFormat::Html => "",
+            ExportFormat::Html | ExportFormat::File => "",
             ExportFormat::Pdf => "pdf",
         }
     }
 
-    /// Whether it is a format of a page only (a folder of web files, a PDF).
-    pub fn is_for_pages(self) -> bool {
-        matches!(self, ExportFormat::Html | ExportFormat::Pdf)
+    /// Whether a document, or a folder as one file, is written in it. The others are
+    /// formats of a page, a whiteboard and a book.
+    pub fn is_of_a_text(self) -> bool {
+        match self {
+            ExportFormat::Markdown | ExportFormat::Docx | ExportFormat::PlainText => true,
+            ExportFormat::Html | ExportFormat::Pdf | ExportFormat::File => false,
+        }
     }
 }
 
@@ -564,8 +576,8 @@ pub struct DocumentSummary {
     /// When it went to the trash; `None` for a document that is not in the trash.
     pub trashed_at: Option<Time>,
     /// What the item is: a text (`"text"`), a page (`"page"`), a web page kept as it
-    /// was made, which cannot be edited, or a whiteboard (`"board"`), a drawing that is
-    /// changed by its elements.
+    /// was made, which cannot be edited, a whiteboard (`"board"`), a drawing that is
+    /// changed by its elements, or a book (`"book"`), kept as the file it came as.
     #[serde(default)]
     pub kind: DocumentKind,
     /// For a page: the address it came from, when one was given (in its normal form).
@@ -584,7 +596,13 @@ impl DocumentSummary {
         self.kind == DocumentKind::Board
     }
 
-    /// How the item is named for the next request: `doc:12`, `page:12` or `board:12`.
+    /// Whether it is a book.
+    pub fn is_book(&self) -> bool {
+        self.kind == DocumentKind::Book
+    }
+
+    /// How the item is named for the next request: `doc:12`, `page:12`, `board:12` or
+    /// `book:12`.
     pub fn reference(&self) -> String {
         format!("{}:{}", self.kind.reference_prefix(), self.id.0)
     }
@@ -898,7 +916,8 @@ pub struct DocumentInfo {
     pub resolved_comments: usize,
     /// How many versions of it the library keeps.
     pub versions: usize,
-    /// Its page and type settings (for a page: the defaults; a page has none of its own).
+    /// Its page and type settings (for a page, a whiteboard and a book: the defaults; they
+    /// have none of their own).
     pub settings: DocumentSettingsInfo,
     /// For a page: what it is made of, where it came from, when it was taken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -906,6 +925,9 @@ pub struct DocumentInfo {
     /// For a whiteboard: what it holds, counted, and its drawn area.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board: Option<BoardInfo>,
+    /// For a book: what it is, where the reader is in it, how much is written on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book: Option<BookInfo>,
 }
 
 /// A request for what is known about one folder.
@@ -1023,6 +1045,10 @@ pub struct DocumentText {
     /// JSON, the stored scene as Excalidraw stores it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board: Option<BoardInfo>,
+    /// For a book: what it is, where the reader is, and every note as data. Its `content`
+    /// is the same in words (as JSON, the record of its file), never the text of the book.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book: Option<BookInfo>,
 }
 
 /// An image of a document, as a result shows it.
@@ -2019,6 +2045,116 @@ pub struct BoardListed {
     pub unreadable: Option<String>,
 }
 
+// ----- books -----------------------------------------------------------------------------
+
+/// What is known about a book: what it is, where the reader is in it, and (when read) the
+/// notes as data. The text of the book is never in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BookInfo {
+    /// The file, the authors, the reader's place, how much is written on it.
+    pub summary: BookSummary,
+    /// Every note, in the order of the book. Only in [`DocumentText`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<Vec<BookNoteInfo>>,
+}
+
+/// What a book is, where the reader is in it and how much is written on it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BookSummary {
+    /// What its file is: `"pdf"`, `"epub"`, `"mobi"`, `"fb2"`, `"fbz"` or `"cbz"`.
+    pub format: BookKind,
+    /// The name the file had when it was added.
+    pub file_name: String,
+    /// The size of the file in bytes.
+    pub bytes: u64,
+    /// The title the file gives. Its title in the library may be another one.
+    pub title: String,
+    /// Who wrote it, as far as the file says.
+    pub authors: Vec<String>,
+    /// The language the file says it is in (`"en"`).
+    pub language: Option<String>,
+    /// Where the reader is; `None` for a book that was never opened.
+    pub place: Option<BookPlaceInfo>,
+    /// How many highlights, underlines and typed notes it has.
+    pub notes: u64,
+    /// How many pencil strokes.
+    pub strokes: u64,
+    /// How many bookmarks.
+    pub bookmarks: u64,
+}
+
+/// Where the reader is in a book.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BookPlaceInfo {
+    /// How far into the book the place is, 0 to 1.
+    pub fraction: f64,
+    /// The page, from 1, in a book whose pages stand still (a PDF, a comic).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    /// The page or the chapter in the words the reader was shown.
+    pub label: String,
+    /// How far the reader ever read, 0 to 1.
+    pub furthest: f64,
+    /// When the book was marked as finished; `None` while it is not.
+    pub finished_at: Option<Time>,
+    /// When the book was opened last.
+    pub opened_at: Time,
+    /// When the place changed last.
+    pub moved_at: Time,
+}
+
+/// Something the reader wrote on a book.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BookNoteInfo {
+    /// `"highlight"`, `"underline"`, `"text"`, `"bookmark"` or `"ink"` (a pencil stroke,
+    /// which has no words).
+    pub kind: String,
+    /// The page, from 1, in a book whose pages stand still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    /// How far into the book it is, 0 to 1.
+    pub fraction: f64,
+    /// The words it marks.
+    pub quote: String,
+    /// What the reader wrote.
+    pub text: String,
+    /// When it was made.
+    pub created_at: Time,
+    /// When it changed last.
+    pub updated_at: Time,
+}
+
+/// A request for the books of the library.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BooksRequest {
+    /// Only the books in this folder (at any depth). Without it: every book.
+    pub folder: Option<Target>,
+}
+
+/// The books of the library, live and in the trash.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BooksList {
+    /// The books.
+    pub books: Vec<BookListed>,
+}
+
+/// A book in a [`BooksList`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BookListed {
+    /// The book.
+    pub book: DocumentSummary,
+    /// What it is, where the reader is, how much is written on it; `None` when its record
+    /// cannot be read.
+    pub summary: Option<BookSummary>,
+    /// Whether it is in the trash.
+    pub trashed: bool,
+    /// Why its record cannot be read, for a book that is damaged or was added by a newer
+    /// version. `None` for a book that reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<String>,
+}
+
 // ----- names, places, the trash ----------------------------------------------------------
 
 /// A request to rename a document. The name is kept the way a rename in the app is kept:
@@ -2511,7 +2647,8 @@ pub struct ExportRequest {
     /// Report what would be written, and write nothing.
     pub dry_run: bool,
     /// For a page written as a folder ([`ExportFormat::Html`]): the files it was added
-    /// from, as they were, instead of the files it is shown from.
+    /// from, as they were, instead of the files it is shown from. For a book: the file it
+    /// came as ([`ExportFormat::File`]).
     pub original: bool,
 }
 
@@ -2537,8 +2674,8 @@ pub struct Exported {
     /// For a page written as a folder: how many files are in it. 0 otherwise.
     #[serde(default)]
     pub files: usize,
-    /// What was left out, one sentence each: the pages of a folder that is exported as
-    /// one file, the files of a page the library does not have.
+    /// What was left out, one sentence each: the pages, whiteboards and books of a folder
+    /// that is exported as one file, the files of a page the library does not have.
     #[serde(default)]
     pub warnings: Vec<String>,
     /// Whether this was a dry run: nothing was written.
@@ -2726,10 +2863,10 @@ mod tests {
             assert_eq!(ExportFormat::parse(format.extension()), Some(format));
         }
         assert_eq!(ExportFormat::parse(".DOCX"), Some(ExportFormat::Docx));
-        // The formats of a page.
-        for format in [ExportFormat::Html, ExportFormat::Pdf] {
+        // The formats of a page and of a book.
+        for format in [ExportFormat::Html, ExportFormat::Pdf, ExportFormat::File] {
             assert_eq!(ExportFormat::parse(format.name()), Some(format));
-            assert!(format.is_for_pages());
+            assert!(!format.is_of_a_text());
             assert_eq!(
                 serde_json::from_str::<ExportFormat>(&format!("\"{}\"", format.name())).unwrap(),
                 format
@@ -2738,7 +2875,7 @@ mod tests {
         assert_eq!(ExportFormat::parse(".pdf"), Some(ExportFormat::Pdf));
         assert_eq!(ExportFormat::parse("folder"), Some(ExportFormat::Html));
         assert_eq!(ExportFormat::parse("rtf"), None);
-        assert!(!ExportFormat::Markdown.is_for_pages());
+        assert!(ExportFormat::Markdown.is_of_a_text());
         assert_eq!(
             InsertPosition::parse("end-of-section"),
             Some(InsertPosition::EndOfSection)

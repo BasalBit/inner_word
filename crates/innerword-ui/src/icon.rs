@@ -76,6 +76,7 @@ icons! {
     Sparkle => "sparkle",
     Globe => "globe",
     Whiteboard => "whiteboard",
+    Book => "book",
 }
 
 /// The default icon size.
@@ -168,5 +169,17 @@ mod tests {
         assert!(text.contains("stroke-linejoin=\"round\""));
         assert!(text.contains("fill=\"none\""));
         assert_ne!(IconName::Whiteboard.svg_bytes(), IconName::Page.svg_bytes());
+    }
+
+    #[test]
+    fn the_book_is_in_the_set() {
+        assert!(IconName::ALL.contains(&IconName::Book));
+        assert_eq!(IconName::Book.path(), "icons/book.svg");
+        let text = std::str::from_utf8(IconName::Book.svg_bytes()).unwrap();
+        // drawn like the set: 1.5px round strokes, no fill
+        assert!(text.contains("viewBox=\"0 0 16 16\""));
+        assert!(text.contains("stroke-width=\"1.5\""));
+        assert!(text.contains("stroke-linecap=\"round\""));
+        assert!(text.contains("fill=\"none\""));
     }
 }

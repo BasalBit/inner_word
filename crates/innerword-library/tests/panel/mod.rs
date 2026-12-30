@@ -19,6 +19,7 @@ use super::{content, library_from};
 use LibraryItem::{Document, Folder};
 
 mod boards;
+mod books;
 mod mouse_paths;
 mod pages;
 mod rebinding;

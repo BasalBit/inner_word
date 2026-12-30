@@ -503,7 +503,7 @@ pub(crate) fn add_page(session: &mut Session<'_>, request: &AddPageRequest) -> R
             let name = quoted_excerpt(title_of(&meta));
             let a_page = match meta.kind {
                 DocumentKind::Page => true,
-                DocumentKind::Text | DocumentKind::Board => false,
+                DocumentKind::Text | DocumentKind::Board | DocumentKind::Book => false,
             };
             if !a_page
                 || meta.trashed_at.is_some()
@@ -535,7 +535,7 @@ pub(crate) fn add_page(session: &mut Session<'_>, request: &AddPageRequest) -> R
             };
             let a_page = match meta.kind {
                 DocumentKind::Page => true,
-                DocumentKind::Text | DocumentKind::Board => false,
+                DocumentKind::Text | DocumentKind::Board | DocumentKind::Book => false,
             };
             if !a_page
                 || meta.trashed_at.is_none()
@@ -747,7 +747,7 @@ fn add_prepared(
 // ----- reading -------------------------------------------------------------------------------
 
 /// The ids of a folder and of every folder inside it.
-fn subtree(node: &innerword_store::FolderNode, ids: &mut HashSet<FolderId>) {
+pub(crate) fn subtree(node: &innerword_store::FolderNode, ids: &mut HashSet<FolderId>) {
     ids.insert(node.folder.id);
     for child in &node.folders {
         subtree(child, ids);
@@ -819,6 +819,7 @@ pub(crate) fn read(
         images: Vec::new(),
         page: Some(summary(meta, &manifest)),
         board: None,
+        book: None,
     })
 }
 
@@ -839,6 +840,7 @@ pub(crate) fn info(store: &Store, index: &Index, meta: &DocumentMeta) -> Result<
         settings: content::settings_info(&innerword_core::DocumentSettings::default()),
         page: Some(summary(meta, &manifest)),
         board: None,
+        book: None,
     })
 }
 
@@ -973,9 +975,21 @@ pub(crate) fn rename(
     meta: &DocumentMeta,
     request: &crate::types::RenameDocumentRequest,
 ) -> Result<crate::types::DocumentChanged> {
+    rename_to(session, index, meta, request, meta.title.clone())
+}
+
+/// Renames an item that has no text its title follows; `own` is its title when the request
+/// says `follow_text`.
+pub(crate) fn rename_to(
+    session: &mut Session<'_>,
+    index: &Index,
+    meta: &DocumentMeta,
+    request: &crate::types::RenameDocumentRequest,
+    own: String,
+) -> Result<crate::types::DocumentChanged> {
     let chosen_before = content::title_flag_set(session.store, meta);
     let title = if request.follow_text {
-        meta.title.clone()
+        own
     } else {
         let title = request
             .title
@@ -1029,7 +1043,9 @@ pub(crate) fn export_format(meta: &DocumentMeta, request: &ExportRequest) -> Res
         },
     };
     match format {
-        ExportFormat::Markdown | ExportFormat::Docx => Err(content::not_in_that_format(meta)),
+        ExportFormat::Markdown | ExportFormat::Docx | ExportFormat::File => {
+            Err(content::not_in_that_format(meta))
+        }
         format => Ok(format),
     }
 }
@@ -1206,7 +1222,9 @@ pub(crate) fn export(
                 exported.warnings.push(missing_sentence(&paths));
             }
         }
-        ExportFormat::Markdown | ExportFormat::Docx => return Err(content::not_a_text(meta)),
+        ExportFormat::Markdown | ExportFormat::Docx | ExportFormat::File => {
+            return Err(content::not_a_text(meta));
+        }
     }
     Ok(exported)
 }

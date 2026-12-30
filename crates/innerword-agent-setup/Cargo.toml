@@ -14,4 +14,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# The book the examples name, added as the app adds one.
+innerword-book.workspace = true
+innerword-store.workspace = true
 tempfile.workspace = true

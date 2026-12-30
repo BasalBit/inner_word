@@ -72,8 +72,8 @@ use innerword_ui::Toast;
 use crate::{
     actions::{CancelPdfExport, ExportPdf},
     export::{
-        ExportScope, ExportTarget, FileFormat, Gathered, pages_left_out_sentence, pdf_file_name,
-        short_path, short_title, with_extension,
+        ExportScope, ExportTarget, FileFormat, Gathered, books_left_out_sentence,
+        pages_left_out_sentence, pdf_file_name, short_path, short_title, with_extension,
     },
     page_export::PageExportChoice,
     printing::PrintJob,
@@ -99,6 +99,8 @@ pub(crate) struct Destination {
     boards_not_shown: Option<(usize, String)>,
     /// How many pages of the folder were left out.
     pages_left_out: usize,
+    /// How many books of the folder were left out.
+    books_left_out: usize,
     /// When the pages began to be made.
     started: Instant,
 }
@@ -110,6 +112,7 @@ struct Planned {
     file_name: String,
     documents: Vec<Document>,
     pages_left_out: usize,
+    books_left_out: usize,
     /// The folder's whiteboards, as they are when the export is chosen.
     boards: Vec<DocumentId>,
 }
@@ -150,6 +153,10 @@ impl Workspace {
             self.export_board_pdf(board, window, cx);
             return;
         }
+        if self.open_book_id().is_some() {
+            self.say_about_page(crate::workspace::NO_PRINT_OF_A_BOOK, cx);
+            return;
+        }
         if let Some(page) = self.open_page_id() {
             if crate::pages::engine(cx).is_some() {
                 self.export_page(page, PageExportChoice::Pdf, window, cx);
@@ -183,6 +190,16 @@ impl Workspace {
         };
         if let Some(board) = board {
             self.export_board_pdf(board, window, cx);
+            return;
+        }
+        // A book has none.
+        let book = match (target, scope) {
+            (ExportTarget::Open, ExportScope::Document) => self.open_book_id().is_some(),
+            (ExportTarget::Document(id), ExportScope::Document) => self.is_book(id, cx),
+            _ => false,
+        };
+        if book {
+            self.say_about_page(crate::workspace::NO_PRINT_OF_A_BOOK, cx);
             return;
         }
         // A folder's PDF holds its whiteboards as the library has them: the
@@ -348,6 +365,7 @@ impl Workspace {
                     empty_boards: Vec::new(),
                     boards_not_shown: None,
                     pages_left_out: 0,
+                    books_left_out: 0,
                     started: Instant::now(),
                 };
                 this.make_pages_with_boards(
@@ -431,6 +449,7 @@ impl Workspace {
             boards_not_shown: (not_shown > 0)
                 .then(|| (not_shown, crate::boards::not_shown_sentence(cx))),
             pages_left_out: planned.pages_left_out,
+            books_left_out: planned.books_left_out,
             started: Instant::now(),
         };
         let passes = planned
@@ -478,6 +497,7 @@ fn plan(gathered: Gathered) -> Planned {
         file_name,
         documents,
         pages_left_out: gathered.pages_left_out,
+        books_left_out: gathered.books_left_out,
         boards: gathered.boards,
     }
 }
@@ -647,6 +667,13 @@ pub(crate) async fn write(
                 if destination.pages_left_out > 0 {
                     said.push_str(". ");
                     said.push_str(&pages_left_out_sentence(destination.pages_left_out));
+                }
+                if destination.books_left_out > 0 {
+                    if !said.ends_with('.') {
+                        said.push('.');
+                    }
+                    said.push(' ');
+                    said.push_str(&books_left_out_sentence(destination.books_left_out));
                 }
                 for title in &destination.empty_boards {
                     if !said.ends_with('.') {

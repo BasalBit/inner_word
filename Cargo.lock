@@ -2890,6 +2890,7 @@ version = "0.13.1"
 dependencies = [
  "base64",
  "innerword-board",
+ "innerword-book",
  "innerword-core",
  "innerword-export",
  "innerword-image",
@@ -2908,6 +2909,8 @@ dependencies = [
 name = "innerword-agent-setup"
 version = "0.13.1"
 dependencies = [
+ "innerword-book",
+ "innerword-store",
  "serde",
  "serde_json",
  "tempfile",
@@ -2930,6 +2933,8 @@ dependencies = [
  "innerword-assistant-ui",
  "innerword-board",
  "innerword-board-web",
+ "innerword-book",
+ "innerword-book-web",
  "innerword-comments",
  "innerword-core",
  "innerword-editor",
@@ -3025,6 +3030,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "innerword-book"
+version = "0.13.1"
+dependencies = [
+ "encoding_rs",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
+name = "innerword-book-web"
+version = "0.13.1"
+dependencies = [
+ "innerword-book",
+ "innerword-keymap",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "innerword-cli"
 version = "0.13.1"
 dependencies = [
@@ -3032,6 +3062,7 @@ dependencies = [
  "innerword-agent-setup",
  "innerword-board",
  "innerword-board-web",
+ "innerword-book",
  "innerword-mcp",
  "innerword-page",
  "innerword-store",
@@ -3152,6 +3183,7 @@ name = "innerword-mcp"
 version = "0.13.1"
 dependencies = [
  "innerword-agent",
+ "innerword-book",
  "innerword-page",
  "innerword-store",
  "serde",
@@ -3260,8 +3292,12 @@ dependencies = [
  "dispatch",
  "innerword-board",
  "innerword-board-web",
+ "innerword-book",
+ "innerword-book-web",
  "objc",
+ "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

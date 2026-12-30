@@ -47,6 +47,8 @@ const NIL: Id = std::ptr::null_mut();
 
 #[path = "webkit/board.rs"]
 mod board;
+#[path = "webkit/book.rs"]
+mod book;
 #[path = "webkit/bundle.rs"]
 mod bundle;
 #[path = "webkit/crosscheck.rs"]
@@ -756,6 +758,29 @@ fn main() -> ExitCode {
     // The converter of agents' skeletons (innerword-board) against Excalidraw's own.
     if wanted("crosscheck") {
         crosscheck::the_converter_against_excalidraw(&mut report, &rules);
+    }
+
+    // The reader of books: the bundle of innerword-book-web under the policy of a book's view.
+    if wanted("book_kept") {
+        book::every_format_opens_and_keeps_its_place(&mut report, &rules);
+    }
+    if wanted("book_told") {
+        book::nothing_is_told_late_or_as_something_else(&mut report, &rules);
+    }
+    if wanted("book_astray") {
+        book::nothing_stands_still_or_goes_astray(&mut report, &rules);
+    }
+    if wanted("book_pages") {
+        book::notes_on_pages(&mut report, &rules);
+    }
+    if wanted("book_flow") {
+        book::notes_in_a_flowing_book(&mut report, &rules);
+    }
+    if wanted("book_hostile") {
+        book::a_hostile_book_runs_nothing(&mut report, &server, &rules);
+    }
+    if wanted("book_broken") {
+        book::a_book_that_cannot_be_shown_says_so(&mut report, &rules);
     }
 
     report.check(

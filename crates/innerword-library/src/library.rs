@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use gpui::{Context, EventEmitter, SharedString};
 use innerword_store::{
-    BoardContent, BoardSaved, Clock, ContentStamp, Document, DocumentContent, DocumentId,
-    DocumentKind, DocumentMeta, EmptiedTrash, FileInfo, Folder, FolderId, FolderNode, ImageId,
-    ImageInfo, LibraryTree, NewImage, PageContent, Result, SearchHit, Snapshot, SnapshotId,
-    SnapshotMeta, Store, TrashEntry,
+    BoardContent, BoardSaved, BookMeta, BookNote, BookReading, Clock, ContentStamp, Document,
+    DocumentContent, DocumentId, DocumentKind, DocumentMeta, EmptiedTrash, FileInfo, Folder,
+    FolderId, FolderNode, ImageId, ImageInfo, LibraryTree, NewBookNote, NewBookPlace, NewImage,
+    PageContent, Result, SearchHit, Snapshot, SnapshotId, SnapshotMeta, Store, TrashEntry,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -74,6 +74,10 @@ pub enum LibraryEvent {
     /// The trash listing changed: something was trashed, restored or purged, or the trash
     /// was emptied.
     TrashChanged,
+    /// What is known of the reading of this book changed: the place of the reader, whether
+    /// it is finished, or what is written on it. Emitted while somebody reads, and never
+    /// followed by `TreeChanged`: neither the tree nor a name changed.
+    BookChanged(DocumentId),
     /// A version snapshot of this document was created or deleted.
     SnapshotsChanged(DocumentId),
     /// A setting was written or removed.
@@ -169,6 +173,49 @@ impl DocumentEntry {
 pub struct Library {
     store: Store,
     tree: Arc<LibraryTree>,
+    /// Where the reader is in each book that was opened, for the rows. Empty without a book.
+    reading: HashMap<DocumentId, BookProgress>,
+}
+
+/// How far the reader is in a book, for a row: see [`Library::book_progress`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BookProgress {
+    /// Where the reader is, from 0 to 1.
+    pub fraction: f64,
+    /// Whether the reader marked the book as finished.
+    pub finished: bool,
+}
+
+impl BookProgress {
+    /// What `reading` says for a row.
+    pub fn of(reading: &BookReading) -> BookProgress {
+        BookProgress {
+            fraction: reading.fraction,
+            finished: reading.finished_at.is_some(),
+        }
+    }
+
+    /// Whether there is anything to say: the reader is past the start, or finished it.
+    pub fn is_begun(&self) -> bool {
+        self.finished || self.fraction > 0.0
+    }
+
+    /// The place as the app writes it: `"33 %"`.
+    pub fn percent(&self) -> String {
+        percent_read(self.fraction)
+    }
+}
+
+/// `fraction` (0 to 1) as a percentage of a book: `"33 %"`. Cut, not rounded, so that 100 is
+/// said at the very end only; a book that was begun is never at 0.
+pub fn percent_read(fraction: f64) -> String {
+    let percent = (fraction.clamp(0.0, 1.0) * 100.0 + 1e-6).floor();
+    let percent = if fraction > 0.0 {
+        percent.max(1.0)
+    } else {
+        percent
+    };
+    format!("{percent} %")
 }
 
 impl EventEmitter<LibraryEvent> for Library {}
@@ -200,8 +247,13 @@ impl Library {
 
     /// Wraps an already opened store and loads the tree.
     pub fn from_store(store: Store) -> Result<Self> {
-        let tree = Arc::new(store.library_tree()?);
-        Ok(Self { store, tree })
+        let mut library = Self {
+            store,
+            tree: Arc::default(),
+            reading: HashMap::new(),
+        };
+        library.reload_tree()?;
+        Ok(library)
     }
 
     /// Read-only access to the store, for reads this type does not wrap. There is
@@ -499,6 +551,131 @@ impl Library {
             meta,
             stamp: saved.stamp,
         })
+    }
+
+    // ----- books ----------------------------------------------------------------------
+
+    /// Creates a book at the end of `folder` (`None` is the root). `manifest` is the JSON of
+    /// `innerword_book::Manifest`, and every piece it names is stored already
+    /// ([`Store::put_file`], [`innerword_store::ImageFile::put_file`]; the store refuses with
+    /// [`StoreError::FilesMissing`](innerword_store::StoreError::FilesMissing) otherwise and
+    /// writes nothing). The first book of a library takes it to schema 7. Emits the events of
+    /// a new document: `DocumentCreated`, `TreeChanged`.
+    pub fn create_book(
+        &mut self,
+        folder: Option<FolderId>,
+        title: &str,
+        manifest: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<DocumentMeta> {
+        let meta = self.store.create_book(folder, title, manifest)?;
+        self.changed(cx, [LibraryEvent::DocumentCreated(meta.id)], false, true)?;
+        Ok(meta)
+    }
+
+    /// Every book, live and trashed, with the place of the reader and how much is written
+    /// on it ([`Store::books`]).
+    pub fn books(&self) -> Result<Vec<BookMeta>> {
+        self.store.books()
+    }
+
+    /// How far the reader is in book `id`, from the cache; `None` when it was never opened
+    /// (or is no book).
+    pub fn book_progress(&self, id: DocumentId) -> Option<BookProgress> {
+        self.reading.get(&id).copied()
+    }
+
+    /// The live book whose file has this SHA-256, if the library has one.
+    pub fn book_by_sha256(&self, sha256: &str) -> Result<Option<DocumentMeta>> {
+        self.store.book_by_sha256(sha256)
+    }
+
+    /// The live book that was opened last, if any was.
+    pub fn book_read_last(&self) -> Result<Option<DocumentMeta>> {
+        self.store.book_read_last()
+    }
+
+    /// Where the reader is in book `id`; `None` when it was never opened.
+    pub fn book_reading(&self, id: DocumentId) -> Result<Option<BookReading>> {
+        self.store.book_reading(id)
+    }
+
+    /// What is written on book `id`, in the book's order.
+    pub fn book_notes(&self, id: DocumentId) -> Result<Vec<BookNote>> {
+        self.store.book_notes(id)
+    }
+
+    /// Book `id` was opened: it is the one read last. Emits `BookChanged`.
+    pub fn book_opened(&mut self, id: DocumentId, cx: &mut Context<Self>) -> Result<BookReading> {
+        let reading = self.store.book_opened(id)?;
+        self.book_changed(id, Some(&reading), cx);
+        Ok(reading)
+    }
+
+    /// The reader is at another place in book `id` ([`Store::set_book_place`]). Emits
+    /// `BookChanged` alone: the tree is not read again.
+    pub fn set_book_place(
+        &mut self,
+        id: DocumentId,
+        place: &NewBookPlace<'_>,
+        cx: &mut Context<Self>,
+    ) -> Result<BookReading> {
+        let reading = self.store.set_book_place(id, place)?;
+        self.book_changed(id, Some(&reading), cx);
+        Ok(reading)
+    }
+
+    /// Marks book `id` as finished, or as not finished. Emits `BookChanged`.
+    pub fn set_book_finished(
+        &mut self,
+        id: DocumentId,
+        finished: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<BookReading> {
+        let reading = self.store.set_book_finished(id, finished)?;
+        self.book_changed(id, Some(&reading), cx);
+        Ok(reading)
+    }
+
+    /// Stores a note of book `id`, a new one or another version of one it has. Emits
+    /// `BookChanged`.
+    pub fn put_book_note(
+        &mut self,
+        id: DocumentId,
+        note: &NewBookNote<'_>,
+        cx: &mut Context<Self>,
+    ) -> Result<BookNote> {
+        let stored = self.store.put_book_note(id, note)?;
+        self.book_changed(id, None, cx);
+        Ok(stored)
+    }
+
+    /// Deletes a note of book `id`; whether there was one. Emits `BookChanged` when there
+    /// was.
+    pub fn delete_book_note(
+        &mut self,
+        id: DocumentId,
+        uid: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        let was_there = self.store.delete_book_note(id, uid)?;
+        if was_there {
+            self.book_changed(id, None, cx);
+        }
+        Ok(was_there)
+    }
+
+    /// Takes note of what was written about book `id` **through another connection** to the
+    /// same library file (the app stores the place and the notes of the open book that way,
+    /// so that no page turn waits for the disk). `reading` is what the last write of a place
+    /// returned, `None` when only notes were written. Emits `BookChanged`.
+    pub fn book_saved_elsewhere(
+        &mut self,
+        id: DocumentId,
+        reading: Option<&BookReading>,
+        cx: &mut Context<Self>,
+    ) {
+        self.book_changed(id, reading, cx);
     }
 
     /// Whether the item `id` has the title `title` now: from the cache for a live item,
@@ -1033,7 +1210,29 @@ impl Library {
 
     fn reload_tree(&mut self) -> Result<()> {
         self.tree = Arc::new(self.store.library_tree()?);
+        // In a library without a book this asks for the version of the file and no more.
+        self.reading = self
+            .store
+            .books()?
+            .into_iter()
+            .filter_map(|book| Some((book.meta.id, BookProgress::of(&book.reading?))))
+            .collect();
         Ok(())
+    }
+
+    /// The reading or the notes of book `id` changed, and `reading` is what the row of the
+    /// reading says now (`None`: only a note changed).
+    fn book_changed(
+        &mut self,
+        id: DocumentId,
+        reading: Option<&BookReading>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(reading) = reading {
+            self.reading.insert(id, BookProgress::of(reading));
+        }
+        cx.emit(LibraryEvent::BookChanged(id));
+        cx.notify();
     }
 
     /// Emits one event for a change that does not touch the tree or the trash.

@@ -183,6 +183,9 @@ pub(crate) fn rename_document(
         innerword_store::DocumentKind::Page => {
             return crate::pages::rename(session, &index, &meta, request);
         }
+        innerword_store::DocumentKind::Book => {
+            return crate::books::rename(session, &index, &meta, request);
+        }
         innerword_store::DocumentKind::Board => {
             return crate::boards::rename(session, &index, &meta, request);
         }

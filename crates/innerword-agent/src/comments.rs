@@ -109,8 +109,10 @@ impl Library {
         let meta = index.document(&session.store, &request.document)?;
         match meta.kind {
             innerword_store::DocumentKind::Text => {}
-            // Neither has comments: an empty list, as for a text without any.
-            innerword_store::DocumentKind::Page | innerword_store::DocumentKind::Board => {
+            // None of them has comments: an empty list, as for a text without any.
+            innerword_store::DocumentKind::Page
+            | innerword_store::DocumentKind::Board
+            | innerword_store::DocumentKind::Book => {
                 return Ok(crate::pages::comments(&session.store, &index, &meta));
             }
         }

@@ -498,6 +498,12 @@ pub fn run(
             }
             call("list_boards", arguments)
         }
+        "book list" => {
+            if let Some(folder) = parsed.arg(0).filter(|folder| folder.trim() != "/") {
+                arguments.set("folder", folder);
+            }
+            call("list_books", arguments)
+        }
         "board new" => {
             arguments
                 .set_some("title", parsed.arg(0))
@@ -808,11 +814,13 @@ pub fn run(
                 named.set("document", document);
                 let info = call("document_info", named)?;
                 if info.data["document"]["id"] != reply.data["document"]["id"] {
-                    // `doc:12`, `page:12` for a page, `board:12` for a whiteboard.
+                    // `doc:12`, `page:12` for a page, `board:12` for a whiteboard,
+                    // `book:12` for a book.
                     let named = |document: &serde_json::Value| {
                         let prefix = match document["kind"].as_str() {
                             Some("page") => "page",
                             Some("board") => "board",
+                            Some("book") => "book",
                             _ => "doc",
                         };
                         format!(

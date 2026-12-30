@@ -684,6 +684,8 @@ impl Workspace {
                 title: self.display_title(),
                 page: None,
             }),
+            // A book is not sent: nothing is open to the side chat.
+            (None, Some(page)) if page.is_book() => None,
             (None, Some(page)) => Some(OpenRef {
                 id: page.id,
                 title: self.display_title(),
@@ -770,7 +772,7 @@ impl Workspace {
         }
         let beside = if self.session.is_some() {
             Some(DrawingTarget::NewWhiteboard)
-        } else if self.page.is_some() {
+        } else if self.page.is_some() && self.open_book_id().is_none() {
             Some(DrawingTarget::NewWhiteboardBesidePage)
         } else {
             None
@@ -1146,6 +1148,10 @@ impl Workspace {
             );
             return;
         }
+        if self.open_book_id().is_some() {
+            self.say_about_page(super::NOT_SENT_TO_THE_ASSISTANT, cx);
+            return;
+        }
         self.close_modal_first(window, cx);
         self.set_assistant_panel_open(true, window, cx);
         // Over a whiteboard whose page holds more than it posted (a gesture,
@@ -1238,7 +1244,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.assistant.shown || self.open_item_id().is_none() {
+        if !self.assistant.shown || self.open_item_id().is_none() || self.open_book_id().is_some() {
             return;
         }
         let in_quick = self
@@ -1263,7 +1269,7 @@ impl Workspace {
     /// answer with a drawing the side chat comes and the command goes on,
     /// so that it says why nothing is drawn.
     pub(crate) fn draw_answer_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.assistant.shown || self.open_item_id().is_none() {
+        if !self.assistant.shown || self.open_item_id().is_none() || self.open_book_id().is_some() {
             return;
         }
         if self.right.shown == Some(RightPanel::Assistant) {

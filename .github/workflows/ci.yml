@@ -80,6 +80,8 @@ jobs:
           -p innerword-vim
           -p innerword-keymap
           -p innerword-page
+          -p innerword-book
+          -p innerword-book-web
           -p innerword-mcp
           -p innerword-agent-setup
           -p innerword-assistant

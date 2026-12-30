@@ -1,0 +1,31 @@
+[package]
+name = "innerword-book-web"
+description = "The reader of Inner Word's books: pdf.js and foliate-js built into one offline folder with the page around them, and the Rust half of its contract (where the folder is, the messages, the calls, the keys)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+# No GPUI and no WebKit: a pure crate (`CARGO_TARGET_DIR=target-pure`). It depends on nothing
+# of ours. Its JavaScript is built by `node build.mjs` in `web/` into `dist/`, which is
+# committed: no cargo build and no test needs node or the network.
+[lib]
+# Every test is in tests/main.rs (one test binary).
+test = false
+doctest = false
+
+[dependencies]
+serde.workspace = true
+# A place and a note travel as raw JSON: `innerword-book` reads them.
+serde_json = { workspace = true, features = ["raw_value"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+# The types of a place and a note, which the messages here carry.
+innerword-book.workspace = true
+# MANIFEST.json and BUILD-INFO.json name files with their SHA-256: the tests hold them.
+sha2 = "0.10"
+# The reader's keys are read as the keymap reads a key, in GPUI's spelling.
+innerword-keymap.workspace = true

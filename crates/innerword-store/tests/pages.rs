@@ -369,7 +369,12 @@ fn a_text_is_never_saved_over_a_page_nor_a_page_over_a_text() {
 #[test]
 fn a_kind_is_written_and_read_by_its_name() {
     assert_eq!(DocumentKind::default(), DocumentKind::Text);
-    for kind in [DocumentKind::Text, DocumentKind::Page, DocumentKind::Board] {
+    for kind in [
+        DocumentKind::Text,
+        DocumentKind::Page,
+        DocumentKind::Board,
+        DocumentKind::Book,
+    ] {
         assert_eq!(DocumentKind::parse(kind.as_str()), Some(kind));
         assert_eq!(
             serde_json::to_string(&kind).unwrap(),

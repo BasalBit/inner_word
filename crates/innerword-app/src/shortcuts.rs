@@ -70,7 +70,7 @@ use crate::commands;
 /// Action namespaces whose bindings are listed even without a command
 /// descriptor, with the category they are listed under (empty: the place
 /// says it all).
-const KEY_GROUPS: [(&str, &str); 21] = [
+const KEY_GROUPS: [(&str, &str); 22] = [
     // The keys of the menu bar that are no commands of the palette: hide
     // the app, hide the others, minimize the window. They are keys like
     // every other (and were in the shortcuts file without being in the
@@ -105,6 +105,8 @@ const KEY_GROUPS: [(&str, &str); 21] = [
     ("page", ""),
     // An open whiteboard: its menu.
     ("board", ""),
+    // An open book: its context menu.
+    ("book", ""),
 ];
 
 /// The action namespaces of the assistant's chats. Their keys are left out
@@ -147,6 +149,9 @@ pub enum Place {
     /// On an open whiteboard: Excalidraw has the keyboard (its tools, its
     /// texts).
     Board,
+    /// On an open book: the reader has the keyboard, and notes are typed
+    /// there.
+    Book,
     /// In the list of comment threads.
     CommentList,
     /// In the comment list while it asks whether a comment is to be
@@ -207,6 +212,7 @@ impl Place {
             Place::LinkField => "In the link field",
             Place::Page => "On a page",
             Place::Board => "On a whiteboard",
+            Place::Book => "On a book",
             Place::CommentList => "In the comment list",
             Place::CommentConfirm => "Confirming in the comment list",
             Place::CommentField => "Writing a comment",
@@ -252,6 +258,8 @@ impl Place {
             Place::Page
         } else if has(crate::boards::BOARD_VIEW) {
             Place::Board
+        } else if has(crate::books::BOOK_VIEW) {
+            Place::Book
         } else if has("CommentComposer") {
             Place::CommentField
         } else if has("CommentThreads") && has("confirming") && !has("!confirming") {
@@ -307,6 +315,7 @@ impl Place {
         match self {
             Place::Library => Some("Library"),
             Place::CommentList => Some("Comments"),
+            Place::Book => Some(crate::actions::CATEGORY_BOOK),
             place if place.is_of_the_assistant() => Some(crate::actions::CATEGORY_ASSISTANT),
             _ => None,
         }
@@ -572,7 +581,7 @@ fn plain_words(title: &str) -> String {
 
 /// Keys without a descriptor whose action's name alone does not say what
 /// they do: the action, and the title of its row.
-const KEY_TITLES: [(&str, &str); 5] = [
+const KEY_TITLES: [(&str, &str); 6] = [
     ("app::Hide", "Hide Inner Word"),
     ("app::HideOthers", "Hide the other apps"),
     ("app::Minimize", "Minimize the window"),
@@ -581,6 +590,7 @@ const KEY_TITLES: [(&str, &str); 5] = [
         "board::OpenContextMenu",
         "Show the whiteboard's context menu",
     ),
+    ("book::OpenContextMenu", "Show the book's context menu"),
 ];
 
 /// What the row of one of the whiteboard's own keys says about why it stays.
@@ -700,6 +710,62 @@ fn whiteboard_key_rows(
         hint: None,
     });
     rows
+}
+
+/// What the row of one of the reader's own keys says about why it stays.
+pub const BOOK_KEY_NOTE: &str = "This is the reader's own key: it works on a book while nothing is typed. It cannot be changed.";
+
+/// The category the reader's own keys are listed under.
+pub const BOOK_KEYS_CATEGORY: &str = "The reader's own keys";
+
+/// The rows of the reader's own keys (`READER_KEYS`): fixed rows "On a book",
+/// no bindings and no entries of the shortcuts file.
+fn book_key_rows() -> Vec<Shortcut> {
+    let place = Place::Book;
+    let category: SharedString = BOOK_KEYS_CATEGORY.into();
+    let heading: SharedString = place.heading(&category).into();
+    // "Pencil" is a command too, which can be given a key of its own: the
+    // two rows are told apart.
+    let commands = crate::actions::book_commands();
+    let title = |what: &str| -> SharedString {
+        if commands
+            .iter()
+            .any(|command| command.title.as_ref() == what)
+        {
+            format!("{what} (the reader's own key)").into()
+        } else {
+            what.to_string().into()
+        }
+    };
+    innerword_book_web::keys::READER_KEYS
+        .iter()
+        .map(|key| {
+            let typed: Vec<KeySequence> = key
+                .keys
+                .iter()
+                .filter_map(|key| KeySequence::parse(key).ok())
+                .collect();
+            let shown: Vec<String> = typed.iter().map(key_text).collect();
+            let typed = typed.into_iter().next();
+            Shortcut {
+                title: title(key.what),
+                category: category.clone(),
+                place,
+                heading: heading.clone(),
+                keys: shown.join(" "),
+                all_keys: Vec::new(),
+                default_keys: Vec::new(),
+                changed: false,
+                target: None,
+                targets: Vec::new(),
+                fixed: Some(BOOK_KEY_NOTE.into()),
+                hint: typed.as_ref().and_then(hint_of),
+                typed,
+                described: false,
+                action: Box::new(gpui::NoAction),
+            }
+        })
+        .collect()
 }
 
 /// The title of a command that has no descriptor, from its action's name.
@@ -879,6 +945,8 @@ fn collect(cx: &App) -> Vec<(Shortcut, bool)> {
     let whiteboard = crate::keymap::whiteboard_keys(cx);
     let board_rows = whiteboard_key_rows(&whiteboard, &shortcuts);
     shortcuts.extend(board_rows.into_iter().map(|row| (row, false)));
+    // The reader's own keys: fixed rows "On a book".
+    shortcuts.extend(book_key_rows().into_iter().map(|row| (row, false)));
 
     // Without the assistant its chats are not a place: the context menu
     // that opens in an answer is not shown either.

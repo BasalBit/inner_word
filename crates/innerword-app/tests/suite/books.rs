@@ -1716,6 +1716,116 @@ fn adding_books_can_be_cancelled_from_its_note_and_the_palette(cx: &mut TestAppC
     assert!(!desk.workspace.read_with(vcx, |w, _| w.is_adding_books()));
 }
 
+/// The pieces of books the library on disk has stored.
+fn pieces_stored(desk: &Desk) -> i64 {
+    let images = rusqlite::Connection::open(desk.dir.path().join("images.db")).unwrap();
+    images.busy_timeout(Duration::from_secs(5)).unwrap();
+    images
+        .query_row("SELECT count(*) FROM files", [], |row| row.get(0))
+        .unwrap()
+}
+
+/// Waits, without letting the app work, until so many pieces are stored.
+fn wait_for_pieces(desk: &Desk, count: i64) {
+    let started = Instant::now();
+    while pieces_stored(desk) != count {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{} pieces are stored, not {count}",
+            pieces_stored(desk)
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A file of three pieces.
+fn large_pdf(tag: &str) -> Vec<u8> {
+    let mut bytes = pdf(tag);
+    bytes.resize(8 * 1024 * 1024, b' ');
+    bytes.resize(16 * 1024 * 1024, b'2');
+    bytes.resize(17 * 1024 * 1024, b'3');
+    bytes
+}
+
+#[gpui::test]
+fn a_book_that_is_cancelled_leaves_nothing_behind(cx: &mut TestAppContext) {
+    let (desk, vcx) = desk(cx);
+    let input = files_of(&[("large.pdf", &large_pdf("large"))]);
+    let file = input.path().join("large.pdf");
+    let before = pieces_stored(&desk);
+    vcx.update(|_, cx| pages::choose_beforehand(vec![file.clone()], cx));
+    dispatch(ImportBook, vcx);
+    // All of it is there, and its row is not written yet.
+    wait_for_pieces(&desk, before + 3);
+    dispatch(CancelAddingBooks, vcx);
+    // The same file again, at once: it does not lose what the first one takes away.
+    let report = import(&desk, vec![file.clone()], vcx);
+    assert_eq!(report.added(), 1, "{report:?}");
+    wait_for_pieces(&desk, before + 3);
+    desk.library.read_with(vcx, |l, _| {
+        let book = l.document(report.ids()[0]).unwrap();
+        for part in Manifest::from_json(&book.content).unwrap().parts {
+            let id = innerword_library::store::FileId::parse(&part.file).unwrap();
+            assert!(l.store().file_bytes(&id).unwrap().is_some());
+        }
+    });
+    let other = files_of(&[("other.pdf", &large_pdf("other"))]);
+    vcx.update(|_, cx| pages::choose_beforehand(vec![other.path().join("other.pdf")], cx));
+    dispatch(ImportBook, vcx);
+    // Its two later pieces are the ones that are there already.
+    wait_for_pieces(&desk, before + 4);
+    dispatch(CancelAddingBooks, vcx);
+    vcx.run_until_parked();
+    wait_for_pieces(&desk, before + 3);
+}
+
+#[gpui::test]
+fn a_book_whose_row_is_not_written_leaves_nothing_behind(cx: &mut TestAppContext) {
+    let (desk, vcx) = desk(cx);
+    let input = files_of(&[("large.pdf", &large_pdf("large"))]);
+    let before = pieces_stored(&desk);
+    vcx.update(|_, cx| {
+        pages::choose_beforehand(vec![input.path().join("large.pdf")], cx);
+    });
+    dispatch(ImportBook, vcx);
+    wait_for_pieces(&desk, before + 3);
+    // One of them is lost before the row is written, which refuses the book.
+    rusqlite::Connection::open(desk.dir.path().join("images.db"))
+        .unwrap()
+        .execute(
+            "DELETE FROM files WHERE rowid = (SELECT max(rowid) FROM files)",
+            [],
+        )
+        .unwrap();
+    wait_until_added(&desk.workspace, vcx);
+    let (note, _) = last_note(&desk, vcx);
+    assert!(note.starts_with("“large” was not added: "), "{note}");
+    wait_for_pieces(&desk, before);
+}
+
+#[gpui::test]
+fn a_book_the_disk_has_no_room_for_is_not_begun(cx: &mut TestAppContext) {
+    let (desk, vcx) = desk(cx);
+    let input = files_of(&[("large.pdf", &large_pdf("large"))]);
+    let file = input.path().join("large.pdf");
+    let before = pieces_stored(&desk);
+    // Room for the book and not for its copy among the backups.
+    vcx.update(|_, cx| books::pretend_free_space(220 * 1024 * 1024, cx));
+    let report = import(&desk, vec![file.clone()], vcx);
+    assert_eq!(report.not_added(), 1);
+    assert_eq!(
+        last_note(&desk, vcx).0,
+        "“large.pdf” was not added: a book is kept twice, the second time among the backups, so \
+         this one needs 234 MB of free space, and the disk has 220 MB"
+    );
+    assert_eq!(pieces_stored(&desk), before);
+    vcx.update(|_, cx| books::pretend_free_space(240 * 1024 * 1024, cx));
+    assert_eq!(import(&desk, vec![file.clone()], vcx).added(), 1);
+    // A file the library has needs nothing.
+    vcx.update(|_, cx| books::pretend_free_space(0, cx));
+    assert_eq!(import(&desk, vec![file], vcx).there_already(), 1);
+}
+
 #[gpui::test]
 fn an_item_opened_while_a_book_is_added_stays_open(cx: &mut TestAppContext) {
     let (desk, vcx) = desk(cx);

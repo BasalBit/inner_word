@@ -30,7 +30,7 @@ use innerword_book_web::{
     bridge::{By, Layout, Message, Placed, Ready, Status, Tab, Tool},
 };
 use innerword_library::{
-    DocumentId, Library,
+    DocumentId, Library, StoreError,
     store::{FileId, ImageFile},
 };
 use innerword_ui::theme::ActiveTheme as _;
@@ -56,6 +56,10 @@ pub const BOOK_COLLECT_PATIENCE: std::time::Duration = std::time::Duration::from
 
 /// The message of a write that a test lets fail.
 pub const FAILED_ON_PURPOSE: &str = "the library is busy";
+
+/// What a book leaves free on the disk, beside itself and its copy among the
+/// backups: the texts are saved on the same one.
+pub const ROOM_LEFT: u64 = 200 * 1024 * 1024;
 
 // ----- what a test does to the writes ------------------------------------------------
 
@@ -108,6 +112,21 @@ pub(crate) fn book_write_gate(cx: &mut App) -> Option<Answer<()>> {
     Some(rx)
 }
 
+/// How much the disk has left, as a test wants it.
+struct PretendedFreeSpace(u64);
+
+impl Global for PretendedFreeSpace {}
+
+/// From now on the disk of every library has `bytes` left when a book is
+/// added (tests).
+pub fn pretend_free_space(bytes: u64, cx: &mut App) {
+    cx.set_global(PretendedFreeSpace(bytes));
+}
+
+pub(crate) fn pretended_free_space(cx: &App) -> Option<u64> {
+    cx.try_global::<PretendedFreeSpace>().map(|it| it.0)
+}
+
 // ----- names and sentences ------------------------------------------------------------
 
 /// The host of a book's origin, `innerword-page://<host>/`: its id and the
@@ -115,6 +134,27 @@ pub(crate) fn book_write_gate(cx: &mut App) -> Option<Answer<()>> {
 /// reasons [`crate::pages::page_host`] gives.
 pub fn book_host(id: DocumentId, created_at: i64) -> String {
     format!("book-{}-{created_at}", id.0)
+}
+
+/// Why the library did not take something, in a reader's words where there
+/// are some.
+pub(crate) fn why(error: &StoreError) -> String {
+    if error.is_disk_full() {
+        "the disk is full".to_string()
+    } else if error.is_busy() {
+        "another program is writing to the library".to_string()
+    } else {
+        error.to_string()
+    }
+}
+
+/// "640 MB" or "2.4 GB".
+pub(crate) fn size_in_words(bytes: u64) -> String {
+    let gb = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    match gb >= 1.0 {
+        true => format!("{gb:.1} GB"),
+        false => format!("{} MB", (gb * 1024.0).round()),
+    }
 }
 
 /// The endings of files that are read in as books when they are dropped,

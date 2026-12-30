@@ -27,6 +27,7 @@ mod collect;
 mod copy;
 pub(crate) mod file;
 mod scan;
+mod unfinished;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -41,6 +42,7 @@ use crate::paths::{images_backup_path, images_path};
 pub use collect::{IMAGE_RETENTION_MS, ImagesCollected, collect_unused_images, mark_unused_images};
 pub use copy::{IMAGE_BACKUP_SLICE_BYTES, ImagesBackedUp, back_up_all_images, back_up_images};
 pub use file::ImageFile;
+pub use unfinished::NewBookFile;
 
 /// The images databases of the library at `database` that were found damaged and moved
 /// aside (`images.db.damaged-<unix ms>` beside the library, the same in the backups

@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use rusqlite::ErrorCode;
+
 use crate::documents::{ContentStamp, DocumentKind};
 use crate::images::FileId;
 
@@ -123,6 +125,32 @@ pub enum StoreError {
         /// The stamp of the content the row has now.
         stored: ContentStamp,
     },
+}
+
+impl StoreError {
+    /// Whether another program was writing to the library for longer than a write waits: the
+    /// same write may go well later, and the next one would wait as long.
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self.code(),
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+        )
+    }
+
+    /// Whether the disk has no room left.
+    pub fn is_disk_full(&self) -> bool {
+        match self {
+            StoreError::Io(error) => error.kind() == std::io::ErrorKind::StorageFull,
+            _ => self.code() == Some(ErrorCode::DiskFull),
+        }
+    }
+
+    fn code(&self) -> Option<ErrorCode> {
+        match self {
+            StoreError::Sqlite(error) => error.sqlite_error_code(),
+            _ => None,
+        }
+    }
 }
 
 fn wrong_kind_message(id: i64, kind: DocumentKind, saving: DocumentKind) -> String {

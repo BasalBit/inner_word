@@ -1,7 +1,8 @@
 //! The collector: the only thing that ever deletes the bytes of an image or of a file of a
-//! page.
+//! page or a book that something named once.
 //!
-//! Nothing else does: not a purge, not emptying the trash, not the pruning of version
+//! Nothing else does (an import of a book that came to nothing takes its own pieces along,
+//! `unfinished.rs`): not a purge, not emptying the trash, not the pruning of version
 //! snapshots, not the `innerword` tool. Deleting a document frees the space of its pictures,
 //! and deleting a page the space of its files, only later, and only through here.
 //!

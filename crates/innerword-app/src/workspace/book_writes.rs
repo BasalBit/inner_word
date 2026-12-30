@@ -12,6 +12,8 @@ use innerword_library::{
     store::{Store, StoreError},
 };
 
+use crate::books;
+
 /// A place to store, in the words of [`NewBookPlace`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlaceWrite {
@@ -97,7 +99,10 @@ impl BookWrites {
     }
 
     /// Writes everything through `store`, each by itself, so that one that
-    /// cannot be stored keeps no other from it.
+    /// cannot be stored keeps no other from it. Only when another program is
+    /// writing to the library the rest is not tried: each of a page full of
+    /// strokes would wait for as long, and at an end of the app the window
+    /// with it.
     pub fn write(self, store: &mut Store, id: DocumentId, fail: bool) -> Written {
         self.write_with(fail, |write| match write {
             OneWrite::Place(place) => store.set_book_place(id, &place).map(Some),
@@ -113,10 +118,14 @@ impl BookWrites {
         mut write: impl FnMut(OneWrite<'_>) -> Result<Option<BookReading>, StoreError>,
     ) -> Written {
         let mut done = Written::default();
+        let mut busy = false;
         let mut one = |write_one: OneWrite<'_>, done: &mut Written| -> bool {
+            if busy {
+                return false;
+            }
             if fail {
                 done.why
-                    .get_or_insert_with(|| crate::books::FAILED_ON_PURPOSE.to_string());
+                    .get_or_insert_with(|| books::FAILED_ON_PURPOSE.to_string());
                 return false;
             }
             match write(write_one) {
@@ -131,7 +140,8 @@ impl BookWrites {
                     true
                 }
                 Err(error) => {
-                    done.why.get_or_insert_with(|| error.to_string());
+                    busy = error.is_busy();
+                    done.why.get_or_insert_with(|| books::why(&error));
                     false
                 }
             }
@@ -298,6 +308,37 @@ mod tests {
         assert_eq!(stored, ["0.4", "two"]);
         assert_eq!(done.failed.notes, [note(1, "one")]);
         assert!(done.why.is_some() && !done.gone);
+    }
+
+    #[test]
+    fn a_library_another_program_writes_to_is_waited_for_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let mut store = Store::open(&path).unwrap();
+        let id = store
+            .create_book(None, "Walden", r#"{"parts":[]}"#)
+            .unwrap()
+            .id;
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let mut writes = BookWrites::default();
+        writes.at(at(0.4, true));
+        for uid in 0..20 {
+            writes.note(note(uid, "a stroke"));
+        }
+        let begun = std::time::Instant::now();
+        let done = writes.clone().write(&mut store, id, false);
+        assert!(
+            begun.elapsed().as_secs() < 9,
+            "each waited by itself: {:?}",
+            begun.elapsed()
+        );
+        assert_eq!(done.failed, writes, "all of it waits, in its order");
+        assert!(done.why.is_some());
+        other.execute_batch("ROLLBACK").unwrap();
+        let done = done.failed.write(&mut store, id, false);
+        assert!(done.failed.is_empty() && done.why.is_none());
+        assert_eq!(store.book_notes(id).unwrap().len(), 20);
     }
 
     #[test]

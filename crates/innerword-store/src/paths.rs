@@ -7,6 +7,7 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -149,6 +150,20 @@ pub fn images_path(database_path: &Path) -> PathBuf {
 /// `images.db` in its backups directory ([`backups_dir`]).
 pub fn images_backup_path(database_path: &Path) -> PathBuf {
     backups_dir(database_path).join(IMAGES_FILE_NAME)
+}
+
+/// How many bytes the disk that `path` is on has left; `None` when nothing says so.
+pub fn free_space(path: &Path) -> Option<u64> {
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut disk = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: the path ends in a zero and the system fills the whole of what it is given.
+    let disk = unsafe {
+        if libc::statvfs(path.as_ptr(), disk.as_mut_ptr()) != 0 {
+            return None;
+        }
+        disk.assume_init()
+    };
+    Some(u64::from(disk.f_bavail).saturating_mul(disk.f_frsize))
 }
 
 /// Where the data directory is by name, without looking at the disk: the variable when it

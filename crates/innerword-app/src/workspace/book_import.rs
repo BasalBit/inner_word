@@ -13,8 +13,13 @@
 //!   there, with its place and its notes; one in the trash comes back.
 //! - **A refusal** is a sentence: alone it is the toast, among several books
 //!   "Show Why" has them all ([`crate::page_report`]).
-//! - **Cancel** stops between two pieces; what was stored of a book that was
-//!   not finished is named by nothing and goes with the collector.
+//! - **Cancel** stops between two pieces. What was stored of a book that is
+//!   not added in the end (cancelled, the disk full, its row not written)
+//!   goes again at once ([`NewBookFile`]), or a disk that a book filled
+//!   would have nothing left for the next save of a text.
+//! - **A book needs its size twice**, once in the library and once in the
+//!   copy among the backups, and [`books::ROOM_LEFT`] stays free beside it:
+//!   where the disk has less, nothing is stored and the sentence says so.
 //! - A note says what is going on after [`NOTE_DELAY`], and behaves
 //!   as the note about pages does (`page_import.rs`).
 
@@ -26,13 +31,17 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     time::Duration,
 };
 
 use gpui::{AsyncWindowContext, Context, Entity, Task, WeakEntity, Window, prelude::*};
 use innerword_book::{Manifest, Pieces, Refusal, Stopped, sniff};
-use innerword_library::{DocumentId, FolderId, StoreError, store::ImageFile};
+use innerword_library::{
+    DocumentId, FolderId, StoreError,
+    store::{FileId, NewBookFile, free_space},
+};
 use innerword_ui::{
     ModalPlacement, Toast, ToastLayer,
     toast::{MAX_VISIBLE, ToastId},
@@ -467,7 +476,7 @@ impl Workspace {
                 bytes: manifest.len,
             },
             Err(error) => BookOutcome::NotAdded {
-                sentence: not_stored(&title, &error.to_string()),
+                sentence: not_stored(&title, &error),
             },
         };
         (title, outcome)
@@ -656,8 +665,17 @@ fn cancelled(path: &Path) -> AddedBook {
     }
 }
 
-fn not_stored(name: &str, why: &str) -> String {
-    format!("“{name}” could not be stored in the library ({why}).")
+fn not_stored(name: &str, error: &StoreError) -> String {
+    format!("“{name}” was not added: {}.", books::why(error))
+}
+
+fn no_room(name: &str, needs: u64, free: u64) -> String {
+    format!(
+        "“{name}” was not added: a book is kept twice, the second time among the backups, so this \
+         one needs {} of free space, and the disk has {}.",
+        books::size_in_words(needs),
+        books::size_in_words(free)
+    )
 }
 
 /// The task: every gesture, one book after the other, until none waits.
@@ -692,8 +710,9 @@ enum Heard {
     /// So much of it was read, in percent.
     Read(u8),
     /// Read to its end: its manifest, and its pieces when nothing stored
-    /// them yet (a library in memory).
-    Whole(Box<Manifest>, Vec<Vec<u8>>),
+    /// them yet (a library in memory). The thread waits for a word that the
+    /// book has its row; without one, what it stored goes again.
+    Whole(Box<Manifest>, Vec<Vec<u8>>, mpsc::Sender<()>),
     /// Refused, or not stored: the sentence.
     Not(String),
 }
@@ -721,12 +740,13 @@ async fn add_one(
         name: name.clone(),
         percent,
     };
-    let (database, stop) = this
+    let (database, stop, pretended) = this
         .update(cx, |this, cx| {
             this.set_books_progress(now(0), cx);
             (
                 this.library.read(cx).path().map(Path::to_path_buf),
                 this.adding_books.stop.clone(),
+                books::pretended_free_space(cx),
             )
         })
         .ok()?;
@@ -736,20 +756,39 @@ async fn add_one(
         let spawned = std::thread::Builder::new()
             .name("inner-word-book".to_string())
             .spawn(move || {
+                let mut stored = database.as_deref().map(NewBookFile::beside);
+                let room = || pretended.or_else(|| free_space(database.as_deref()?.parent()?));
                 // A file that brings the reading down is refused, or the
                 // import would wait for it for ever.
                 let reading = std::panic::AssertUnwindSafe(|| {
-                    read_book(&path, database.as_deref(), &stop, |percent| {
+                    read_book(&path, stored.as_mut(), room, &stop, |percent| {
                         heard.push(Heard::Read(percent)).ok();
                     })
                 });
                 let end = std::panic::catch_unwind(reading).unwrap_or_else(|_| {
                     let name = books::input_name(&path);
-                    Some(Heard::Not(format!("“{name}” could not be read.")))
+                    End::Not(format!("“{name}” could not be read."))
                 });
-                // Cancelled, nobody listens any more.
-                if let Some(end) = end {
-                    heard.push(end).ok();
+                match end {
+                    End::Whole(manifest, kept) => {
+                        let (added, has_its_row) = mpsc::channel();
+                        heard.push(Heard::Whole(manifest, kept, added)).ok();
+                        // The word can come from nowhere else once the task
+                        // that listens has gone.
+                        drop(heard);
+                        if has_its_row.recv().is_ok()
+                            && let Some(stored) = stored
+                        {
+                            stored.keep();
+                        }
+                    }
+                    // Said once the disk has its room again.
+                    End::Not(sentence) => {
+                        drop(stored);
+                        heard.push(Heard::Not(sentence)).ok();
+                    }
+                    // Nobody listens any more.
+                    End::Cancelled => {}
                 }
             });
         if let Err(error) = spawned {
@@ -764,7 +803,7 @@ async fn add_one(
                     .ok()?;
             }
             Heard::Not(sentence) => return made(name, BookOutcome::NotAdded { sentence }),
-            Heard::Whole(manifest, pieces) => {
+            Heard::Whole(manifest, pieces, added) => {
                 let (title, outcome) = this
                     .update(cx, |this, cx| {
                         let stored = this.library.update(cx, |library, _| {
@@ -777,12 +816,15 @@ async fn add_one(
                             Err(error) => (
                                 name.clone(),
                                 BookOutcome::NotAdded {
-                                    sentence: not_stored(&name, &error.to_string()),
+                                    sentence: not_stored(&name, &error),
                                 },
                             ),
                         }
                     })
                     .ok()?;
+                if !matches!(outcome, BookOutcome::NotAdded { .. }) {
+                    added.send(()).ok();
+                }
                 return made(title, outcome);
             }
         }
@@ -792,28 +834,44 @@ async fn add_one(
 /// Why the reading of a file stopped at a piece.
 enum Stop {
     Cancelled,
-    Store(String),
+    /// The disk has not enough left: how much the book needs, and how much
+    /// there is without it.
+    NoRoom {
+        needs: u64,
+        free: u64,
+    },
+    Store(StoreError),
+}
+
+/// How the reading of a file ended.
+enum End {
+    /// Read whole: its manifest, and its pieces when nothing stored them.
+    Whole(Box<Manifest>, Vec<Vec<u8>>),
+    /// Refused, or not stored: the sentence.
+    Not(String),
+    Cancelled,
 }
 
 /// Reads the file at `path` as a book: what it is by its bytes, then its
-/// pieces, each stored as it comes in the `images.db` beside `database`.
-/// `None` when it was cancelled. On a thread of its own.
+/// pieces, each put into `stored` as it comes, while `room` says that the
+/// disk has enough left. On a thread of its own.
 fn read_book(
     path: &Path,
-    database: Option<&Path>,
+    mut stored: Option<&mut NewBookFile>,
+    room: impl Fn() -> Option<u64>,
     stop: &AtomicBool,
     mut read: impl FnMut(u8),
-) -> Option<Heard> {
+) -> End {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let refused = |refusal: Refusal| Some(Heard::Not(refusal.sentence(&name)));
+    let refused = |refusal: Refusal| End::Not(refusal.sentence(&name));
     if path.is_dir() {
-        return Some(Heard::Not(format!(
+        return End::Not(format!(
             "“{name}” is a folder and not a file. A book kept as a folder can be exported from \
              the app it is in, as an EPUB file."
-        )));
+        ));
     }
     let mut file = match File::open(path) {
         Ok(file) => file,
@@ -827,35 +885,43 @@ fn read_book(
     if let Err(error) = file.rewind() {
         return refused(error.into());
     }
-    let mut stored = database.map(ImageFile::beside);
     let mut kept = Vec::new();
+    let mut before = 0;
     let pieces = Pieces::read(file, |piece| {
         if stop.load(Ordering::Acquire) {
             return Err(Stop::Cancelled);
         }
         match &mut stored {
             Some(stored) => {
-                let info = stored
-                    .put_file(piece.bytes)
-                    .map_err(|error| Stop::Store(error.to_string()))?;
-                if info.id.to_hex() != piece.file {
-                    return Err(Stop::Store(
-                        "a part of it is not what its name says".to_string(),
-                    ));
+                let there = match FileId::parse(piece.file) {
+                    Some(id) => stored.is_there(&id).map_err(Stop::Store)?,
+                    None => false,
+                };
+                // Nothing is needed for a piece the library has: a file that
+                // is added a second time.
+                let needs = 2 * len.saturating_sub(before) + books::ROOM_LEFT;
+                if !there && let Some(free) = room().filter(|free| *free < needs) {
+                    // Said of the whole book: what is stored of it goes again.
+                    return Err(Stop::NoRoom {
+                        needs: needs + 2 * before.min(len),
+                        free: free + before,
+                    });
                 }
+                stored.put(piece.bytes).map_err(Stop::Store)?;
             }
             None => kept.push(piece.bytes.to_vec()),
         }
+        before = piece.read;
         read((piece.read.min(len) * 100 / len) as u8);
         Ok(())
     });
     match pieces {
-        Ok(pieces) => Some(Heard::Whole(
-            Box::new(Manifest::new(&name, sniffed, pieces)),
-            kept,
-        )),
+        Ok(pieces) => End::Whole(Box::new(Manifest::new(&name, sniffed, pieces)), kept),
         Err(Stopped::Refused(refusal)) => refused(refusal),
-        Err(Stopped::ByCaller(Stop::Cancelled)) => None,
-        Err(Stopped::ByCaller(Stop::Store(why))) => Some(Heard::Not(not_stored(&name, &why))),
+        Err(Stopped::ByCaller(Stop::Cancelled)) => End::Cancelled,
+        Err(Stopped::ByCaller(Stop::NoRoom { needs, free })) => {
+            End::Not(no_room(&name, needs, free))
+        }
+        Err(Stopped::ByCaller(Stop::Store(error))) => End::Not(not_stored(&name, &error)),
     }
 }

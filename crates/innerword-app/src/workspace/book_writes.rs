@@ -8,7 +8,7 @@
 
 use innerword_book::{Note, Place};
 use innerword_library::{
-    BookReading, DocumentId, NewBookNote, NewBookPlace,
+    BookNote, BookReading, DocumentId, NewBookNote, NewBookPlace,
     store::{Store, StoreError},
 };
 
@@ -189,6 +189,44 @@ impl BookWrites {
         done
     }
 
+    /// What [`Self::to_json`] wrote; `None` when some of it cannot be read.
+    pub fn from_json(kept: &serde_json::Value) -> Option<BookWrites> {
+        let list = |name: &str| kept.get(name)?.as_array();
+        let mut writes = BookWrites::default();
+        for place in list("places")? {
+            writes.places.push(PlaceWrite {
+                place: Place::from_json(&place.get("place")?.to_string()).ok()?,
+                label: place.get("label")?.as_str()?.to_string(),
+                by_reading: place.get("read")?.as_bool()?,
+            });
+        }
+        for note in list("notes")? {
+            writes.note(NoteWrite::Put(Note::from_json(&note.to_string()).ok()?));
+        }
+        for uid in list("deleted_notes")? {
+            writes.note(NoteWrite::Delete(uid.as_str()?.to_string()));
+        }
+        Some(writes)
+    }
+
+    /// Without what the library was told later than `then`: `reading` and
+    /// `notes` as it has them.
+    pub fn not_newer_there(
+        mut self,
+        then: i64,
+        reading: Option<&BookReading>,
+        notes: &[BookNote],
+    ) -> BookWrites {
+        if reading.is_some_and(|reading| reading.updated_at > then) {
+            self.places.clear();
+        }
+        self.notes.retain(|write| {
+            let there = notes.iter().find(|note| note.uid == write.uid());
+            there.is_none_or(|note| note.updated_at <= then)
+        });
+        self
+    }
+
     /// Everything here as JSON, for the file that keeps it when a book closes
     /// and the library would not take it.
     pub fn to_json(&self) -> serde_json::Value {
@@ -308,6 +346,47 @@ mod tests {
         assert_eq!(stored, ["0.4", "two"]);
         assert_eq!(done.failed.notes, [note(1, "one")]);
         assert!(done.why.is_some() && !done.gone);
+    }
+
+    #[test]
+    fn a_file_is_read_as_it_was_written_and_says_nothing_over_what_came_later() {
+        let mut writes = BookWrites::default();
+        writes.at(at(0.6, true));
+        writes.at(at(0.2, false));
+        writes.note(note(1, "one"));
+        writes.note(note(2, "two"));
+        writes.note(NoteWrite::Delete(format!("{:032x}", 3)));
+        assert_eq!(
+            BookWrites::from_json(&writes.to_json()),
+            Some(writes.clone())
+        );
+        let mut torn = writes.to_json();
+        torn["notes"][1]["kind"] = serde_json::json!("scent");
+        assert_eq!(BookWrites::from_json(&torn), None);
+
+        let mut store = Store::open_in_memory().unwrap();
+        let id = store
+            .create_book(None, "Walden", r#"{"parts":[]}"#)
+            .unwrap()
+            .id;
+        assert!(
+            writes
+                .clone()
+                .write(&mut store, id, false)
+                .failed
+                .is_empty()
+        );
+        let reading = store.book_reading(id).unwrap().unwrap();
+        let notes = store.book_notes(id).unwrap();
+        let there = |then: i64| {
+            let writes = writes.clone();
+            writes.not_newer_there(then, Some(&reading), &notes)
+        };
+        assert_eq!(there(reading.updated_at.max(notes[1].updated_at)), writes);
+        // Only what the library does not have at all is news.
+        let mut gone = BookWrites::default();
+        gone.note(NoteWrite::Delete(format!("{:032x}", 3)));
+        assert_eq!(there(0), gone);
     }
 
     #[test]

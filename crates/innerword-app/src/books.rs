@@ -213,6 +213,15 @@ pub fn recovered_file_name(id: DocumentId, what: &str, now_ms: i64) -> String {
     format!("book-{}-{what}{now_ms}.json", id.0)
 }
 
+/// When the file `name` ([`recovered_file_name`]) kept what book `id` could
+/// not store; `None` for any other file, and for a single note's.
+pub(crate) fn recovered_at(id: DocumentId, name: &str) -> Option<i64> {
+    name.strip_prefix(&format!("book-{}-", id.0))?
+        .strip_suffix(".json")?
+        .parse()
+        .ok()
+}
+
 /// The sentence of pages' engine worded for books, as
 /// [`crate::boards::whiteboards_sentence`] words it for whiteboards.
 pub fn books_sentence(pages: &str) -> String {

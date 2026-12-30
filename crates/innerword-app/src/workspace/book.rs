@@ -12,7 +12,8 @@
 //! - **A note is stored when its message is in.** What the library would not
 //!   take stays in [`BookWrites`], is tried again every few seconds, and the
 //!   status bar says so with the reason; what is still not stored at an end
-//!   goes into a file beside the library ([`books::recovered_file_name`]).
+//!   goes into a file beside the library ([`books::recovered_file_name`]),
+//!   and from there into the library when the book is opened again.
 //! - **One write at a time**: a batch under way in the background is settled
 //!   before the main thread writes, so nothing older can land after it.
 //! - **The calls** ([`Workspace::book_call`]) do everything a command asks of
@@ -54,6 +55,7 @@ use super::{
     session::RETRY_DELAY,
 };
 use crate::{
+    boards,
     books::{self, BOOK_VIEW, BookCell, SharedCell},
     pages,
 };
@@ -402,6 +404,7 @@ impl Workspace {
                 return false;
             }
         };
+        self.take_back_what_was_kept(id, &title, &manifest.sha256, cx);
         let notes = match self.library.read(cx).book_notes(id) {
             Ok(notes) => notes,
             Err(error) => {
@@ -924,13 +927,7 @@ impl Workspace {
         book.retry = None;
         let writes = std::mem::take(&mut book.writes);
         let fail = books::book_writes_fail(cx);
-        let written = self.library.update(cx, |library, cx| {
-            writes.write_with(fail, |write| match write {
-                OneWrite::Place(place) => library.set_book_place(id, &place, cx).map(Some),
-                OneWrite::Put(note) => library.put_book_note(id, &note, cx).map(|_| None),
-                OneWrite::Delete(uid) => library.delete_book_note(id, uid, cx).map(|_| None),
-            })
-        });
+        let written = self.write_book_now(id, writes, fail, cx);
         self.book_written(id, written, cx)
     }
 
@@ -998,6 +995,86 @@ impl Workspace {
         true
     }
 
+    /// What an end before could not store of book `id` and put into a file
+    /// ([`Self::recover_book`]) goes into the library, and the file goes.
+    /// One that cannot be read, or is about another book that had the id,
+    /// stays; so does one the library does not take now.
+    fn take_back_what_was_kept(
+        &mut self,
+        id: DocumentId,
+        title: &str,
+        sha256: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.library.read(cx).path().and_then(boards::recovery_dir);
+        let Some(files) = dir.and_then(|dir| std::fs::read_dir(dir).ok()) else {
+            return;
+        };
+        let mut files: Vec<(i64, PathBuf)> = files
+            .flatten()
+            .filter_map(|file| {
+                let name = file.file_name();
+                Some((books::recovered_at(id, name.to_str()?)?, file.path()))
+            })
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        files.sort();
+        // As it is before any of them: a later file says it newer than an
+        // earlier one.
+        let library = self.library.read(cx);
+        let (Ok(reading), Ok(notes)) = (library.book_reading(id), library.book_notes(id)) else {
+            return;
+        };
+        let fail = books::book_writes_fail(cx);
+        let mut taken = false;
+        for (then, path) in files {
+            let kept = std::fs::read(&path)
+                .ok()
+                .and_then(|kept| serde_json::from_slice::<serde_json::Value>(&kept).ok())
+                .filter(|kept| kept["book"]["sha256"] == sha256);
+            let Some(writes) = kept.as_ref().and_then(BookWrites::from_json) else {
+                continue;
+            };
+            let writes = writes.not_newer_there(then, reading.as_ref(), &notes);
+            let holds_some = !writes.is_empty();
+            if !self.write_book_now(id, writes, fail, cx).failed.is_empty() {
+                return;
+            }
+            taken |= holds_some;
+            if let Err(error) = std::fs::remove_file(&path) {
+                eprintln!("Inner Word: {} stays: {error}", path.display());
+            }
+        }
+        if taken {
+            self.show_toast(
+                Toast::new(format!(
+                    "What could not be saved of “{title}” when it was closed is in the library now"
+                ))
+                .success(),
+                cx,
+            );
+        }
+    }
+
+    /// Writes `writes` into the library on this thread.
+    fn write_book_now(
+        &mut self,
+        id: DocumentId,
+        writes: BookWrites,
+        fail: bool,
+        cx: &mut Context<Self>,
+    ) -> Written {
+        self.library.update(cx, |library, cx| {
+            writes.write_with(fail, |write| match write {
+                OneWrite::Place(place) => library.set_book_place(id, &place, cx).map(Some),
+                OneWrite::Put(note) => library.put_book_note(id, &note, cx).map(|_| None),
+                OneWrite::Delete(uid) => library.delete_book_note(id, uid, cx).map(|_| None),
+            })
+        })
+    }
+
     /// Writes `text` into a new file of the folder where things that could
     /// not be saved go; `None` when that failed too, or the library has no
     /// folder.
@@ -1010,7 +1087,7 @@ impl Workspace {
     ) -> Option<PathBuf> {
         let library = self.library.read(cx);
         let now = library.clock().now_ms();
-        let dir = library.path().and_then(crate::boards::recovery_dir)?;
+        let dir = library.path().and_then(boards::recovery_dir)?;
         let path = dir.join(books::recovered_file_name(id, what, now));
         match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, text)) {
             Ok(()) => Some(path),

@@ -819,6 +819,54 @@ fn what_cannot_be_stored_goes_into_a_file_when_the_app_quits(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn what_went_into_a_file_is_in_the_book_when_it_is_opened_again(cx: &mut TestAppContext) {
+    let (desk, vcx) = reading(cx);
+    desk.fake.read_to(5);
+    let gone = desk.fake.draw_in_book(true);
+    let kept = desk.fake.draw_in_book(true);
+    vcx.run_until_parked();
+    writes_fail(true, vcx);
+    desk.fake.read_to(13);
+    let line = desk.fake.draw_in_book(true);
+    desk.fake.delete_in_book(&gone);
+    vcx.run_until_parked();
+    desk.open(desk.text, vcx);
+    assert_eq!(desk.recovered().len(), 1);
+    // A file of another book that had this id, and one nobody can read.
+    let dir = desk.dir.path().join("Recovered");
+    let file: Value = serde_json::from_str(&desk.recovered()[0]).unwrap();
+    let mut other = file.clone();
+    other["book"]["sha256"] = json!("0".repeat(64));
+    let other_file = dir.join(format!("book-{}-1.json", desk.book.0));
+    std::fs::write(&other_file, other.to_string()).unwrap();
+    let broken = dir.join(format!("book-{}-2.json", desk.book.0));
+    std::fs::write(&broken, "{\"places\": [").unwrap();
+    writes_fail(false, vcx);
+    desk.open(desk.book, vcx);
+    let mut wanted = vec![kept, line];
+    wanted.sort();
+    assert_eq!(
+        desk.note_uids(vcx),
+        wanted,
+        "drawn, and the deleted one gone"
+    );
+    assert_eq!(desk.served()["place"]["page"], 13);
+    assert_eq!(desk.recovered().len(), 2);
+    assert!(other_file.exists() && broken.exists());
+    let said = "What could not be saved of “Walden” when it was closed is in the library now";
+    assert!(desk.toasts(vcx).iter().any(|toast| toast == said));
+    // A library that still takes nothing: the file stays.
+    writes_fail(true, vcx);
+    let next = desk.fake.draw_in_book(true);
+    vcx.run_until_parked();
+    desk.open(desk.text, vcx);
+    assert_eq!(desk.recovered().len(), 3);
+    desk.open(desk.book, vcx);
+    assert_eq!(desk.note_uids(vcx), wanted);
+    assert!(desk.recovered().iter().any(|file| file.contains(&next)));
+}
+
+#[gpui::test]
 fn a_book_is_not_loaded_again_over_what_could_not_be_stored(cx: &mut TestAppContext) {
     let (desk, vcx) = reading(cx);
     writes_fail(true, vcx);

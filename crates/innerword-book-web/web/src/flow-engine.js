@@ -84,7 +84,7 @@ export class FlowEngine {
     view.addEventListener("wheel", (event) => this.#wheel(event), { passive: false });
     this.#layout();
     this.restyle(false);
-    await this.go(place ?? { fraction: 0 });
+    await this.#shows(place ?? { fraction: 0 });
   }
   close() {
     try {
@@ -142,7 +142,7 @@ export class FlowEngine {
     this.view.classList.toggle("dim", this.still && this.reader.dims);
     if (!this.still) renderer.setStyles(this.#styles());
     if (!again) return;
-    if (this.still && this.book.rendition.spread !== this.#spreadNow(this.reader.settings)) return this.#show(this.#place);
+    if (this.still && this.book.rendition.spread !== this.#spreadNow(this.reader.settings)) return this.#inTurn(() => this.#show(this.#place));
     this.#layout();
     for (const index of this.#docs.keys()) this.#marksOf(index);
     // Another size or theme lays the text out again, and foliate stops a little further on.
@@ -150,7 +150,7 @@ export class FlowEngine {
   }
   /** Shows the reader's place again, after a turn that is under way. */
   #stay() {
-    return this.#inTurn(() => this.go(this.#place));
+    return this.#inTurn(() => this.#shows(this.#place));
   }
   #width = 0;
   #resized() {
@@ -339,8 +339,15 @@ export class FlowEngine {
       return `${Math.round(note.sort * 100)} %`;
     }
   }
-  /** Goes somewhere without its being read. */
-  async #goTo(target) {
+  /** Goes somewhere without its being read, once what moves the view now is over. */
+  #goTo(target) {
+    return this.#inTurn(() => this.#moveTo(target));
+  }
+  go(place) {
+    return this.#inTurn(() => this.#shows(place));
+  }
+  /** Only in a turn of its own (`#inTurn`), as `#shows` and `#show`. */
+  async #moveTo(target) {
     this.#going++;
     try {
       if (typeof target === "object") await this.view.goToFraction(target.fraction);
@@ -351,7 +358,7 @@ export class FlowEngine {
       this.#marginals();
     }
   }
-  async go(place) {
+  async #shows(place) {
     if (this.still) {
       const page = place.page ?? Math.round(clamp(place.fraction ?? 0) * (this.pages - 1));
       this.#going++;
@@ -372,11 +379,11 @@ export class FlowEngine {
       }
     }
     if (known) {
-      await this.#goTo(place.cfi);
+      await this.#moveTo(place.cfi);
       // The view shows the page these words are on; the words stay the place.
       this.#place = { cfi: place.cfi, fraction: place.fraction ?? this.#place.fraction };
-    } else if (!place.fraction) await this.#goTo(this.#first());
-    else await this.#goTo({ fraction: clamp(place.fraction) });
+    } else if (!place.fraction) await this.#moveTo(this.#first());
+    else await this.#moveTo({ fraction: clamp(place.fraction) });
   }
   #first() {
     return Math.max(0, this.book.sections.findIndex((section) => section.linear !== "no"));
@@ -391,8 +398,11 @@ export class FlowEngine {
   settle() {
     return this.#busy;
   }
-  /** One after the other: what moves the view. One that fails (a page the book does not have)
-   * keeps no later one from it. */
+  /** One after the other: **everything that moves the view**. foliate shows a chapter in a frame
+   * and waits for it to load; a second movement meanwhile takes that frame away, and the first
+   * one would wait for ever, with every turn behind it. One that fails (a page the book does not
+   * have) keeps no later one from it. What runs in here moves by `#moveTo`, `#shows` or the
+   * view itself, never by `go`, which would wait for itself. */
   #inTurn(run) {
     const done = this.#busy.then(run);
     this.#busy = done.catch(() => {});

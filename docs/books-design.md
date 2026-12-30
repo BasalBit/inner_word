@@ -343,6 +343,13 @@ for a place that failed came together with their tests (`innerword-web`'s cases 
 - **A long scan**: pdf.js looks for the last page and asks for hundreds of stretches of the file at once, which
   held 64 threads. The page now asks for four at a time, in the order of the file.
 
+- **Two movements at once** ended the turning of an EPUB, a Kindle book, an FB2 or a comic for good: foliate
+  shows a section in a frame and waits for it to load, a second movement took that frame away, and the first
+  one waited for ever with every turn behind it. Turns waited for each other; a jump, a link, a find's result
+  and a change to two pages did not. Everything that moves the view is one queue now (`flow-engine.js`,
+  `#inTurn`). Seen on a loaded Mac in 5 of 18 runs of `book_told`; held by `book_astray` with thirty movements
+  that nobody waits for, which the reader before it fails for all three layouts.
+
 Measured in the debug build:
 
 | | |
@@ -367,4 +374,4 @@ holds.
 **Checked by hand only, or by nothing**: a real pen, trackpad or mouse on the page and in a flowing book, a
 drop from the Finder, the open and the save panel, the keys and the menu bar in a window that is really active,
 a link of a book opening the browser, the clipboard, a macOS older than this one, an Intel Mac, books of many
-publishers, a book on the disk image (`scripts/bundle.sh` has a smoke test for one that was never run).
+publishers. `scripts/bundle.sh` adds a book to the bundled app and exports it with the bundled tool (its smoke test).

@@ -17,7 +17,7 @@
     "src/clean.js": "7a0f8add8c229279326d91ba40ac89d3b0649fffeba0415be12a9c25cb46f321",
     "src/colors.js": "c874e5bdcd68d4978edf47b69d863fd79b18d2f1aac3cbad48e047ddb08b423c",
     "src/dom.js": "86232e2cfaa57394847c100c458d1024c789fd69a373d52e6a54e56cdfa987c8",
-    "src/flow-engine.js": "4b22e6b0f69e55b6760100a8cd007f35a04608913d4da2a4480ed166973a611a",
+    "src/flow-engine.js": "ac1fa1a04209476208a824a4741e71d4448bf26f0d43dc338474facbd54601ba",
     "src/geometry.js": "8aec81e1ed182e3b7db6d872c45677a793fcbc28800669a06ace83cbcd7eef1e",
     "src/index.html": "a6109c1c5e0dbacd0112ff5fdacb4da1b19a644ab52e18b89c5352ced60b3899",
     "src/keys.js": "716f0d1bc0beb52b6a1b996381b2f0d7b7d864787a2081b5538125c0ecd9367f",

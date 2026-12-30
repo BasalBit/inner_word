@@ -930,6 +930,62 @@ pub(super) fn nothing_stands_still_or_goes_astray(report: &mut Report, rules: &P
         );
     }
 
+    // Everything that moves the view, and nobody waits for any of it: the chapter that one
+    // movement loads is not taken away by the next, which left every later turn waiting.
+    for (kind, layout, bytes) in [
+        ("epub", "text", river_epub()),
+        (
+            "epub",
+            "still pages",
+            epub_of(&vec![pages[0].clone(); 6], &[], still),
+        ),
+        ("cbz", "comic", comic()),
+        ("pdf", "pdf", pdf(24)),
+    ] {
+        let book = Book::open(&bytes, &How::new(kind), rules);
+        let mut answered = Vec::new();
+        for round in 0..3 {
+            answered.push(book.js(&format!(
+                r#"
+                const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+                const call = (name, argument) => window.innerwordBook.call(name, argument ? JSON.stringify(argument) : "");
+                const moves = [
+                    () => call("go", {{ place: {{ fraction: 0.5 }} }}),
+                    () => call("turn", {{ by: 1 }}),
+                    () => call("go", {{ place: {{ fraction: 0.9 }} }}),
+                    () => call("back"),
+                    () => call("turn", {{ by: -1 }}),
+                    () => call("side", {{ tab: "contents" }}),
+                    () => call("go", {{ place: {{ fraction: 0.2 }} }}),
+                    () => call("side", {{ tab: null }}),
+                    () => call("furthest"),
+                    () => call("collect"),
+                ];
+                const all = [];
+                for (let i = 0; i < 30; i++) {{
+                    all.push(moves[(i * 7 + {round}) % moves.length]());
+                    if (i % 5 === 4) await sleep((i * 13) % 70);
+                }}
+                return await Promise.race([Promise.allSettled(all).then(() => "all"), sleep(12000).then(() => "not all")]);
+                "#
+            )));
+        }
+        go_to(&book, 0.);
+        wait(Duration::from_millis(300));
+        let from = share(&book);
+        book.does(Call::Turn(Turn::Next));
+        testing::run_until(Duration::from_secs(3), || share(&book) > from);
+        let on = share(&book);
+        report.check(
+            answered == ["all", "all", "all"] && on > from,
+            &format!("{layout}: many movements at once all end, and the book still turns ({answered:?}, {from} to {on})"),
+        );
+        report.check(
+            book.wrong().is_empty(),
+            &format!("{layout}: and nothing went wrong ({:?})", book.wrong()),
+        );
+    }
+
     // Two pages side by side come back when they are wished for again.
     let shown = |book: &Book| {
         book.js("return String(document.querySelectorAll('foliate-view').length ? [...document.querySelector('foliate-view').renderer.shadowRoot.querySelectorAll('iframe')].filter((f) => f.getBoundingClientRect().width > 0).length : -1);")

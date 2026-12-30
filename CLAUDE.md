@@ -2925,6 +2925,9 @@ kept. The design, with what was built and measured, is `docs/books-design.md`. W
   first** (`collect`, a second at most, `BOOK_COLLECT_PATIENCE`), also a copy of the open book; what
   cannot be stored at an end goes to `Recovered/book-<id>-<ms>.json`. A new way of ending or of
   reading the open book's rows has to do the same.
+- **One movement at a time**: whatever moves the view of a flowing book or a comic goes through one queue
+  (`web/src/flow-engine.js`, `#inTurn`). foliate waits for the frame of a section; a second movement meanwhile
+  takes it away and no page ever turns again. What runs inside the queue never calls `go`, which waits for it.
 - **Going somewhere is not reading**: the contents, a link, a find, a note and Go to Page are jumps,
   which leave a place to go back to (`cmd-[`); "furthest read" moves only by turning and scrolling,
   never back.
@@ -2957,7 +2960,7 @@ kept. The design, with what was built and measured, is `docs/books-design.md`. W
   books with copy protection.
 - **Checked by hand only, or by nothing**: a real pen, trackpad or mouse, a drop from the Finder, the open
   and the save panel, keys and the menu bar in a really active window, a link opening the browser, an
-  older macOS, an Intel Mac, a book in the app of a disk image.
+  older macOS, an Intel Mac.
 
 ## Updates
 

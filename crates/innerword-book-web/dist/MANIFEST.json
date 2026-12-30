@@ -4,7 +4,7 @@
     {
       "path": "BUILD-INFO.json",
       "bytes": 5153,
-      "sha256": "f7ac241adc53810738df89fe8abb05269421290a10cf243927a08059f3f3fa57",
+      "sha256": "0fbd67941aad68259b027894ff626e64e7a2428a18ea5e3fd87555e3e1b7ef06",
       "type": "application/json"
     },
     {
@@ -23,6 +23,12 @@
       "path": "chunk-5NSZPOMO.js",
       "bytes": 510970,
       "sha256": "a205963c9130a52e1f6cde36f8676f26bfb2091ec1d213c84f6773a51023947f",
+      "type": "text/javascript; charset=utf-8"
+    },
+    {
+      "path": "chunk-62IVTBN5.js",
+      "bytes": 46310,
+      "sha256": "158acc1e94f4893077cbfde26f6522a23f197b0dcc3c3f6df754e5bdc29b0dd9",
       "type": "text/javascript; charset=utf-8"
     },
     {
@@ -71,12 +77,6 @@
       "path": "chunk-NXMLJXSA.js",
       "bytes": 21857,
       "sha256": "d051207c158f29c923d5bca5df131053d78fb5e2f2f9ee8ed0a6808c02fe2f18",
-      "type": "text/javascript; charset=utf-8"
-    },
-    {
-      "path": "chunk-OZ7CLWHX.js",
-      "bytes": 46224,
-      "sha256": "e6494edae3b7e3a8c834cdd8369ae619ae71b296c4e6b44131324a111b9aee21",
       "type": "text/javascript; charset=utf-8"
     },
     {
@@ -130,7 +130,7 @@
     {
       "path": "main.js",
       "bytes": 40687,
-      "sha256": "f8be40a162d277a3c38c5eb29f0dbb6b4f0ed7df8434f17c3468d3a69e0db666",
+      "sha256": "945511d3ff8ea5c8c2b687093ce0d4dac6e251ec4421255270a111c543fba328",
       "type": "text/javascript; charset=utf-8"
     },
     {

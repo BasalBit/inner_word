@@ -466,8 +466,9 @@ fn link_at(x: f64, y: f64) -> String {
     try { inner = element.contentDocument; } catch (_) {}
     if (!inner) return '';
     const box = element.getBoundingClientRect();
-    x -= box.left + element.clientLeft;
-    y -= box.top + element.clientTop;
+    const scale = box.width && element.offsetWidth ? box.width / element.offsetWidth : 1;
+    x = (x - box.left) / scale - element.clientLeft;
+    y = (y - box.top) / scale - element.clientTop;
     element = inner.elementFromPoint(x, y);
   }
   return element ? linkOf(element) : '';"#;

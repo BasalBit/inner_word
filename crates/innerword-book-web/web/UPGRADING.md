@@ -18,10 +18,12 @@ again in the new version and change what moved.
    The build fails when a rule of `pdf_viewer.css` it needs is gone, when a licence text is not
    the one it was, and when a file has an ending without a media type.
 3. foliate-js: `vendor/foliate-js` is a copy of the files named in `build.mjs`'s log
-   (`BUILD-INFO.json`, `vendored`) at one commit, unchanged. Copy them anew, change
+   (`BUILD-INFO.json`, `vendored`) at one commit, unchanged there. Copy them anew, change
    `FOLIATE_COMMIT` here and `FOLIATE_COMMIT` in `../src/lib.rs`, and read the licences of its
    own `vendor/` (zip.js, fflate) again. Three imports of its opener are left out; the build
-   counts them (`LEFT_OUT`).
+   counts them (`LEFT_OUT`). Its three closed shadow roots are opened while it builds
+   (`OPENED`): the app looks through them for the link under the pointer before it lets one be
+   opened.
 4. Licences are in `build.mjs` (`LICENSES`) and `licenses/`; read the head of the new
    `pdf.min.mjs`, `pdf.worker.min.mjs` and `pdf_viewer.mjs` for packages inside them.
 5. `CARGO_TARGET_DIR=target-pure cargo test -p innerword-book-web`, then the whole WebKit
@@ -39,7 +41,8 @@ again in the new version and change what moved.
 - **foliate-js** (`flow-engine.js`, `books.js`): `makeBook` is not used, every format is opened
   here (`EPUB`, `MOBI`, `makeFB2`). The event `load` with `doc` and `index`, `relocate` with
   `reason`, `create-overlay`, `draw-annotation`, `show-annotation`, `link` and
-  `external-link`; `getCFI`, `goTo`, `goToFraction`, `search`; that annotations are keyed by
+  `external-link` (the reader presses a link of its own page for it: WebKit opens no window for a
+  click in foliate's sandboxed frame); `getCFI`, `goTo`, `goToFraction`, `search`; that annotations are keyed by
   their CFI, so one place has one mark. The overlayer asks a range for `getClientRects` to draw
   and to hit: the reader gives it the rectangles of the words alone (`#draw`).
 - **Cleaning** (`clean.js`, `books.js`): each section goes through `cleanText` before it becomes a

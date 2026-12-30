@@ -30,6 +30,12 @@ innerword-board-web.workspace = true
 # The converter of agents' skeletons in Rust, held against Excalidraw's own on the export
 # page (the converter's cross-check, `tests/webkit/crosscheck.rs`), on its corpus.
 innerword-board.workspace = true
+# The reader of books (pdf.js and foliate-js built, `dist/`), its messages and calls, and the
+# types of the places and notes it posts, for the cases of small books made when they run.
+innerword-book-web.workspace = true
+innerword-book.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+serde.workspace = true
 
 # WebKit wants the main thread of the process (a WKWebView, its run loop, a print
 # operation), which a test of the default harness never has: this target is a program

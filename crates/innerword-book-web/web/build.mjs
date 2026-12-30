@@ -66,6 +66,12 @@ const jsonText = (value) => JSON.stringify(value, null, 2) + "\n";
 /** The imports of foliate's own opener, which the reader does not use (src/books.js opens
  * every format itself): each would bring a file that is not in vendor/, or a second way in. */
 const LEFT_OUT = { "./pdf.js": 1, "./comic-book.js": 1, "./tts.js": 1 };
+/** foliate shows a section in a frame behind a closed shadow root. The app asks the page which
+ * link is under the pointer before it lets one be opened (innerword-web, `link_at`), and sees
+ * only through open ones; nothing here is hidden from by a closed one, since no script but the
+ * reader's own runs. */
+const CLOSED = "this.attachShadow({ mode: 'closed' })";
+const OPENED = { "view.js": 1, "paginator.js": 1, "fixed-layout.js": 1 };
 const patches = {};
 
 function plugin() {
@@ -77,7 +83,14 @@ function plugin() {
         patches[args.path] = (patches[args.path] ?? 0) + 1;
         return { path: "left-out", namespace: "left-out" };
       });
-      // The sheet that goes into the closed root of foliate's fixed pages is taken as text.
+      build.onLoad({ filter: /[/\\](view|paginator|fixed-layout)\.js$/ }, (args) => {
+        const name = path.relative(FOLIATE, args.path);
+        if (!OPENED[name]) return undefined;
+        const parts = fs.readFileSync(args.path, "utf8").split(CLOSED);
+        patches[name] = parts.length - 1;
+        return { contents: parts.join("this.attachShadow({ mode: 'open' })"), loader: "js" };
+      });
+      // The sheet that goes into the root of foliate's fixed pages is taken as text.
       build.onResolve({ filter: /\.css\?text$/ }, (args) => ({ path: path.join(args.resolveDir, args.path.slice(0, -"?text".length)), namespace: "css-text" }));
       build.onLoad({ filter: /.*/, namespace: "css-text" }, (args) => ({ contents: fs.readFileSync(args.path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").trim(), loader: "text" }));
       build.onLoad({ filter: /.*/, namespace: "left-out" }, () => ({ contents: "export {};\n", loader: "js" }));
@@ -85,6 +98,9 @@ function plugin() {
         if (result.errors.length) return;
         for (const [name, times] of Object.entries(LEFT_OUT)) {
           if (patches[name] !== times) fail(`the import of ${name} was left out ${patches[name] ?? 0} times, expected ${times}`);
+        }
+        for (const [name, times] of Object.entries(OPENED)) {
+          if (patches[name] !== times) fail(`the shadow root of ${name} was opened ${patches[name] ?? 0} times, expected ${times}`);
         }
       });
     },
@@ -251,7 +267,7 @@ async function build(out) {
       about: "What this folder was built from: the versions, and the SHA-256 of every file of web/ that went into it. Written by build.mjs.",
       versions: { "pdfjs-dist": readJson(path.join(PDFJS, "package.json")).version, "foliate-js": FOLIATE_COMMIT, esbuild: esbuild.version },
       inputs: Object.fromEntries(ours.map((name) => [name, sha256(fs.readFileSync(path.join(WEB, name)))])),
-      patches: Object.fromEntries(Object.keys(LEFT_OUT).sort().map((name) => [name, patches[name]])),
+      patches: Object.fromEntries([...Object.keys(LEFT_OUT), ...Object.keys(OPENED)].sort().map((name) => [name, patches[name]])),
       vendored: Object.keys(result.metafile.inputs).filter((name) => name.startsWith("vendor/")).sort(),
     })
   );

@@ -41,6 +41,7 @@ export class Side {
     const now = this.list.querySelector(".now") ?? this.list.querySelector("[role=option]");
     now?.scrollIntoView({ block: "center" });
     if (focus) (now ?? this.tabs[TABS.indexOf(tab)]).focus({ preventScroll: true });
+    this.reader.statusChanged();
   }
   close(refocus) {
     if (!this.tab) return false;
@@ -49,6 +50,7 @@ export class Side {
     document.body.classList.remove("side");
     this.reader.pill.list.setAttribute("aria-expanded", "false");
     if (refocus) this.reader.engine.focus();
+    this.reader.statusChanged();
     return true;
   }
   #item({ main, sub, mark, depth = 0, now, go, note }) {

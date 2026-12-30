@@ -84,6 +84,15 @@ function clean(section) {
   if (createDocument) section.createDocument = async () => cleanDocument(await createDocument());
 }
 
+/** A Kindle book says at its beginning where each of its records begins. One that was cut off
+ * would be shown as far as it goes, or empty, as if that were the book. */
+async function isWhole(file) {
+  const head = new DataView(await file.slice(0, 78).arrayBuffer());
+  const records = head.getUint16(76);
+  const last = new DataView(await file.slice(78 + 8 * (records - 1), 78 + 8 * records).arrayBuffer());
+  if (!records || last.getUint32(0) >= file.size) throw new Error("the end of the file is missing");
+}
+
 /** Opens `file` (bytes.js) of `kind` as foliate's book. */
 export async function makeBook(file, kind) {
   let book;
@@ -103,6 +112,7 @@ export async function makeBook(file, kind) {
   } else {
     const { MOBI } = await import("../vendor/foliate-js/mobi.js");
     const { unzlibSync } = await import("../vendor/foliate-js/vendor/fflate.js");
+    await isWhole(file);
     book = await new MOBI({ unzlib: unzlibSync }).open(file);
   }
   book.sections = book.sections.filter(Boolean);

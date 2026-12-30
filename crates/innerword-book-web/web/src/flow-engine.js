@@ -7,7 +7,7 @@ import * as CFI from "../vendor/foliate-js/epubcfi.js";
 import { BookFile } from "./bytes.js";
 import { keepNear, makeBook } from "./books.js";
 import { INK, MARKER, NIGHT_INK, NIGHT_MARKER } from "./colors.js";
-import { svg } from "./dom.js";
+import { el, svg } from "./dom.js";
 import { clamp, lines, oneLine, short, textRects } from "./geometry.js";
 import { Surface } from "./surface.js";
 import surfaceStyle from "./surface.css?text";
@@ -67,7 +67,11 @@ export class FlowEngine {
       this.reader.jump(() => this.#goTo(event.detail.href));
     });
     view.addEventListener("external-link", (event) => {
-      if (!/^\s*(https?|mailto):/i.test(event.detail.href_)) event.preventDefault();
+      // foliate would open a window, which WebKit refuses a click in a sandboxed frame. A link
+      // of the page itself goes to the app, which opens it when it is the one that was pressed.
+      event.preventDefault();
+      const { href_: address } = event.detail;
+      if (/^\s*(https?|mailto):/i.test(address)) el("a", { href: address.trim(), target: "_blank", rel: "noopener" }).click();
     });
     this.#stage.append(view);
     await view.open(this.book);
@@ -389,15 +393,22 @@ export class FlowEngine {
     });
     return this.#busy;
   }
+  #glide = { to: 0, until: 0 };
   turn(by) {
     const scroller = this.#scroller();
     if (scroller) {
-      // A page that is larger than the window is read down before the next one comes.
-      const room = by > 0 ? scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop : scroller.scrollTop;
+      // A page that is larger than the window is read down before the next one comes; a second
+      // press while the first still glides goes on from where that one ends.
+      const now = performance.now();
+      const from = now < this.#glide.until ? this.#glide.to : scroller.scrollTop;
+      const room = by > 0 ? scroller.scrollHeight - scroller.clientHeight - from : from;
       if (room > 4) {
-        scroller.scrollBy({ top: by * Math.min(room, scroller.clientHeight - 56), behavior: "smooth" });
+        const to = from + by * Math.min(room, scroller.clientHeight - 56);
+        this.#glide = { to, until: now + 400 };
+        scroller.scrollTo({ top: to, behavior: "smooth" });
         return Promise.resolve();
       }
+      this.#glide.until = 0;
     }
     const { renderer } = this.view;
     const distance = this.reader.settings.flow === "scroll" && !this.still ? renderer.size - 72 : undefined;

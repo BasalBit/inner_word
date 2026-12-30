@@ -142,7 +142,7 @@ fn nothing_vendored_is_there_unused_and_nothing_left_out_came_in() {
     for (name, times) in info["patches"].as_object().unwrap() {
         assert_eq!(times, 1, "{name}");
     }
-    assert_eq!(info["patches"].as_object().unwrap().len(), 3);
+    assert_eq!(info["patches"].as_object().unwrap().len(), 6);
     for file in files_under(&dist()) {
         for unwanted in [".map", "sandbox", "quickjs", "LiberationSans"] {
             assert!(!file.contains(unwanted), "{file}");

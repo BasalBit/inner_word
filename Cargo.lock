@@ -3285,8 +3285,12 @@ dependencies = [
  "dispatch",
  "innerword-board",
  "innerword-board-web",
+ "innerword-book",
+ "innerword-book-web",
  "objc",
+ "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

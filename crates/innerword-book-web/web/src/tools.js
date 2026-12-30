@@ -183,14 +183,23 @@ export class Desk {
   #erase(surface, event) {
     const going = new Map();
     const there = this.notesOn(surface.page);
+    let from = null;
+    // A quick hand is seen every so often only: everything on the way from one place to the
+    // next was under the eraser too.
     const take = (event) => {
-      const at = surface.at(event);
+      const to = surface.at(event);
       const page = surface.parent.getBoundingClientRect();
-      const left = there.filter((note) => !going.has(note.uid));
-      const note = surface.hit(left, at, ["ink", "highlight", "underline"], 8 / page.width);
-      if (!note) return;
-      going.set(note.uid, note);
-      surface.element(note.uid)?.classList.add("iw-going");
+      from ??= to;
+      const steps = Math.max(1, Math.ceil(Math.hypot((to.x - from.x) * page.width, (to.y - from.y) * page.height) / 6));
+      for (let step = 1; step <= steps; step++) {
+        const at = { x: from.x + ((to.x - from.x) * step) / steps, y: from.y + ((to.y - from.y) * step) / steps };
+        const left = there.filter((note) => !going.has(note.uid));
+        const note = surface.hit(left, at, ["ink", "highlight", "underline"], 8 / page.width);
+        if (!note) continue;
+        going.set(note.uid, note);
+        surface.element(note.uid)?.classList.add("iw-going");
+      }
+      from = to;
     };
     take(event);
     this.#follow(

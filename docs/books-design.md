@@ -350,6 +350,26 @@ for a place that failed came together with their tests (`innerword-web`'s cases 
   `#inTurn`). Seen on a loaded Mac in 5 of 18 runs of `book_told`; held by `book_astray` with thirty movements
   that nobody waits for, which the reader before it fails for all three layouts.
 
+### Before the release
+
+Tried with libraries of 0.13.1, disks of 45 MB and 1 GB that were filled, `SIGKILL` at any moment, and 35 hostile
+files. Mended, each with a test that fails without it:
+
+- **An import on a full disk** left its pieces and no room, and the next launch could not open the library. The room
+  is looked at before each new piece, and what came to nothing goes at once.
+- **The copy among the backups** filled the disk to its last byte. It leaves 100 MB and is tried again.
+- **A library another program holds** at an end was waited for once for every note: five seconds each, more than a
+  minute with twelve. It is waited for once.
+- **What was written to `Recovered/`** at an end was read by nothing. The next opening of the book takes it back.
+- **A missing piece** that was imported again left the open book saying that its file could not be read.
+- **A PDF whose pages point at each other** showed an empty page and no word for ever.
+
+Held: an import into a library of 0.13.1 killed at 48 moments left schema 6 without the book or schema 7 with all of
+it; 24 kills while reading lost a second of the place at most and no note a tenth of a second old; of 35 hostile files
+(scripts, frames, forms, launch actions, zip bombs, entities, 300,000 entries, pictures of 60,000 x 60,000 pixels) none
+reached a listener on 127.0.0.1, wrote outside the library or kept the main thread for longer than 17 ms. Such a
+picture takes WebKit's process of the page to 3 GB for a moment; the app stays as it is.
+
 Measured in the debug build:
 
 | | |

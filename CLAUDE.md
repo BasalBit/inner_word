@@ -2917,14 +2917,25 @@ kept. The design, with what was built and measured, is `docs/books-design.md`. W
   by its bytes and stored in the background with a note and Cancel; the same file twice opens the
   book that is there, one in the trash comes back with its place and notes. A file with copy
   protection is refused with its reason. Nothing is converted and no text is taken out of it:
-  the library search finds a book by its title, its authors and its notes.
+  the library search finds a book by its title, its authors and its notes. **Room is looked at
+  before each new piece**: twice what is still to come and 200 MB (`books::ROOM_LEFT`), or a
+  sentence and no book, because SQLite cannot even delete on a full disk; what an import that
+  came to nothing had stored goes at once (`innerword_store::NewBookFile`), and only one that
+  was killed waits for the collector. The copy among the backups leaves 100 MB
+  (`COPY_LEAVES_FREE`).
 - **The place is never lost** (what the feature is for). The page posts it 300 ms after the last
   movement and at least once a second, a note when it is made, words being typed 0.8 s after the
   last key; the app stores them in order in the background (`book_writes.rs`), tries again every
   five seconds what could not be stored and says so ("not saved"). **Every deliberate end asks the page
   first** (`collect`, a second at most, `BOOK_COLLECT_PATIENCE`), also a copy of the open book; what
-  cannot be stored at an end goes to `Recovered/book-<id>-<ms>.json`. A new way of ending or of
+  cannot be stored at an end goes to `Recovered/book-<id>-<ms>.json`, **which the next opening of
+  the book takes back** (`take_back_what_was_kept`: nothing over a newer row), and a library
+  another program holds is waited for once, not once a note. A new way of ending or of
   reading the open book's rows has to do the same.
+- **A file that cannot be read** is said in one sentence, what the reader's program says about it on
+  stderr only. A piece that is missing or damaged is put back by importing the same file again
+  (`IMPORT_IT_AGAIN`), which shows the open book anew; a page that says nothing for 20 s
+  (`LOADING_PATIENCE`: a PDF whose pages point at each other) is told of.
 - **One movement at a time**: whatever moves the view of a flowing book or a comic goes through one queue
   (`web/src/flow-engine.js`, `#inTurn`). foliate waits for the frame of a section; a second movement meanwhile
   takes it away and no page ever turns again. What runs inside the queue never calls `go`, which waits for it.

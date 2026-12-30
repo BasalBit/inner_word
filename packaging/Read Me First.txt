@@ -247,6 +247,35 @@ Once a document in your library holds a table, Inner Word 0.12 and earlier
 can no longer open the library.
 
 
+Books
+-----
+
+File > Import Book... (also "Import Book..." in the library's menus, or a file
+dragged onto the library or the text) keeps a book in your library: a PDF, an
+EPUB, a MOBI, AZW3 or FB2 file, or a comic as a CBZ. It is read in the window,
+without the network, and it opens where you stopped reading. A book with copy
+protection opens only in its shop's own app, and Inner Word says so. Books
+need macOS 12.3 or later.
+
+The arrows, Space and the page keys turn the pages. You can highlight and
+underline words, write notes and set bookmarks, and draw with a pencil on the
+pages of a PDF or a comic. None of it is written into the book's file: your
+place and your notes are kept in the library, as you go. File > Export Book
+File... gives you the file back exactly as it came, and File > Export Notes of
+Book... writes your notes into a text file. Keep the original file as well if
+you cannot get it again.
+
+A book takes its size on disk twice, as a picture does: once in the library
+and once in the "backups" folder. A book can have 1 GB at most, and one that
+your disk has no room for is not added. When you delete a book for good its
+space is free again after thirty days at the earliest. If a part of a book's
+file is ever damaged or missing, Inner Word says so: import the same file
+again and the book is whole, with your place and your notes.
+
+Once there is a book in your library, Inner Word 0.13 and earlier can no
+longer open the library.
+
+
 Fonts
 -----
 
@@ -389,8 +418,17 @@ Inner Word keeps your library in
     ~/Library/Application Support/Inner Word
 
 Removing the app does not remove your documents. Back up that folder to keep
-a copy of them: "library.db" is your documents, "images.db" the pictures in
-them.
+a copy of them: "library.db" is your documents, with your notes on books,
+"images.db" the pictures in them, your web pages and your books. Copy the
+whole folder, and quit Inner Word first.
+
+Inner Word makes a copy of "library.db" once a day, when it opens, in the
+"backups" folder there, and keeps the last seven. To go back to one of them:
+quit Inner Word, move "library.db" (and "library.db-wal" and "library.db-shm",
+if they are there) to another folder, copy the newest good "library-....db"
+out of "backups" into the place of "library.db" and give it that name. Leave
+everything else where it is: the pictures and the books are found again. The
+"backups" folder is on the same disk, so it is no help when the disk fails.
 
 
 Privacy and network
@@ -425,6 +463,8 @@ It reaches the network only here:
   drawing work offline, and nothing of a drawing leaves your Mac unless you
   send a message to the assistant beside it (its elements and their text go
   with the message).
+- A book is read with the network blocked too, whatever is in its file. A link
+  in it opens in your browser only when you click it.
 - Spelling is your Mac's own spell checker, on your Mac.
 
 

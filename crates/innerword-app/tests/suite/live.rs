@@ -2240,6 +2240,71 @@ fn with_vim_mode_on_the_change_is_one_undo_in_normal_mode(cx: &mut TestAppContex
     );
 }
 
+/// What the writer looks at stands still while an agent writes above it, and
+/// with Vim mode on too, whose selection draws the caret on its last character
+/// and not at its end: in the block before, when whole paragraphs are selected.
+#[gpui::test]
+fn what_is_looked_at_stands_still_under_every_caret(cx: &mut TestAppContext) {
+    let (dir, lock, library) = library_on_disk(cx);
+    let many = (0..200).map(|n| Block::paragraph(&format!("Paragraph number {n}.")));
+    let id = add_document(&library, None, &Document::from_blocks(many.collect()), cx);
+    let (desk, cx) = open_desk(dir, lock, library, cx);
+    let editor = desk
+        .workspace
+        .read_with(cx, |workspace, _| workspace.editor().clone());
+    for keys in ["", "v e", "shift-v", "shift-v k", "v 0 o"] {
+        let vim = !keys.is_empty();
+        if desk
+            .workspace
+            .read_with(cx, |w, _| w.settings().vim_mode != vim)
+        {
+            desk.workspace.update(cx, |w, cx| w.toggle_vim_mode(cx));
+        }
+        cx.run_until_parked();
+        cx.simulate_keystrokes("cmd-1");
+        editor.update(cx, |editor, cx| {
+            editor.edit(|state| state.set_caret(Position::new(100, 10)), cx);
+            editor.scroll_to_position(
+                Position::new(100, 10),
+                innerword_editor::Autoscroll::Center,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        if vim {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+        }
+        let looks_at = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            editor.read_with(cx, |editor, _| {
+                let rows = [-5, 0, 5].map(|away| {
+                    let block = editor.selection().head.block.saturating_add_signed(away);
+                    let row = editor.position_bounds(Position::new(block, 0));
+                    let text = editor.document().blocks()[block].text().to_string();
+                    (text, row.expect("it is in view").top())
+                });
+                (rows, editor.caret_bounds().expect("so is the caret").top())
+            })
+        };
+        let before = looks_at(cx);
+        let changes = [
+            ("Paragraph number 3.", "Written by an agent."),
+            ("Paragraph number 40.", "One.\n\nTwo.\n\nThree."),
+        ];
+        for (old, new) in changes {
+            let tool = desk.tool();
+            ask(cx, move || tool.edit(&edit(id, old, new))).unwrap();
+            assert_eq!(looks_at(cx), before, "{keys}: {old} is {new}");
+        }
+        for _ in changes {
+            editor.update(cx, |editor, cx| editor.undo_steps(1, cx));
+        }
+        assert_eq!(looks_at(cx), before, "{keys}: taken out again");
+        cx.simulate_keystrokes("escape");
+    }
+}
+
 /// What the acceptance of 0.6.0 could not check: an agent's change arriving
 /// in the open document while Vim mode is in Normal mode, and in Insert
 /// mode. The mode stays the writer's, the caret stays on its text (the

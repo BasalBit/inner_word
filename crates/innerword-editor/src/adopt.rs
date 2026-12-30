@@ -64,7 +64,7 @@ mod tests {
     use innerword_core::{Block, Document, EditorState, Position, Selection};
     use innerword_ui::theme::{self, ThemeMode};
 
-    use crate::{Editor, EditorConfig, EditorEvent};
+    use crate::{Autoscroll, Editor, EditorConfig, EditorEvent};
 
     fn open(
         document: Document,
@@ -185,6 +185,42 @@ mod tests {
                 "Paragraph number 200"
             );
         });
+    }
+
+    /// The caret that is drawn away from the end of the selection (Vim's, on
+    /// the last character of it) moves the view no more than any other.
+    #[gpui::test]
+    fn the_view_stays_under_a_caret_that_is_drawn_elsewhere(cx: &mut TestAppContext) {
+        let (editor, cx) = open(paragraphs(400), cx);
+        for end in [Position::new(200, 8), Position::new(201, 0)] {
+            for drawn in [None, Some(Position::new(200, 7))] {
+                editor.update(cx, |editor, cx| {
+                    editor.set_caret_override(None, cx);
+                    let selected = Selection::new(Position::new(200, 2), end);
+                    editor.edit(|state| state.set_selection(selected), cx);
+                    editor.set_caret_override(drawn, cx);
+                    editor.scroll_to_position(Position::new(200, 7), Autoscroll::Center, cx);
+                });
+                cx.run_until_parked();
+                let (top, offset) = editor.read_with(cx, |editor, _| editor.scroll_anchor());
+                assert!((150..200).contains(&top), "in the middle: {top}");
+                // Above the view, and in it, above the caret.
+                for (at, now) in [(3, top + 1), (199, top)] {
+                    let target = elsewhere(&editor, cx, |other| {
+                        other.set_caret(Position::new(at, 0));
+                        other.insert_paragraph_break();
+                    });
+                    editor.update(cx, |editor, cx| editor.adopt_document(target, cx));
+                    cx.run_until_parked();
+                    let stands = editor.read_with(cx, |editor, _| editor.scroll_anchor());
+                    assert_eq!(stands, (now, offset), "{end:?} {drawn:?} {at}");
+                    editor.update(cx, |editor, cx| editor.undo_steps(1, cx));
+                    cx.run_until_parked();
+                    let stands = editor.read_with(cx, |editor, _| editor.scroll_anchor());
+                    assert_eq!(stands, (top, offset), "{end:?} {drawn:?} {at}, undone");
+                }
+            }
+        }
     }
 
     #[gpui::test]

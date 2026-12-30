@@ -25,7 +25,7 @@
 
 mod collect;
 mod copy;
-mod file;
+pub(crate) mod file;
 mod scan;
 
 use std::collections::HashSet;

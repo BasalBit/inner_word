@@ -13,7 +13,7 @@ use innerword_store::{
     Clock, DocumentMeta, FileId, FileInfo, IMAGE_RETENTION_MS, ImageFile, ImageFormat, ImageId,
     ImageInfo, ImagesBackedUp, ImagesCollected, NewImage, OpenOptions, PageContent, Store,
     StoreError, back_up_all_images, back_up_images, backups_dir, collect_unused_images,
-    images_backup_path, images_moved_aside, images_path, mark_unused_images,
+    images_backup_path, images_moved_aside, images_path, mark_unused_images, testing,
 };
 
 // ----- helpers -------------------------------------------------------------------------
@@ -1822,6 +1822,68 @@ fn an_images_file_cut_in_half_gives_its_pictures_back_from_the_copy() {
     file.set_len(len / 2).unwrap();
     drop(file);
     a_damaged_file_is_set_aside_and_its_pictures_come_back(&lib, &pictures);
+}
+
+/// SQLite calls a page that the disk did not give damaged too. For a moment that is an error and nothing else:
+/// nothing is set aside, and once the disk gives it again every picture is where it was. Also those no copy has.
+#[test]
+fn a_disk_that_gives_nothing_for_a_moment_sets_no_picture_aside() {
+    for after in 0..30 {
+        let lib = OnDisk::new();
+        let mut store = lib.open();
+        let bytes = picture(1, 40_000);
+        let id = store.put_image(&png(&bytes)).unwrap().id;
+        let file = store.put_file(&bytes).unwrap().id;
+        store.close().unwrap();
+
+        let store = lib.open();
+        let many = 1 << 30;
+        testing::disk_fails(Some(testing::Fails { after, many }));
+        let gives = |read: innerword_store::Result<Option<Vec<u8>>>| match read {
+            Ok(read) => assert!(read.as_ref() == Some(&bytes), "after {after}"),
+            Err(error) => assert!(!error.to_string().is_empty()),
+        };
+        gives(store.image_bytes(&id));
+        gives(store.file_bytes(&file));
+        _ = back_up_all_images(&lib.database());
+        testing::disk_fails(None);
+
+        assert!(store.image_bytes(&id).unwrap().as_ref() == Some(&bytes));
+        assert!(store.file_bytes(&file).unwrap().as_ref() == Some(&bytes));
+        assert!(store.image_info(&id).unwrap().is_some());
+        assert_eq!(images_moved_aside(&lib.database()), Vec::<PathBuf>::new());
+        store.close().unwrap();
+        lib.collect();
+        assert_eq!(ids_in(&lib.copy()), [id.to_hex()]);
+    }
+}
+
+/// A disk that gives no part of the file any more is not waited for: what the copy has comes back, and new
+/// pictures are taken.
+#[test]
+fn a_file_the_disk_gives_no_more_is_set_aside_after_a_while() {
+    let lib = OnDisk::new();
+    let pictures = two_pictures_and_their_copy(&lib);
+    let (info, bytes) = &pictures[0];
+    // (What SQLite reads as it opens the file it can read.)
+    let set_aside = |after| {
+        let store = lib.open();
+        let many = 1 << 30;
+        testing::disk_fails(Some(testing::Fails { after, many }));
+        let read = store.image_info(&info.id);
+        testing::disk_fails(None);
+        assert!(
+            !matches!(read, Ok(None)),
+            "after {after}: nobody can say so"
+        );
+        images_moved_aside(&lib.database()).len() == 1
+    };
+    assert!(!(0..15).any(set_aside));
+    std::thread::sleep(Duration::from_millis(2_100));
+    assert!((0..15).any(set_aside));
+    let mut store = lib.open();
+    assert_eq!(store.image_bytes(&info.id).unwrap().as_ref(), Some(bytes));
+    store.put_image(&png(&picture(8, 5_000))).unwrap();
 }
 
 /// The collector finds the damage before anything else does (a launch that shows no

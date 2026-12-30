@@ -3234,6 +3234,7 @@ dependencies = [
 name = "innerword-store"
 version = "0.13.1"
 dependencies = [
+ "innerword-store",
  "libc",
  "rusqlite",
  "serde",

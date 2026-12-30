@@ -504,3 +504,63 @@ fn read_only_open_reports_a_library_that_needs_an_upgrade() {
     }
     assert!(Store::open_read_only(&path).unwrap().store().is_none());
 }
+
+/// Somebody puts a backup in the place of the library while it is open. The changes SQLite keeps beside the file
+/// until it is closed are of the file that was there: laid over the backup they would make a file of pieces of both.
+#[test]
+fn a_backup_put_in_the_place_of_an_open_library_is_read_as_it_is() {
+    for closes in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let backup = dir.path().join("backup.db");
+        let mut store = Store::open(&path).unwrap();
+        for n in 0..40 {
+            doc(&mut store, None, &format!("Old {n}"), &"tides ".repeat(500));
+        }
+        store.backup_to(&backup).unwrap();
+        for id in store.documents().unwrap().iter().skip(20) {
+            store.trash_document(id.id).unwrap();
+            store.purge_document(id.id).unwrap();
+        }
+        for n in 0..60 {
+            doc(&mut store, None, &format!("New {n}"), &"ebb ".repeat(900));
+        }
+        // The app has several connections.
+        let mut other = Store::open(&path).unwrap();
+        doc(&mut other, None, "Newest", "flood");
+        let as_it_is = std::fs::read(&backup).unwrap();
+        std::fs::rename(&backup, &path).unwrap();
+        // It goes on in the file it opened.
+        doc(&mut store, None, "Written afterwards", "slack");
+        assert_eq!(other.documents().unwrap().len(), 82);
+        match closes {
+            true => {
+                other.close().unwrap();
+                store.close().unwrap();
+            }
+            false => drop((other, store)),
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), as_it_is);
+        // What was in the other one is kept, once (beside the backup of the day).
+        let kept = list_backups(&backups_dir(&path)).unwrap();
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        let was = Store::open(&kept[0].1).unwrap();
+        assert_eq!(was.documents().unwrap().len(), 82);
+        was.close().unwrap();
+        let store = Store::open(&path).unwrap();
+        let titles: Vec<String> = (store.documents().unwrap().into_iter())
+            .map(|meta| meta.title)
+            .collect();
+        assert_eq!(titles.len(), 40, "{titles:?}");
+        assert!(titles.iter().all(|title| title.starts_with("Old ")));
+        for meta in store.documents().unwrap() {
+            assert!(store.document(meta.id).unwrap().content.contains("tides"));
+        }
+        store.close().unwrap();
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let check: String = conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(check, "ok");
+    }
+}

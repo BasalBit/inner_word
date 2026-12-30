@@ -65,6 +65,14 @@ pub(crate) fn write_backup(conn: &Connection, dest: &Path) -> Result<()> {
     result
 }
 
+/// Writes a backup whatever others there are. Returns its path.
+pub(crate) fn back_up_now(conn: &Connection, dir: &Path, now_ms: i64) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let dest = dir.join(format!("{PREFIX}{now_ms}{SUFFIX}"));
+    write_backup(conn, &dest)?;
+    Ok(dest)
+}
+
 /// Writes a backup when the newest one is at least a day old, then deletes all but the
 /// newest `keep`. Returns the new backup's path, or `None` when none was due.
 pub(crate) fn daily_backup(
@@ -80,9 +88,7 @@ pub(crate) fn daily_backup(
             return Ok(None);
         }
     }
-    std::fs::create_dir_all(dir)?;
-    let dest = dir.join(format!("{PREFIX}{now_ms}{SUFFIX}"));
-    write_backup(conn, &dest)?;
+    let dest = back_up_now(conn, dir, now_ms)?;
     for (_, old) in list_backups(dir)?.into_iter().skip(keep.max(1)) {
         let _ = std::fs::remove_file(old);
     }

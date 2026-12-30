@@ -7,10 +7,12 @@
 //! aside, the copy among the backups, the collector) works per file and covers both.
 
 use std::cell::{Cell, Ref, RefCell};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::fs::File;
+use std::io::{ErrorKind, Read as _};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, params};
@@ -19,6 +21,7 @@ use super::{FileId, FileInfo, ImageFormat, ImageId, ImageInfo, NewImage, copy, h
 use crate::clock::Clock;
 use crate::error::{Result, StoreError};
 use crate::paths::{images_backup_path, images_path};
+use crate::replaced::Opened;
 
 /// `application_id` of an images database ("WIMG"): the library database has its own
 /// ("WRIT"), so neither file is taken for the other.
@@ -524,7 +527,7 @@ pub(crate) fn is_sqlite_damage(error: &rusqlite::Error) -> bool {
 }
 
 /// Whether the images database at `path` is damaged: what the collector and the copy
-/// read of it cannot be read, or SQLite's own quick check finds a page that is not
+/// read of it cannot be read, or SQLite's own check finds a page that is not
 /// whole. For whoever got a damage error from a connection that may have been to
 /// another file (the library database): asked before anything is moved aside. Reads the
 /// whole file; for the rare moment after such an error.
@@ -544,7 +547,7 @@ pub(crate) fn is_damaged(path: &Path) -> bool {
             let mut rows = stmt.query([])?;
             while rows.next()?.is_some() {}
         }
-        let check: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        let check: String = conn.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
         Ok(check != "ok")
     };
     match probe() {
@@ -564,8 +567,10 @@ pub(crate) const DAMAGED_MARK: &str = ".damaged-";
 /// is in `other` and comes back from there.
 ///
 /// Only when the file at `path` is still `suspect` (the file that was found damaged):
-/// another connection may have done all this first, and then nothing is done. Answers
-/// where the damaged file is now.
+/// another connection may have done all this first, and then nothing is done. And only
+/// when a second look finds it damaged too: SQLite says the same of a page that the disk
+/// did not give (`SQLITE_IOERR_CORRUPTFS`), and what is in that page nobody knows. A disk
+/// that gives errors is one ([`gives_it_whole`]). Answers where the damaged file is now.
 ///
 /// Only the writer of the library calls it (the app, or the tool while it holds the
 /// lock of the data directory), never a connection for reading or a dry run.
@@ -574,9 +579,16 @@ pub(crate) fn replace_damaged(
     other: &Path,
     suspect: Option<FileIdentity>,
 ) -> Result<Option<PathBuf>> {
+    let is_it = || suspect.is_some() && file_identity(path) == suspect;
+    if !is_it() {
+        return Ok(None);
+    }
+    if gives_it_whole(path)? && !is_damaged(path) {
+        return Ok(None);
+    }
     let (aside, conn) = {
         let _making = making();
-        if suspect.is_none() || file_identity(path) != suspect {
+        if !is_it() {
             return Ok(None);
         }
         let aside = move_aside(path)?;
@@ -589,8 +601,69 @@ pub(crate) fn replace_damaged(
     Ok(Some(aside))
 }
 
+/// How long a disk may give errors before what it still gives of a file is all there is.
+const UNREADABLE: Duration = match cfg!(feature = "testing") {
+    false => Duration::from_secs(60),
+    true => Duration::from_secs(2),
+};
+
+/// What was read of `images.db`, or what the copy has where that has nothing or could not be read. The error
+/// where neither says.
+fn or_copied<T>(read: Result<Option<T>>, copied: impl FnOnce() -> Option<T>) -> Result<Option<T>> {
+    match read {
+        Ok(None) => Ok(copied()),
+        Err(error) if !is_busy(&error) => copied().map(Some).ok_or(error),
+        read => read,
+    }
+}
+
+/// Whether another connection was writing for longer than was waited.
+fn is_busy(error: &StoreError) -> bool {
+    matches!(
+        error,
+        StoreError::Sqlite(rusqlite::Error::SqliteFailure(failure, _))
+            if matches!(
+                failure.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            )
+    )
+}
+
+/// Whether the disk gives the whole file and its journal. An error where it does not: a drive that was
+/// away for a moment has everything again after it. `false` when that goes on for [`UNREADABLE`]: the file
+/// is given up as a damaged one then, with what can be read of it.
+fn gives_it_whole(path: &Path) -> Result<bool> {
+    static SINCE: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
+    let reads = |path: &Path| -> std::io::Result<()> {
+        let mut file = match File::open(path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            file => file?,
+        };
+        let mut bytes = vec![0; 1 << 20];
+        loop {
+            #[cfg(feature = "testing")]
+            crate::testing::reads_a_file()?;
+            if file.read(&mut bytes)? == 0 {
+                return Ok(());
+            }
+        }
+    };
+    let read = reads(path).and_then(|()| reads(&beside_it(path, "-wal")));
+    let mut since = SINCE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Err(error) = read else {
+        since.remove(path);
+        return Ok(true);
+    };
+    let first = since.entry(path.to_owned()).or_insert_with(Instant::now);
+    if first.elapsed() < UNREADABLE {
+        return Err(error.into());
+    }
+    since.remove(path);
+    Ok(false)
+}
+
 /// `path` with `-wal` or `-shm` after it: the files of SQLite's journal.
-fn beside_it(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn beside_it(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)
@@ -747,6 +820,8 @@ struct Kept {
     /// opened a file of version 1 asks the header again until another connection brought
     /// the file to version 2; a version never goes down.
     files: Cell<bool>,
+    /// Its journal goes with it when it is replaced.
+    _opened: Option<Opened>,
 }
 
 impl Kept {
@@ -832,10 +907,10 @@ impl ImageFile {
 
     /// What is known about an image; `None` when the library does not have it.
     pub fn info(&self, id: &ImageId) -> Result<Option<ImageInfo>> {
-        if let Some((info, _)) = self.read(|conn| read_info(conn, id))? {
-            return Ok(Some(info));
-        }
-        Ok(self.out_of_the_copy(id).map(|(info, _)| info))
+        let read = self.read(|conn| read_info(conn, id));
+        or_copied(read.map(|read| read.map(|(info, _)| info)), || {
+            self.out_of_the_copy(id).map(|(info, _)| info)
+        })
     }
 
     /// The bytes of an image; `None` when the library does not have it. As
@@ -843,12 +918,9 @@ impl ImageFile {
     /// directory has is read from there and written back, and so are bytes that are not
     /// the ones the id names (they went bad on the disk).
     pub fn bytes(&self, id: &ImageId) -> Result<Option<Vec<u8>>> {
-        if let Some(bytes) = self.read(|conn| read_bytes(conn, id))?
-            && ImageId::of(&bytes) == *id
-        {
-            return Ok(Some(bytes));
-        }
-        Ok(self.out_of_the_copy(id).map(|(_, bytes)| bytes))
+        let read = self.read(|conn| read_bytes(conn, id));
+        let read = read.map(|bytes| bytes.filter(|bytes| ImageId::of(bytes) == *id));
+        or_copied(read, || self.out_of_the_copy(id).map(|(_, bytes)| bytes))
     }
 
     /// Stores the bytes of a file of a page once, as [`crate::Store::put_file`] does,
@@ -862,10 +934,10 @@ impl ImageFile {
     /// does not have them. Reads no bytes, unless only the copy in the backups directory
     /// has the file (it is then brought back, as for an image).
     pub fn file_info(&self, id: &FileId) -> Result<Option<FileInfo>> {
-        if let Some((info, _)) = self.read_files(|conn| read_file_info(conn, id))? {
-            return Ok(Some(info));
-        }
-        Ok(self.file_out_of_the_copy(id).map(|(info, _)| info))
+        let read = self.read_files(|conn| read_file_info(conn, id));
+        or_copied(read.map(|read| read.map(|(info, _)| info)), || {
+            self.file_out_of_the_copy(id).map(|(info, _)| info)
+        })
     }
 
     /// The bytes of a file of a page; `None` when the library does not have them. As for
@@ -873,12 +945,11 @@ impl ImageFile {
     /// directory has is read from there and written back, and so are bytes that are not
     /// the ones the id names.
     pub fn file_bytes(&self, id: &FileId) -> Result<Option<Vec<u8>>> {
-        if let Some(bytes) = self.read_files(|conn| read_file_bytes(conn, id))?
-            && FileId::of(&bytes) == *id
-        {
-            return Ok(Some(bytes));
-        }
-        Ok(self.file_out_of_the_copy(id).map(|(_, bytes)| bytes))
+        let read = self.read_files(|conn| read_file_bytes(conn, id));
+        let read = read.map(|bytes| bytes.filter(|bytes| FileId::of(bytes) == *id));
+        or_copied(read, || {
+            self.file_out_of_the_copy(id).map(|(_, bytes)| bytes)
+        })
     }
 
     /// How many files of pages the file holds; 0 when there is no file, or it is of
@@ -1139,12 +1210,12 @@ impl ImageFile {
                 Err(error) => Err(error),
             };
             match outcome {
-                Err(error) if is_damage(&error) => {
-                    // A repair that fails leaves the reads to the copy.
-                    if !(first && self.repair().unwrap_or(false)) {
-                        return Ok(None);
-                    }
-                }
+                Err(error) if is_damage(&error) => match first.then(|| self.repair()) {
+                    Some(Ok(true)) => {}
+                    // What it has nobody can say now. The reads are left to the copy.
+                    Some(Err(error)) => return Err(error),
+                    _ => return Ok(None),
+                },
                 other => return other,
             }
         }
@@ -1243,6 +1314,10 @@ impl ImageFile {
             conn,
             file,
             files: Cell::new(false),
+            _opened: match &self.place {
+                Place::Disk { path, .. } if !self.read_only => Some(Opened::at(path)),
+                _ => None,
+            },
         });
         Ok(())
     }

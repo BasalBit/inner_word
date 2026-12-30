@@ -18,6 +18,11 @@ rusqlite = { version = "0.42", features = ["bundled"] }
 # The name of stored image bytes is made from their SHA-256.
 sha2 = "0.10"
 
+[features]
+# For tests: a disk that fails for a while (`testing`).
+testing = []
+
 [dev-dependencies]
+innerword-store = { path = ".", features = ["testing"] }
 tempfile = "3"
 rusqlite = { version = "0.42", features = ["bundled"] }

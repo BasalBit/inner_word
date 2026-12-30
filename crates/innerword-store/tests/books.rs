@@ -11,8 +11,8 @@ use common::*;
 use innerword_store::{
     BoardContent, BookNoteCounts, BookReading, Clock, DocumentId, DocumentKind, FileId,
     IMAGE_RETENTION_MS, ImageFile, NewBookNote, NewBookPlace, OPEN_SCHEMA_VERSION, OpenOptions,
-    PageContent, Store, StoreError, backups_dir, collect_unused_images, images_backup_path,
-    images_path, mark_unused_images,
+    PageContent, Store, StoreError, back_up_all_images, backups_dir, collect_unused_images,
+    images_backup_path, images_moved_aside, images_path, mark_unused_images, testing,
 };
 use rusqlite::Connection;
 
@@ -599,6 +599,74 @@ fn the_pieces_of_a_book_live_as_long_as_the_book_does() {
         .unwrap();
     assert_eq!(in_copy, 0);
     assert!(backups_dir(&database).exists());
+}
+
+/// The pieces a book is kept in are longer than most pictures, and the first copy of them is made long after they
+/// came. A disk that gives nothing for a moment takes none of them away, wherever it happens: while the book is read,
+/// while the copy is made, while the collector looks, while another book comes in.
+#[test]
+fn a_disk_that_gives_nothing_for_a_moment_costs_no_piece_of_a_book() {
+    let piece = |n: usize| -> Vec<u8> {
+        (0..90_000)
+            .map(|i| ((i / 7) ^ (i % 251) ^ n) as u8)
+            .collect()
+    };
+    let pieces: Vec<Vec<u8>> = (0..3).map(piece).collect();
+    // For good, once, and for a little while.
+    let moments = [1 << 30, 1, 12].map(|many| (0..120).step_by(3).map(move |after| (after, many)));
+    for (after, many) in moments.into_iter().flatten() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("library.db");
+        let clock = Clock::manual(START);
+        let mut store = on_disk(dir.path(), &clock);
+        let ids: Vec<FileId> = (pieces.iter())
+            .map(|piece| store.put_file(piece).unwrap().id)
+            .collect();
+        store.create_book(None, "A", &manifest(SHA, &ids)).unwrap();
+        store.close().unwrap();
+
+        let mut store = on_disk(dir.path(), &clock);
+        let fails = || testing::disk_fails(Some(testing::Fails { after, many }));
+        fails();
+        for (id, piece) in ids.iter().zip(&pieces) {
+            if let Ok(read) = store.file_bytes(id) {
+                assert!(read.as_ref() == Some(piece), "after {after}, {many}");
+            }
+        }
+        fails();
+        // Nobody says that a book names what the library does not have.
+        let copy = store.create_book(None, "B", &manifest(SHA, &ids));
+        if let Err(StoreError::FilesMissing { .. }) = &copy {
+            panic!("after {after}, {many}: {copy:?}");
+        }
+        fails();
+        let _ = store.put_file(&piece(7));
+        fails();
+        let _ = back_up_all_images(&database);
+        fails();
+        let _ = collect_unused_images(&database, START + 40 * DAY, IMAGE_RETENTION_MS);
+        testing::disk_fails(None);
+
+        let aside = images_moved_aside(&database);
+        assert!(aside.is_empty(), "after {after}, {many}: {aside:?}");
+        for (id, piece) in ids.iter().zip(&pieces) {
+            let read = store.file_bytes(id).unwrap();
+            assert!(read.as_ref() == Some(piece), "after {after}, {many}");
+        }
+        store.close().unwrap();
+        let run = collect_unused_images(&database, START + 41 * DAY, IMAGE_RETENTION_MS).unwrap();
+        assert_eq!(
+            (run.files_referenced, run.files_deleted),
+            (3, 0),
+            "after {after}, {many}"
+        );
+        assert_eq!(run.copy_failed, None);
+        std::fs::remove_file(images_path(&database)).unwrap();
+        let store = on_disk(dir.path(), &clock);
+        for (id, piece) in ids.iter().zip(&pieces) {
+            assert!(store.file_bytes(id).unwrap().as_ref() == Some(piece));
+        }
+    }
 }
 
 /// `megabytes` of a book in pieces of 8 MB, no two alike.

@@ -133,10 +133,13 @@ mod ids;
 mod images;
 pub mod instance_lock;
 mod paths;
+mod replaced;
 mod schema;
 mod search;
 mod settings;
 mod snapshots;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod trash;
 mod tree;
 
@@ -165,6 +168,7 @@ pub use crate::paths::{
     BACKUPS_DIR_NAME, DATA_DIR_ENV, DATA_DIR_NAME, DATABASE_FILE_NAME, IMAGES_FILE_NAME,
     OLD_DATA_DIR_NAME, backups_dir, data_dir, database_path, images_backup_path, images_path,
 };
+use crate::replaced::Opened;
 pub use crate::schema::{OPEN_SCHEMA_VERSION, SCHEMA_VERSION};
 pub use crate::search::{MATCH_END, MATCH_START, SearchHit, SnippetPart};
 pub use crate::snapshots::{SNAPSHOT_LABEL_PREFIX, Snapshot, SnapshotMeta, SnapshotPolicy};
@@ -207,6 +211,8 @@ pub struct Store {
     /// without images never gets the file, and a store that only saves documents never
     /// opens it.
     images: ImageFile,
+    /// The file it has open, unless it only reads it.
+    opened: Option<Opened>,
 }
 
 /// What [`Store::open_read_only`] found at the path.
@@ -288,6 +294,7 @@ impl Store {
             conn,
             clock: options.clock,
             images: ImageFile::beside(&path),
+            opened: Some(Opened::at(&path)),
             path: Some(path),
             snapshot_policy: SnapshotPolicy::default(),
             backup_outcome,
@@ -325,6 +332,7 @@ impl Store {
             conn,
             clock: Clock::system(),
             images: ImageFile::read_only(&path),
+            opened: None,
             path: Some(path),
             snapshot_policy: SnapshotPolicy::default(),
             backup_outcome: None,
@@ -351,6 +359,7 @@ impl Store {
             conn,
             clock,
             images: ImageFile::in_memory(),
+            opened: None,
             path: None,
             snapshot_policy: SnapshotPolicy::default(),
             backup_outcome: None,
@@ -425,18 +434,38 @@ impl Store {
     /// read-only store is closed without a checkpoint.
     ///
     /// The same is done for `images.db` when this store opened it.
-    pub fn close(self) -> Result<()> {
+    pub fn close(mut self) -> Result<()> {
+        self.leaves();
         if self.path.is_some() && !self.read_only {
             self.conn
                 .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
         }
-        let images = self.images.close(true);
-        self.conn.close().map_err(|(_, e)| StoreError::Sqlite(e))?;
+        let images = std::mem::replace(&mut self.images, ImageFile::in_memory()).close(true);
+        let conn = std::mem::replace(&mut self.conn, Connection::open_in_memory()?);
+        conn.close().map_err(|(_, e)| StoreError::Sqlite(e))?;
         images
+    }
+
+    /// Where another file was put in the place of the library, or it was thrown away, what is in the one this
+    /// store has open would be nowhere: it is kept among the backups, and its journal does not stay beside the
+    /// other one ([`replaced`]).
+    fn leaves(&mut self) {
+        let opened = self.opened.take();
+        if let (Some(opened), Some(path)) = (&opened, &self.path)
+            && opened.is_replaced()
+        {
+            let _ = backup::back_up_now(&self.conn, &backups_dir(path), self.now());
+        }
     }
 
     pub(crate) fn now(&self) -> i64 {
         self.clock.now_ms()
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        self.leaves();
     }
 }
 

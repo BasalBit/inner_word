@@ -58,6 +58,7 @@ innerword-board-web = { path = "crates/innerword-board-web" }
 # Books: what a book file is, told by its bytes, the manifest the library keeps, the file cut
 # into pieces, the place and the notes as JSON (no GPUI, no WebKit, nothing of ours).
 innerword-book = { path = "crates/innerword-book" }
+innerword-book-web = { path = "crates/innerword-book-web" }
 # Updates: the feed of versions read and its signature checked, which version is newer
 # for this system, when to look, the look through curl, what the machine keeps (no GPUI;
 # depends on nothing of ours; docs/auto-update-design.md).

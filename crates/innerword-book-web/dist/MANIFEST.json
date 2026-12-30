@@ -4,7 +4,7 @@
     {
       "path": "BUILD-INFO.json",
       "bytes": 5086,
-      "sha256": "f6cac2b82c2e7ac1a061de4768f11b8a138fb16efe2577b197e3ae204a83b9f8",
+      "sha256": "cc594685a545114fa037b304696e7425637a053f5b053feeeffc3a3a02bb97a5",
       "type": "application/json"
     },
     {
@@ -129,8 +129,8 @@
     },
     {
       "path": "main.js",
-      "bytes": 38887,
-      "sha256": "6e73128e7fcf820e8bcd0f876d30b3d24f8874d153b4747396639c27607c6bda",
+      "bytes": 38988,
+      "sha256": "d7c9dfc3c11468bd7e30757db39b2fe354e440588a2593477d58e39f17deb072",
       "type": "text/javascript; charset=utf-8"
     },
     {

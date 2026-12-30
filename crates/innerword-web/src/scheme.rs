@@ -1,7 +1,8 @@
 //! The `WKURLSchemeHandler` that serves a page's files under `innerword-page://<host>/`.
 //!
 //! WebKit calls `webView:startURLSchemeTask:` on the main thread. The bytes are read
-//! on a background queue (`PageSource::file`) and the answer is given back on the main
+//! on a background queue (`PageSource::file`, or `PageSource::read_part` for a file that is
+//! served in parts) and the answer is given back on the main
 //! queue, where `webView:stopURLSchemeTask:` is called too: a task WebKit stopped
 //! meanwhile is not answered, because answering a stopped task raises an exception.
 //! Every task and the handler itself are retained while a read is in flight, so an
@@ -99,6 +100,39 @@ impl SchemeState {
     pub(crate) fn with_policy(mut self, csp: &'static str) -> SchemeState {
         self.csp = csp;
         self
+    }
+}
+
+/// What a request found, as the background queue hands it to the main one.
+enum Found {
+    /// A file, whole.
+    File(ServedFile),
+    /// The answer for a file that is served in parts, and the bytes of its body.
+    Part(http::Answer, Vec<u8>),
+}
+
+/// What the source has at `path`: a large file's part, else the file.
+fn find(
+    source: &dyn PageSource,
+    path: &str,
+    range: Option<&str>,
+    head: bool,
+    csp: &str,
+) -> Option<Found> {
+    let Some(large) = source.large_file(path) else {
+        return source.file(path).map(Found::File);
+    };
+    let mut answer = http::answer_large(&large, range, head, csp);
+    let Some((start, end)) = answer.body else {
+        return Some(Found::Part(answer, Vec::new()));
+    };
+    let len = end - start;
+    match source.read_part(path, start as u64, len) {
+        Some(bytes) if bytes.len() == len => {
+            answer.body = Some((0, len));
+            Some(Found::Part(answer, bytes))
+        }
+        _ => Some(Found::Part(http::answer_unread(csp), Vec::new())),
     }
 }
 
@@ -202,12 +236,16 @@ extern "C" fn start_task(this: &Object, _: Sel, _web_view: Id, task: Id) {
         let handler = this as *const Object as usize;
         let task = task as usize;
         let source = state.source.clone();
+        let csp = state.csp;
         Queue::global(QueuePriority::High).exec_async(move || {
-            let file = catch_unwind(AssertUnwindSafe(|| source.file(&path))).unwrap_or(None);
+            let found = catch_unwind(AssertUnwindSafe(|| {
+                find(&*source, &path, range.as_deref(), head, csp)
+            }))
+            .unwrap_or(None);
             // Both objects were retained above and are released here.
             Queue::main().exec_async(move || {
                 let handler = handler as Id;
-                finish(&*handler, task as Id, path, file, range, head);
+                finish(&*handler, task as Id, path, found, range, head);
                 release(handler);
             });
         });
@@ -230,7 +268,7 @@ unsafe fn finish(
     handler: &Object,
     task: Id,
     path: String,
-    file: Option<ServedFile>,
+    found: Option<Found>,
     range: Option<String>,
     head: bool,
 ) {
@@ -241,8 +279,21 @@ unsafe fn finish(
             None => (false, crate::CONTENT_SECURITY_POLICY),
         };
         if live {
-            let answer = http::answer_with(file.as_ref(), range.as_deref(), head, csp);
-            respond(task, &answer, file.as_ref());
+            let answer = match found {
+                Some(Found::Part(answer, bytes)) => {
+                    respond(task, &answer, &bytes);
+                    answer
+                }
+                found => {
+                    let file = found.and_then(|found| match found {
+                        Found::File(file) => Some(file),
+                        Found::Part(..) => None,
+                    });
+                    let answer = http::answer_with(file.as_ref(), range.as_deref(), head, csp);
+                    respond(task, &answer, file.as_ref().map_or(&[], |file| &file.bytes));
+                    answer
+                }
+            };
             if let Some(state) = state_of(handler) {
                 let log = &state.log;
                 log.answered.set(log.answered.get() + 1);
@@ -263,7 +314,7 @@ unsafe fn finish(
 }
 
 /// The response, the body and the end of a task.
-unsafe fn respond(task: Id, answer: &http::Answer, file: Option<&ServedFile>) {
+unsafe fn respond(task: Id, answer: &http::Answer, bytes: &[u8]) {
     // SAFETY: Foundation's and WebKit's own selectors with the types they declare,
     // on a task that is live (not stopped).
     unsafe {
@@ -291,9 +342,9 @@ unsafe fn respond(task: Id, answer: &http::Answer, file: Option<&ServedFile>) {
             headerFields: headers];
         let _: () = msg_send![task, didReceiveResponse: response];
         release(response);
-        let body: &[u8] = match (answer.body, file) {
-            (Some((start, end)), Some(file)) => &file.bytes[start..end],
-            _ => answer.text.as_bytes(),
+        let body: &[u8] = match answer.body {
+            Some((start, end)) => &bytes[start..end],
+            None => answer.text.as_bytes(),
         };
         if !body.is_empty() {
             let data: Id = msg_send![class!(NSData),

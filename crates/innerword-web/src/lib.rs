@@ -98,6 +98,21 @@ pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self' data: blob: 'unsaf
 /// such a frame.
 pub const BOARD_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'none'; child-src 'none'; object-src 'none'; form-action 'none'; base-uri 'self'";
 
+/// The policy of every answer of a book's view (`ViewExtras::csp`; `docs/books-design.md`,
+/// section 5): the bundle's own scripts and nothing else, no eval (WebAssembly for the
+/// picture decoders of PDFs), nothing from anywhere but the view's own origin. The sections
+/// of a book are `blob:` documents in frames (`frame-src blob:`, and only with
+/// [`ViewExtras::blob_frames`]), which inherit this policy: an inline script, an `on...`
+/// attribute and a `javascript:` address in one do not run. **It would let a frame load a
+/// script of the view's own origin** (`script-src 'self'`), so the bundle takes every
+/// script out of a section before it becomes a `blob:` and gives it a policy of its own
+/// (`script-src 'none'`).
+///
+/// A WebKit before 614 does not know `'wasm-unsafe-eval'` and refuses WebAssembly under
+/// this policy; the bundle's decoders then fall back to JavaScript, so there is no second
+/// policy with eval.
+pub const BOOK_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self'; frame-src blob:; object-src 'none'; form-action 'none'; base-uri 'none'";
+
 /// The longest side of a PDF [`run_script`] makes, in points: Acrobat's limit, and the
 /// whiteboard's export scales its drawing down to it (`docs/whiteboard-design.md`,
 /// section 5; threat 12 of section 8). The rectangle is capped here too, whatever the page
@@ -153,6 +168,33 @@ pub const RULE_LIST_ID: &str = "innerword-page-block-v1";
 pub trait PageSource: Send + Sync + 'static {
     /// The file at `path` (no leading slash, percent-decoded); None answers 404.
     fn file(&self, path: &str) -> Option<ServedFile>;
+
+    /// A file at `path` that is too large to be held whole (the file of a book, up to a
+    /// gigabyte), asked before [`PageSource::file`]: its type and its size, never its bytes.
+    /// It is answered in the parts the page asks for (`Range`), each read with
+    /// [`PageSource::read_part`] and at most [`MAX_PART_BYTES`] long: a longer range is
+    /// answered with its beginning, as HTTP allows, and a request without a range only
+    /// where the whole file is no longer than that. `None` (the default): an ordinary file.
+    fn large_file(&self, _path: &str) -> Option<LargeFile> {
+        None
+    }
+
+    /// The `len` bytes from `from` on of a file that [`PageSource::large_file`] named, all
+    /// of them inside it. `None`, or another number of bytes, is answered as an error (500).
+    fn read_part(&self, _path: &str, _from: u64, _len: usize) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// The most of a large file one answer holds ([`PageSource::large_file`]).
+pub const MAX_PART_BYTES: usize = 8 * 1024 * 1024;
+
+/// A file that is served in parts ([`PageSource::large_file`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LargeFile {
+    pub media_type: String,
+    /// Its size.
+    pub bytes: u64,
 }
 
 /// One file as it is served: its media type (from the manifest) and its bytes.
@@ -322,14 +364,15 @@ pub struct ViewConfig {
 /// A whiteboard's view: its one script message handler (`docs/whiteboard-design.md`,
 /// section 4.2), under `name`, in the page world, for the main frame of the view's own
 /// origin only, for a string of at most `max_bytes` UTF-8 bytes (a lone surrogate in it
-/// made U+FFFD). A view with a bridge loads no frame inside its page.
+/// made U+FFFD). A view with a bridge loads no frame inside its page, but for those of
+/// [`ViewExtras::blob_frames`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bridge {
     pub name: &'static str,
     pub max_bytes: usize,
 }
 
-/// What only a whiteboard's view has. `Default` is a page's view, made exactly as
+/// What only the view of a whiteboard or of a book has. `Default` is a page's view, made exactly as
 /// [`WebPage::new`] makes it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ViewExtras {
@@ -343,6 +386,12 @@ pub struct ViewExtras {
     /// The policy of every answer of the view's scheme handler, in place of
     /// [`CONTENT_SECURITY_POLICY`].
     pub csp: Option<&'static str>,
+    /// A book's view: frames inside the page load from a `blob:` of the view's own origin
+    /// (the sections of a book, which the bundle made and cleaned), although the view has
+    /// the bridge. Every other frame is cancelled as without it, and the bridge goes on
+    /// refusing what is not the main frame's (`bridge.rs`, its notes). Without a bridge it
+    /// changes nothing.
+    pub blob_frames: bool,
 }
 
 /// What the view tells its owner, on the main thread, from inside AppKit's callbacks.

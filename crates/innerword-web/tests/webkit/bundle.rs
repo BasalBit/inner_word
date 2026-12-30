@@ -215,6 +215,7 @@ fn board_view_extras() -> ViewExtras {
         }),
         one_document: true,
         csp: Some(BOARD_CONTENT_SECURITY_POLICY),
+        blob_frames: false,
     }
 }
 

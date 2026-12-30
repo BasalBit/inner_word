@@ -3430,6 +3430,7 @@ impl Workspace {
                         }),
                         one_document: true,
                         csp: Some(innerword_web::BOARD_CONTENT_SECURITY_POLICY),
+                        blob_frames: false,
                     };
                     (
                         Some(super::page::ViewSeed::WebKit(config, extras, events)),

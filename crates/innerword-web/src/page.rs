@@ -118,6 +118,7 @@ impl WebPage {
             ));
             shared.gpui_view.set(gpui_view);
             shared.one_document.set(extras.one_document);
+            shared.blob_frames.set(extras.blob_frames);
             let handler = scheme::new_handler(
                 SchemeState::new(config.source.clone(), &config.host, &config.entry, log)
                     .with_policy(extras.csp.unwrap_or(crate::CONTENT_SECURITY_POLICY)),

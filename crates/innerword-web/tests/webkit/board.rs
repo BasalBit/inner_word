@@ -26,6 +26,7 @@ fn board_extras(max_bytes: usize, csp: Option<&'static str>) -> ViewExtras {
         }),
         one_document: true,
         csp: Some(csp.unwrap_or(BOARD_CONTENT_SECURITY_POLICY)),
+        blob_frames: false,
     }
 }
 
@@ -305,6 +306,7 @@ setTimeout(() => { const f = document.getElementById('file'); f.removeAttribute(
                 bridge: None,
                 one_document: true,
                 csp: Some(BOARD_CONTENT_SECURITY_POLICY),
+                blob_frames: false,
             },
         ),
         (
@@ -313,6 +315,7 @@ setTimeout(() => { const f = document.getElementById('file'); f.removeAttribute(
                 bridge: None,
                 one_document: true,
                 csp: Some(innerword_web::CONTENT_SECURITY_POLICY),
+                blob_frames: false,
             },
         ),
     ];

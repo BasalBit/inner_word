@@ -454,6 +454,7 @@ impl Workspace {
                     return (title, BookOutcome::NotAdded { sentence });
                 }
             }
+            self.show_again_if_it_failed(meta.id, cx);
             let outcome = BookOutcome::AlreadyThere {
                 id: meta.id,
                 from_trash,

@@ -28,10 +28,11 @@ use innerword_app::{
     workspace::{
         ADDING_NOTE_DELAY, AddBookmark, AddNote, BOOK_LOADING, BOOK_NOT_RELOADED, BOOK_STOPPED,
         BackInBook, BookExportChoice, BookOutcome, BooksReport, Eraser, ExportBookFile,
-        ExportNotes, FurthestRead, GoToPage, HighlightInBook, NO_COMMENTS_ON_A_BOOK, NO_NOTES_YET,
-        NO_PRINT_OF_A_BOOK, NO_SETTINGS_ON_A_BOOK, NOT_SENT_TO_THE_ASSISTANT, NOTHING_READ_YET,
-        NOWHERE_TO_GO_BACK, NextNote, NextPage, Pencil, PreviousNote, PreviousPage, RETRY_DELAY,
-        ReadBook, ToggleContents, ToggleFinished, UnderlineInBook, WriteOnPage,
+        ExportNotes, FurthestRead, GoToPage, HighlightInBook, IMPORT_IT_AGAIN,
+        NO_COMMENTS_ON_A_BOOK, NO_NOTES_YET, NO_PRINT_OF_A_BOOK, NO_SETTINGS_ON_A_BOOK,
+        NOT_SENT_TO_THE_ASSISTANT, NOTHING_READ_YET, NOWHERE_TO_GO_BACK, NextNote, NextPage,
+        Pencil, PreviousNote, PreviousPage, RETRY_DELAY, ReadBook, ToggleContents, ToggleFinished,
+        UnderlineInBook, WriteOnPage,
     },
 };
 use innerword_book::{Manifest, Pieces, Place, sniff};
@@ -2172,6 +2173,33 @@ fn a_book_the_page_cannot_show_says_why(cx: &mut TestAppContext) {
     // Its place is not touched by any of this.
     desk.open(desk.text, vcx);
     assert_eq!(desk.stored(vcx).fraction, 0.0);
+}
+
+#[gpui::test]
+fn a_book_with_a_missing_piece_is_whole_again_when_its_file_is_imported_again(
+    cx: &mut TestAppContext,
+) {
+    let (desk, vcx) = desk(cx);
+    let images = rusqlite::Connection::open(desk.dir.path().join("images.db")).unwrap();
+    images.execute("DELETE FROM files", []).unwrap();
+    desk.open(desk.book, vcx);
+    desk.fake.post_book(Message::Error {
+        code: innerword_book_web::bridge::ErrorCode::Damaged,
+        message: "The file of this book could not be read. (the book's file answered 500)".into(),
+    });
+    vcx.run_until_parked();
+    assert_eq!(last_note(&desk, vcx).0, IMPORT_IT_AGAIN);
+    assert_eq!(desk.fake.reloads(), 0);
+    let input = files_of(&[("Walden.pdf", &pdf("walden"))]);
+    let report = import(&desk, vec![input.path().join("Walden.pdf")], vcx);
+    assert_eq!(report.ids(), [desk.book]);
+    assert_eq!(pieces_stored(&desk), 1);
+    assert_eq!(desk.fake.reloads(), 1, "the page that said no tries again");
+    desk.fake.book_ready(Layout::Fixed, 400);
+    vcx.run_until_parked();
+    // A book that is shown is left as it is.
+    import(&desk, vec![input.path().join("Walden.pdf")], vcx);
+    assert_eq!(desk.fake.reloads(), 1);
 }
 
 #[gpui::test]

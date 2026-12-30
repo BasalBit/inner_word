@@ -163,6 +163,12 @@ pub const NO_NOTES_YET: &str = "There are no notes in this book yet.";
 /// Reload when what the page holds could not be stored first.
 pub const BOOK_NOT_RELOADED: &str = "Not reloaded: what you wrote could not be saved first. It \
      is kept, and the save is tried again.";
+/// What a page says when a piece of its file is not in the library, or not
+/// whole (`UnreadableError` of the reader's `main.js`).
+const FILE_NOT_READ: &str = "The file of this book could not be read.";
+/// What the reader can do about it.
+pub const IMPORT_IT_AGAIN: &str = "Part of this book's file is missing or damaged in the library. \
+     Import the same file again and the book is whole: your place and your notes stay.";
 /// The reason in the file that keeps what a closed book could not store.
 const CLOSED_BEFORE_SAVED: &str = "the book was closed before it could be saved";
 
@@ -677,6 +683,9 @@ impl Workspace {
             }
             Message::Error { code, message } => {
                 eprintln!("Inner Word: a book is not shown ({code:?}): {message}");
+                if message.starts_with(FILE_NOT_READ) {
+                    self.toast_error(IMPORT_IT_AGAIN, cx);
+                }
                 if let Some(book) = self.book_of_mut(id) {
                     book.trouble = Some(message);
                     // Whoever waits for the page waits for nothing.
@@ -1378,6 +1387,15 @@ impl Workspace {
             book.ready = false;
             book.loading_since = Instant::now();
             book.status = books::quiet_status(0);
+        }
+    }
+
+    /// The file of book `id` was imported again, which put every piece of it
+    /// in its place: a page that could not show it tries again.
+    pub(crate) fn show_again_if_it_failed(&mut self, id: DocumentId, cx: &mut Context<Self>) {
+        if self.book().is_some_and(|book| book.trouble.is_some()) && self.open_book_id() == Some(id)
+        {
+            self.reload_book(cx);
         }
     }
 

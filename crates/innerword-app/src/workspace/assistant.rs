@@ -1078,8 +1078,16 @@ impl Workspace {
         let (model_key, effort_key) = choices::keys_for(mode);
         let model = choices::stored_model(&selection.model);
         let effort = choices::stored_effort(&selection.effort);
-        self.write_setting(model_key, &model, cx);
-        self.write_setting(effort_key, &effort, cx);
+        // Both, and only then are the settings read again: a half of a
+        // choice is another choice.
+        let stored = self.library.update(cx, |library, cx| {
+            library.set_setting(model_key, &model, cx)?;
+            library.set_setting(effort_key, &effort, cx)
+        });
+        self.reload_settings(cx);
+        if let Err(error) = stored {
+            self.toast_error(format!("Could not save the setting: {error}"), cx);
+        }
     }
 
     /// The note about where the text goes was read in one of the chats:

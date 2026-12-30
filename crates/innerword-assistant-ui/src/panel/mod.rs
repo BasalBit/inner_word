@@ -1189,14 +1189,26 @@ impl AssistantPanel {
         true
     }
 
-    /// Chooses the model and effort for the messages from now on.
+    /// Sets the model and effort for the messages from now on (what the
+    /// app remembers, or a change made in the settings). No event is
+    /// emitted: the app already knows.
     pub fn set_selection(&mut self, selection: Selection, cx: &mut Context<Self>) {
         let selection = self.catalog().normalized(&selection);
         if self.selection != selection {
             self.selection = selection.clone();
-            self.chat.session.set_selection(selection.clone());
-            cx.emit(AssistantPanelEvent::SelectionChanged(selection));
+            self.chat.session.set_selection(selection);
             cx.notify();
+        }
+    }
+
+    /// The user chooses the model and effort for the messages from now on
+    /// ([`AssistantPanelEvent::SelectionChanged`]).
+    pub fn choose(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        let before = self.selection.clone();
+        self.set_selection(selection, cx);
+        if self.selection != before {
+            let chosen = self.selection.clone();
+            cx.emit(AssistantPanelEvent::SelectionChanged(chosen));
         }
     }
 
@@ -2054,7 +2066,7 @@ impl AssistantPanel {
             from_keyboard,
             move |selection, _, cx| {
                 panel
-                    .update(cx, |panel, cx| panel.set_selection(selection, cx))
+                    .update(cx, |panel, cx| panel.choose(selection, cx))
                     .ok();
             },
             window,

@@ -16,7 +16,7 @@
 //! let this = cx.weak_entity();
 //! open_picker_menu(PickerKind::Model, &catalog, &selection, &self.model_bounds, from_keyboard,
 //!     move |selection, _window, cx| {
-//!         this.update(cx, |this, cx| this.set_selection(selection, cx)).ok();
+//!         this.update(cx, |this, cx| this.choose(selection, cx)).ok();
 //!     }, window, cx);
 //! ```
 //!

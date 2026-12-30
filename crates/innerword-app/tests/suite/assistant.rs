@@ -2262,6 +2262,51 @@ fn the_controls_of_the_side_chat_take_the_pointer(cx: &mut TestAppContext) {
     assert!(editor_focused(&workspace, vcx));
 }
 
+/// (With nothing chosen before, the choice came back from the settings half
+/// stored, was taken for another choice of the writer's, and the two followed
+/// each other without an end.)
+#[gpui::test]
+fn an_effort_chosen_before_any_model_is_kept(cx: &mut TestAppContext) {
+    let fake = FakeBackend::new();
+    let (library, _id, workspace, vcx) = workspace_with(&fake, cx);
+    vcx.simulate_keystrokes("cmd-3");
+    vcx.run_until_parked();
+    let panel = side(&workspace, vcx);
+    let choose_low = |vcx: &mut VisualTestContext| {
+        vcx.simulate_keystrokes("cmd-alt-e");
+        vcx.run_until_parked();
+        assert!(vcx.update(|window, cx| innerword_ui::ContextMenu::choose("Low", window, cx)));
+        vcx.run_until_parked();
+    };
+    choose_low(vcx);
+    let asks_with =
+        |vcx: &mut VisualTestContext| panel.read_with(vcx, |it, _| it.selection().clone());
+    assert_eq!(asks_with(vcx), Selection::named("deep", "low"));
+
+    // What the settings say comes as one setting after the other, and is
+    // not taken for a choice made in the panel.
+    let says = |key: &str, value: &str, vcx: &mut VisualTestContext| {
+        library.update(vcx, |library, cx| {
+            library.set_setting(key, value, cx).unwrap()
+        });
+        vcx.run_until_parked();
+    };
+    says(keys::ASSISTANT_SIDE_MODEL, "swift", vcx);
+    says(keys::ASSISTANT_SIDE_EFFORT, "medium", vcx);
+    assert_eq!(asks_with(vcx), Selection::named("swift", "medium"));
+    let stored = |key: &str, vcx: &mut VisualTestContext| {
+        library.read_with(vcx, |library, _| library.setting::<String>(key).unwrap())
+    };
+    assert_eq!(
+        stored(keys::ASSISTANT_SIDE_MODEL, vcx).as_deref(),
+        Some("swift")
+    );
+    assert_eq!(
+        stored(keys::ASSISTANT_SIDE_EFFORT, vcx).as_deref(),
+        Some("medium")
+    );
+}
+
 #[gpui::test]
 fn a_model_chosen_in_the_middle_of_a_conversation_answers_the_next_message(
     cx: &mut TestAppContext,

@@ -1,0 +1,263 @@
+# Books: design
+
+Status: the spec the builders work from. Written 2026-12-30 against `main` at fd5a2fcc
+(0.13.1), on branch `books`, in a worktree of its own. Section 1 is what was tried before
+anything was promised. "As built" at the end is filled in by the builders.
+
+A **book** is a file somebody reads (a PDF, an EPUB, a Kindle or FB2 book without copy
+protection, a comic archive) kept in the library **as it is**, beside the documents, and
+read in the window. Inner Word remembers **where the reader is**, and the reader can
+**write on it**: with a pencil on the pages, with highlights and underlines on the text,
+with typed notes and with bookmarks. The file is never changed, never converted and never
+interpreted into the library: no OCR, and none of the book's text is stored.
+
+## 1. What was tried first
+
+In real WebKit (macOS 27.0.1), under the app's scheme and a policy as strict as the
+whiteboard's, off screen:
+
+| What | Result |
+|---|---|
+| EPUB, AZW3, MOBI (Project Gutenberg's Alice), FB2, CBZ through foliate-js 78914aef | all open in 0.6 to 0.7 s on a busy Mac, with title, author and contents |
+| Closed and opened again at the kept place | the same words at the top of the page, all five |
+| PDF, 400 pages, through pdf.js 6.5.438 | open 0.16 s, a page drawn at 2x in 19 to 71 ms |
+| PDF, 600 pages, 300 MB, read in ranges | open 0.23 s after reading 2.4 MB; 9.7 MB after six pages far apart |
+| A pencil stroke of 130 points over a page | drawn, 2.3 KB as shares of the page |
+| An EPUB with seven kinds of script in it | nothing ran; under a loose policy (the control) six ran |
+| 300 MB as one row of SQLite | the write takes 10 s and holds the lock: **every save beside it would fail at 5 s** |
+
+Two findings the build has to answer: after a change of the text size foliate shows a page a
+little further on (go to the kept place again after every change of the layout), and closing
+a view without `close()` raises errors in the paginator.
+
+## 2. Decisions
+
+1. **One viewer for every format**, in the web view pages and whiteboards have
+   (`innerword-web`), run by a bundle of its own as Excalidraw is: `crates/innerword-book-web`,
+   built offline into a committed `dist/`. foliate-js (MIT) for the flowing formats, pdf.js
+   (Apache-2.0, the `legacy` build) for PDFs. PDFKit was the other way for PDFs: a second
+   kind of native view with its own focus, holes, menu and notes, for one format only.
+2. **Formats**: PDF; EPUB 2 and 3; MOBI, AZW, AZW3 (KF8); FB2 and zipped FB2; CBZ. Decided by
+   the bytes, never by the name. Refused with a sentence that says why: a book with **copy
+   protection** (Kindle, Adobe, Apple: it opens only in the shop's own app), KFX, CBR, DjVu,
+   a PDF that wants a password.
+3. **A book is a row of `documents`** with `kind = 'book'`, `book:<id>` in every output, "book"
+   in sentences. Tree, folders, order, trash, rename, quick open and search work as they are.
+4. **Its content is a small manifest** (section 3) and never changes after the import. The
+   file's bytes are in `images.db` `files` **in pieces of 8 MiB**, each under its hash and in a
+   transaction of its own, so no save waits for a book, a range is read without the rest, and
+   the copy among the backups, the damaged-file handling and the collector cover books with
+   no new code. At most 1 GB a book.
+5. **The place and the notes are tables of their own** (section 4), a row a note, written as it
+   is made. Not in the content: a thousand strokes would be written again with each one.
+6. **Schema 7 of `library.db`**, taken lazily in the transaction of the first `create_book`, so a
+   library without a book stays readable by 0.13.
+7. **The pencil is for pages that stand still**: PDFs, comics, EPUBs of fixed layout. In a
+   flowing book a line drawn around a word would be around another word after a change of
+   the text size or the window; there it is highlight, underline and typed notes, which are
+   anchored to the words. The pencil's button is not there, and its key says why.
+8. **The library search finds a book by its title, its author and what was written on it**, not
+   by its text. Find in the open book searches the book itself, live.
+9. macOS 12.3 for the view as for pages. pdf.js's legacy build asks for Safari 18's WebKit
+   (macOS 13 with its updates); where something is missing the reader says so in the page and
+   the file can still be exported. Not testable on this Mac.
+
+## 3. The manifest (`crates/innerword-book`, pure Rust, no GPUI)
+
+```json
+{"format":"innerword-book","version":1,"kind":"epub","name":"alice.epub","len":189034,
+ "sha256":"<64 hex>","part":8388608,
+ "parts":[{"file":"<32 hex>","len":189034}],
+ "title":"Alice's Adventures in Wonderland","authors":["Lewis Carroll"],"language":"en"}
+```
+
+`"file":"<32 hex>"` is the token the store reads (`Store::referenced_files`): do not rename it.
+Unknown fields are kept. The crate has:
+
+- `sniff(&mut impl Read + Seek) -> Result<Sniffed, Refusal>`: the kind, copy protection, title,
+  authors, language. ZIP by its directory (EPUB: `mimetype` or `META-INF/container.xml`; copy
+  protection: `META-INF/rights.xml`, `sinf.xml`, or an `encryption.xml` with an algorithm other
+  than the two font obfuscations; CBZ: only pictures and `ComicInfo.xml`; a zipped FB2: one
+  `.fb2`). MOBI by its PalmDB header (`BOOKMOBI`; encryption type 1 or 2 is protected; EXTH for
+  the title and authors). PDF by `%PDF-` in the first 1,024 bytes; `/Encrypt` is left to the
+  viewer. Sizes read from a file are never trusted: a cap on every read (OPF 4 MB, an XML of
+  FB2's description 1 MB), entity expansion off, no zip bomb unpacked. Never a panic.
+- `Refusal::sentence(name)`, `Manifest` (read, write, `part_of(offset)`), the limits.
+- `Pieces`: reads a file piece by piece, gives each to the caller to store, and the whole
+  file's SHA-256 at the end. An 1 GB book never stands in memory.
+- `Place`, `Note` and their JSON (section 4), the check of what a view posts (kinds, lengths,
+  finite numbers within 0 and 1, colours of the list), and `notes_as_markdown`.
+
+The title is the book's own when it has one, else the file's name without its extension. A PDF
+gets its file's name (the title inside a PDF is rubbish too often: "Microsoft Word - final3").
+
+## 4. The place and the notes (`innerword-store`, schema 7)
+
+```sql
+CREATE TABLE book_reading (
+    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    place       TEXT    NOT NULL,            -- JSON of innerword_book::Place
+    fraction    REAL    NOT NULL,            -- 0..1, where the reader is
+    furthest    REAL    NOT NULL,            -- 0..1, the furthest read
+    furthest_place TEXT NOT NULL,
+    label       TEXT    NOT NULL DEFAULT '', -- "Page 132 of 400", "Chapter 6"
+    finished_at INTEGER,                     -- set by the reader's command only
+    opened_at   INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+CREATE TABLE book_notes (
+    id          INTEGER PRIMARY KEY,
+    uid         TEXT    NOT NULL UNIQUE,     -- 32 hex, made by the view, so an undo brings the same note back
+    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    kind        TEXT    NOT NULL,            -- 'ink' | 'highlight' | 'underline' | 'text' | 'bookmark'
+    place       TEXT    NOT NULL,            -- JSON of Place, where the note is
+    sort        REAL    NOT NULL,            -- 0..1, the order in the book
+    data        TEXT    NOT NULL,            -- JSON: strokes, width, colour, box
+    quote       TEXT    NOT NULL DEFAULT '', -- the words marked
+    text        TEXT    NOT NULL DEFAULT '', -- what the reader wrote
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+CREATE INDEX book_notes_by_book ON book_notes(document_id, sort, id);
+```
+
+`Place` is `{"page":131,"y":0.32}` (from 0, `y` a share of the page) for pages that stand still
+and `{"cfi":"epubcfi(…)"}` for a flowing book; both carry `"fraction"`, which is where the reader
+goes when the rest no longer resolves. Ink is `{"color":"red","width":0.004,"points":[[x,y,p],…]}`,
+shares of the page's width and height, at most 4,000 points a stroke (longer ones are two).
+
+Methods: `create_book`, `book_reading`, `set_book_place` (never lowers `furthest`),
+`set_book_finished`, `book_notes`, `put_book_note` (insert or replace by uid, only within its
+book), `delete_book_note`, `books()` (with fraction and counts, for listings). A note's change
+renews `plain_text` (authors, then the notes' quotes and texts) in the same transaction, so the
+search follows. `duplicate_document` and `duplicate_folder` take the notes and the place along
+under new uids. `save_document`, `save_page` and `save_board` refuse a book (`WrongKind`). Every
+writing transaction is an immediate one.
+
+**Never lose the place** (what the feature is for): the view posts where the reader is 300 ms
+after they stopped moving and at once when it is hidden; the app writes it in the background;
+every end (another item, closing, quitting, the signals) asks the view first, as a whiteboard is
+asked, and writes. Kill the app and at most the last third of a second is missing. **Going
+somewhere is not reading**: following the contents, a link, a find or a note keeps the place
+left behind ("Back to page 132", `cmd-[`), and `furthest` moves only by turning pages and
+scrolling, never by a jump.
+
+## 5. The bundle (`crates/innerword-book-web`)
+
+Laid out as `innerword-board-web`: `web/` (package.json with exact versions, the lockfile,
+`build.mjs` with `--check`, `src/`, `vendor/foliate-js/` at 78914aef with its LICENSE and only the
+files used, `UPGRADING.md`), the committed `dist/` with `MANIFEST.json` and `NOTICES.txt`, a small
+Rust library (`Assets::find`, `Contents/Resources/Reader` in the app; the messages; the calls;
+the keys). `npm ci --ignore-scripts` is the only step that reaches the network.
+
+**The page**: the book fills it. One small pill of tools at the bottom, which goes when the
+reader reads on and comes with the pointer or a tool's key: Read, Pencil, Highlighter, Write,
+Eraser, five colours, two widths. A side list (contents, notes, bookmarks, in tabs) on `cmd-shift-l`,
+closed to begin with. Paper and Night as in "Design language"; a PDF's pages stay as they
+are, with a switch that dims them at night. English only, no emoji.
+
+- PDF: pdf.js's `PDFViewer` (pages made as they come into view), its text layer, find controller
+  and links; read through `PDFDataRangeTransport` in ranges of 256 KB with auto-fetch off;
+  `isEvalSupported: false`, XFA off, no scripting sandbox.
+- Flowing books: foliate's `view.js`, paginated (one or two columns) or scrolled; a text size,
+  a font (the book's, Charter, the system's) and line spacing, kept for all books.
+- CBZ and fixed EPUBs: foliate's fixed layout.
+- **Archives are read in ranges too**: a `Blob`-like reader over `_book?` ranges for zip.js, so a
+  comic of 400 MB is never whole in memory.
+
+**Isolation.** A book is untrusted. Every section's document is cleaned before it becomes a
+`blob:` (script elements, `on*` attributes, `javascript:` addresses, `iframe`, `object`, `embed`,
+`base`, `meta http-equiv`, forms' actions removed); the policy forbids every script but the
+bundle's; nothing reaches the network (the rule list, the policy). `innerword-web` gets one new
+switch, `ViewExtras::blob_frames`: subframes from `blob:` of the view's own origin may load, every
+other one is still cancelled, and the bridge goes on refusing whatever is not the main frame.
+Whiteboards and pages behave exactly as before. An external link opens in the browser by the
+reader's own act only, as on a page.
+
+**Served**: the bundle, `book.json` (manifest without its parts, place, notes, the reader's
+settings, theme), and `_book` with ranges (at most two pieces in memory).
+
+**Messages to the app** (`innerwordBook`; each a JSON object with `kind`, at most 4 MB):
+
+| `kind` | Fields |
+|---|---|
+| `ready` | `layout: "fixed" \| "flowing"`, `pages`, `title`, `authors` |
+| `place` | `rev`, `place`, `fraction`, `label`, `by: "reading" \| "jump"` |
+| `note` | `rev`, `note` (uid, kind, place, sort, data, quote, text) |
+| `note_gone` | `rev`, `uid` |
+| `settings` | the reader's settings |
+| `status` | `rev`, `tool`, `pointer_down`, `editing`, `can_undo`, `can_redo`, `back` (label or null), `selection` (bool) |
+| `help` | the list of shortcuts is wanted |
+| `error` | `code: "password" \| "damaged" \| "unsupported" \| "old_webkit"`, `message` |
+
+**Calls into the page**: `collect` (answers with everything unposted), `go({place})`, `turn(±1)`,
+`back()`, `furthest()`, `tool(name)`, `color(name)`, `note_here()`, `bookmark()`, `mark(kind)` (the
+selection or the found words), `undo()`, `redo()`, `zoom(..)`, `find({query, next, case})`,
+`side(tab \| null)`, `theme(..)`, `settings(..)`, `goto_note(uid)`, `edit_note(uid)`,
+`delete_note(uid)`.
+
+A note is stored when its message is in; what cannot be stored stays in the view, is tried
+again, and the save state says so with the reason, as a whiteboard's does.
+
+## 6. In the app
+
+- **In**: File > Import Book…, "Import Book…" beside "Import Page…" in the library's menus, and a drop on
+  the sidebar or the text. Read, sniffed and stored in the background with the note and Cancel of the
+  page import, one summary a gesture. A file the library has already (its SHA-256) opens the book
+  that is there instead of a second copy.
+- **`WebItem::Book`**, a third half of the open web item, key context `BookView`. What does not apply says so
+  in a toast and is left out of the palette, as on a page.
+- **Where you are**, everywhere: the library's row of a book has its own icon and, once begun, its
+  percent at the right ("33 %", a tick when finished); the status bar says "Page 132 of 400 · 33 %", or
+  the chapter in a flowing book, with a menu (Back, Go to Page…, Furthest Read, Mark as Finished); quick
+  open shows the percent; **Continue Reading** (palette, File menu) opens the book read last where it was left.
+- **Commands** (category "Book"; every one also in the menu bar's Book items under Insert and View, the
+  title's menu and the page's right-click menu): Import book, Continue reading, Next page, Previous page,
+  Go to page…, Back to where I was, Go to furthest read, Mark as finished, Read, Pencil, Highlighter,
+  Write on the page, Eraser, Highlight, Underline, Add note…, Add bookmark, Next and Previous note,
+  Contents and notes, Export notes…, Export book file….
+- **Keys on a book** (`BookView`, changeable like all others): arrows, space, page keys turn; `cmd-[` back;
+  `cmd-shift-h` highlight and `cmd-u` underline the selection, `cmd-d` bookmark, `cmd-opt-m` note, `cmd-z` /
+  `cmd-shift-z` undo and redo; `cmd-f`, `cmd-g`, `cmd-shift-g` find; the zoom keys zoom pages and size text;
+  `escape` goes back to Read. Everything but drawing a line works without a pointer.
+- **Export**: the book's file as it came (its hash checked), and the notes as Markdown (place, quote,
+  text, in the book's order).
+- **The assistant** and the quick chat say a book is not sent to them. **Agents**: `innerword books`, `get
+  book:<id>` and `read_document` give the title, the place and the notes (never the book's text), `export` the
+  file or the notes; a text operation on a book is exit code 15. Adding books is the app's for now.
+- **Without a page engine** a book shows its title, place and notes, and the sentence why.
+- `state` has `book=[id=12 kind=pdf state=loaded page=132/400 fraction=0.33 furthest=0.41 tool=read notes=7
+  dirty=no back=no]`; steps `book:import:<path>`, `book:wait`, `book:go:<fraction>`, `book:turn:<n>`,
+  `book:press:<keys>`, `book:ink:<json>`, `book:notes`, `book:js:<script>`.
+
+## 7. Tests
+
+- `innerword-book`: every format from bytes made in the test, every refusal, damaged and hostile files
+  (random bytes, cut files, a zip bomb, 10,000 mutations), pieces against the file.
+- `innerword-store`: the step and what refuses it, lazily; place, notes, search, duplicate, trash, purge,
+  the collector and the backup's copy with a book of three pieces; a save beside an import waits no
+  longer than one piece's write.
+- `innerword-web`'s WebKit program with the real bundle: each format opened, turned, closed, opened at the
+  same words, also after a change of size; ink, highlight, note, undo; the hostile EPUB **with its
+  control**; nothing asked of the network; whiteboards' frames still all cancelled.
+- The app on the fake engine: import, refusals, the same file twice, the place written at every end, notes,
+  jumps and Back, keys, menus with the pointer, no engine, agents while a book is open. The story test
+  gets a book.
+- By hand only: a real pen or trackpad, a drop from the Finder, an old macOS.
+
+## 8. Not in this version
+
+The pencil in flowing books; a PDF with the notes drawn into it; notes shared between Macs; books added
+by agents; a book's text in the library search or for the assistant; dictionaries, reading aloud, reading
+time and streaks; more than one book open at a time; CBR, DjVu, KFX; books with copy protection.
+
+## 9. Small in what is shared
+
+Books live in crates and files of their own (`innerword-book`, `innerword-book-web`,
+`workspace/book*.rs`); the files every feature shares get the smallest additions. A note is one
+row with a uid of its own and the time it changed, so that one note, not a whole book of them, is
+what a later version would compare between two Macs.
+
+## 10. As built
+
+(filled in by the builders)

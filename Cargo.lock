@@ -2933,6 +2933,8 @@ dependencies = [
  "innerword-assistant-ui",
  "innerword-board",
  "innerword-board-web",
+ "innerword-book",
+ "innerword-book-web",
  "innerword-comments",
  "innerword-core",
  "innerword-editor",

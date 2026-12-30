@@ -3533,7 +3533,9 @@ fn every_key_of_the_keymap_is_a_row_and_an_entry_of_the_file(cx: &mut TestAppCon
             whats.dedup();
             whats.len()
         };
-        assert_eq!(fixed, 1 + board_rows + 1);
+        // And a row for each key of the page a book is read in.
+        let book_rows = innerword_book_web::keys::READER_KEYS.len();
+        assert_eq!(fixed, 1 + board_rows + 1 + book_rows);
         assert_eq!(entries.len(), rows.len() - fixed + sharing);
         // No two rows read the same: a title and a place are one row.
         let mut named: Vec<(String, &str)> = rows
@@ -4321,16 +4323,20 @@ fn a_whiteboard_key_given_to_a_command_is_said_and_given_up(cx: &mut TestAppCont
 /// entries in the file either way. The updater (docs/auto-update-design.md, 4.5) adds
 /// three commands "Anywhere" without a key, three rows while it is there and three
 /// entries always: 461 rows with the assistant and the updater, 430 without the
-/// assistant, 443 entries.
+/// assistant, 443 entries. Books (docs/books-design.md, section 6) add thirty
+/// commands in their places (the four of adding and going on reading
+/// "Anywhere", the others "On a book", undo, redo, the finds and the menu
+/// among them), each a row and an entry, and 32 fixed rows, the reader's own
+/// keys: 523 rows, 492 without the assistant, 473 entries.
 #[gpui::test]
 fn the_list_and_the_file_count_the_commands_of_tables(cx: &mut TestAppContext) {
     let out = tempfile::tempdir().expect("a temporary directory");
     let (_library, workspace, vcx) = workspace_with_the_assistant(cx);
     let exported = export_to(&out.path().join("Inner Word Shortcuts.json"), vcx);
     let entries = exported["shortcuts"].as_array().unwrap();
-    assert_eq!(entries.len(), 443);
+    assert_eq!(entries.len(), 473);
     let rows = vcx.update(|_, cx| collect_shortcuts(cx));
-    assert_eq!(rows.len(), 461);
+    assert_eq!(rows.len(), 523);
     let updates: Vec<&str> = rows
         .iter()
         .filter(|row| row.category.as_ref() == "Updates")
@@ -4380,15 +4386,15 @@ fn the_list_and_the_file_count_the_commands_of_tables(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(!workspace.read_with(vcx, |workspace, _| workspace.assistant_shown()));
     let rows = vcx.update(|_, cx| collect_shortcuts(cx));
-    assert_eq!(rows.len(), 430);
+    assert_eq!(rows.len(), 492);
     let exported = export_to(&out.path().join("Without.json"), vcx);
-    assert_eq!(exported["shortcuts"].as_array().unwrap().len(), 443);
+    assert_eq!(exported["shortcuts"].as_array().unwrap().len(), 473);
 
     // Without the updater: its three rows go, the file keeps its entries.
     vcx.update(|_, cx| innerword_app::updates::fake::remove(cx));
     vcx.run_until_parked();
     let rows = vcx.update(|_, cx| collect_shortcuts(cx));
-    assert_eq!(rows.len(), 427);
+    assert_eq!(rows.len(), 489);
     let exported = export_to(&out.path().join("Neither.json"), vcx);
-    assert_eq!(exported["shortcuts"].as_array().unwrap().len(), 443);
+    assert_eq!(exported["shortcuts"].as_array().unwrap().len(), 473);
 }

@@ -416,15 +416,19 @@ pub(crate) struct FindStrip {
     pub field: Entity<TextField>,
     /// Whether the last find of the query found it; `None` before one.
     pub found: Option<bool>,
+    /// Which match is shown and of how many, where the page counts them (a
+    /// book).
+    pub counted: Option<(u32, u32)>,
     pub case_sensitive: bool,
     pub focus: FocusHandle,
     _subscription: Subscription,
 }
 
-/// What an open web item is: a page, or a whiteboard.
+/// What an open web item is: a page, a whiteboard, or a book.
 pub(crate) enum WebItem {
     Page(PageItem),
     Board(Box<super::board::BoardState>),
+    Book(Box<super::book::BookState>),
 }
 
 /// The page half of an open web item.
@@ -437,7 +441,8 @@ pub(crate) struct PageItem {
     pub missing: usize,
 }
 
-/// An open web item: a page or a whiteboard, shown by the view pages have.
+/// An open web item: a page, a whiteboard or a book, shown by the view pages
+/// have.
 pub(crate) struct PageSession {
     pub id: DocumentId,
     pub title: String,
@@ -497,13 +502,18 @@ impl PageSession {
     pub(crate) fn page_item(&self) -> Option<&PageItem> {
         match &self.item {
             WebItem::Page(page) => Some(page),
-            WebItem::Board(_) => None,
+            WebItem::Board(_) | WebItem::Book(_) => None,
         }
     }
 
     /// Whether it is a whiteboard.
     pub(crate) fn is_board(&self) -> bool {
         matches!(self.item, WebItem::Board(_))
+    }
+
+    /// Whether it is a book.
+    pub(crate) fn is_book(&self) -> bool {
+        matches!(self.item, WebItem::Book(_))
     }
 
     /// The view is itself again: no cover, no holes. Called when the session
@@ -604,7 +614,7 @@ impl Workspace {
     pub fn page_zoom(&self) -> Option<u16> {
         self.page
             .as_ref()
-            .filter(|page| !page.is_board())
+            .filter(|page| !page.is_board() && !page.is_book())
             .map(|page| page.zoom)
     }
 
@@ -891,6 +901,8 @@ impl Workspace {
         if page.is_board() {
             crate::menus::set_open_item(crate::menus::OpenItemKind::Other, cx);
             self.end_board_session(page, window, cx);
+        } else if page.is_book() {
+            self.end_book_session(page, window, cx);
         } else {
             page.uncover();
         }
@@ -960,6 +972,8 @@ impl Workspace {
         let Some(page) = self.page.as_ref().filter(|page| page.id == id) else {
             return;
         };
+        // A book's row changes its title only.
+        //
         // A whiteboard's own save is no outside change: it neither adopts nor
         // reloads. Outside changes reach an open whiteboard through an
         // agent's request or a restored version, which adopt (`board.rs`),
@@ -970,6 +984,7 @@ impl Workspace {
             {
                 page.title = meta.title;
             }
+            self.book_renamed();
             self.update_window_title(window);
             cx.notify();
             return;
@@ -1018,6 +1033,7 @@ impl Workspace {
         };
         if let Some(page) = self.page.as_mut().filter(|page| page.id == id) {
             page.title = title;
+            self.book_renamed();
             self.update_window_title(window);
             cx.notify();
         }
@@ -1037,15 +1053,25 @@ impl Workspace {
             self.on_board_message(id, message, window, cx);
             return;
         }
+        // As a book that is closing says where its reader was.
+        if let PageEvent::Book(message) = event {
+            self.on_book_message(id, message, window, cx);
+            return;
+        }
         if self.open_page_id() != Some(id) {
             return;
         }
         let board = self.page.as_ref().is_some_and(PageSession::is_board);
+        let book = self.page.as_ref().is_some_and(PageSession::is_book);
         match event {
             PageEvent::Loaded => {
                 if let Some(page) = self.page.as_mut() {
-                    // A whiteboard is loaded once its page posted `ready`.
-                    if !board && !matches!(page.state, PageState::Crashed { again: true, .. }) {
+                    // A whiteboard and a book are loaded once their page
+                    // posted `ready`.
+                    if !board
+                        && !book
+                        && !matches!(page.state, PageState::Crashed { again: true, .. })
+                    {
                         page.state = PageState::Loaded;
                     }
                     for waiter in page.loaded_waiters.drain(..) {
@@ -1058,6 +1084,7 @@ impl Workspace {
                 let unasked = self
                     .page
                     .as_ref()
+                    .filter(|_| !book)
                     .and_then(|page| page.find.as_ref())
                     .is_some_and(|find| {
                         find.found.is_none() && !find.field.read(cx).text().is_empty()
@@ -1075,6 +1102,9 @@ impl Workspace {
                 if board {
                     self.board_crashed(cx);
                 }
+                if book {
+                    self.book_crashed(cx);
+                }
                 self.page_crashed();
             }
             PageEvent::WantsFocus => {
@@ -1086,7 +1116,7 @@ impl Workspace {
                 }
             }
             PageEvent::OpenExternally(url) => cx.open_url(&url),
-            PageEvent::Alert(_) if board => {}
+            PageEvent::Alert(_) if board || book => {}
             PageEvent::Alert(message) => {
                 self.show_toast(
                     Toast::new(format!("The page says: {message}"))
@@ -1115,7 +1145,7 @@ impl Workspace {
             }
             // Dispatched by the task, outside this update.
             PageEvent::KeyHandedOn(_) => {}
-            PageEvent::Board(_) => {}
+            PageEvent::Board(_) | PageEvent::Book(_) => {}
         }
         cx.notify();
     }
@@ -1296,6 +1326,8 @@ impl Workspace {
         let board = page.is_board();
         let menu = if board {
             Vec::new()
+        } else if page.is_book() {
+            self.book_page_menu(cx)
         } else {
             vec![
                 item("Find in Page…", Box::new(tools::Find), true, true),
@@ -1346,6 +1378,7 @@ impl Workspace {
         let (overlay, known) = over_the_page(&self.modal_layer, &self.toast_layer, window, cx);
         let blocking = matches!(overlay, Overlay::Covered { .. });
         let theme = appearance_for(self.settings.theme, cx);
+        self.tell_the_book_its_theme(cx);
         // The keys a page hands on follow every install of the keymap.
         let version = cx.key_bindings().borrow().version();
         if self
@@ -1489,6 +1522,7 @@ impl Workspace {
         .size_full();
 
         let is_board = page.is_board();
+        let is_book = page.is_book();
         let page_text = page
             .page_item()
             .map(|item| item.manifest.text.clone())
@@ -1534,6 +1568,13 @@ impl Workspace {
                 None,
                 cx,
             )),
+            (PageState::Crashed { again: true, .. }, _) if is_book => Some(
+                self.render_book_stand_in(Some(super::book::BOOK_STOPPED.to_string()), true, cx),
+            ),
+            (PageState::Failed(message), _) if is_book => {
+                Some(self.render_book_stand_in(Some(message.clone()), false, cx))
+            }
+            (_, true) if is_book => Some(self.render_book_stand_in(None, false, cx)),
             (PageState::Crashed { again: true, .. }, _) => Some(
                 div()
                     .size_full()
@@ -1596,6 +1637,24 @@ impl Workspace {
                         this.files_dropped_on_board(paths.paths().to_vec(), window, cx);
                     },
                 ))
+                .child(area)
+                .into_any_element();
+        }
+        if is_book {
+            return div()
+                .id("book")
+                .debug_selector(|| "book".into())
+                .key_context(crate::books::BOOK_VIEW)
+                .track_focus(&page.focus)
+                .size_full()
+                .flex()
+                .flex_col()
+                .on_drop::<gpui::ExternalPaths>(cx.listener(
+                    |this, paths: &gpui::ExternalPaths, window, cx| {
+                        this.files_dropped_on_page(paths.paths().to_vec(), window, cx);
+                    },
+                ))
+                .children(strip)
                 .child(area)
                 .into_any_element();
         }
@@ -1793,9 +1852,14 @@ impl Workspace {
         }
         if self.page.as_ref().is_some_and(|page| page.find.is_none()) {
             // The escape that closes the strip goes nowhere else.
+            let placeholder = if self.open_book_id().is_some() {
+                "Find in book"
+            } else {
+                "Find in page"
+            };
             let field = cx.new(|cx| {
                 TextField::new(window, cx)
-                    .with_placeholder("Find in page")
+                    .with_placeholder(placeholder)
                     .consume_escape()
             });
             let subscription = cx.subscribe_in(&field, window, Self::on_find_field_event);
@@ -1804,6 +1868,7 @@ impl Workspace {
                 page.find = Some(FindStrip {
                     field,
                     found: None,
+                    counted: None,
                     case_sensitive: false,
                     focus,
                     _subscription: subscription,
@@ -1857,6 +1922,17 @@ impl Workspace {
         };
         let query = find.field.read(cx).text().to_string();
         let case_sensitive = find.case_sensitive;
+        if page.is_book() {
+            if query.is_empty()
+                && let Some(find) = self.page.as_mut().and_then(|page| page.find.as_mut())
+            {
+                find.found = None;
+                find.counted = None;
+            }
+            self.find_in_book(query, backwards, case_sensitive, cx);
+            cx.notify();
+            return;
+        }
         let view = page.view.borrow();
         if let Some(view) = view.as_ref() {
             if query.is_empty() {
@@ -1876,10 +1952,17 @@ impl Workspace {
 
     /// Closes the find strip and gives the keyboard back to the page.
     pub(crate) fn close_find_strip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let book = self.open_book_id().is_some();
         let Some(page) = self.page.as_mut() else {
             return;
         };
         if page.find.take().is_some() {
+            if book {
+                window.focus(&page.focus);
+                self.find_in_book(String::new(), false, false, cx);
+                cx.notify();
+                return;
+            }
             if let Some(view) = page.view.borrow().as_ref() {
                 view.clear_find();
             }
@@ -1897,8 +1980,9 @@ impl Workspace {
 
     fn render_find_strip(&self, find: &FindStrip, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
-        let status = match find.found {
-            Some(false) => Some("Not found"),
+        let status = match (find.found, find.counted) {
+            (Some(false), _) => Some("Not found".to_string()),
+            (Some(true), Some((current, total))) => Some(format!("{current} of {total}")),
             _ => None,
         };
         // The strip's buttons, for the pointer (product rule 1): as the
@@ -2033,7 +2117,11 @@ impl Workspace {
     /// selection, or on a field of the page). Returns whether the page took
     /// the command (the page element has the keyboard).
     pub(crate) fn edit_on_page(&mut self, command: EditCommand, window: &Window) -> bool {
-        let Some(page) = self.page.as_ref().filter(|page| !page.is_board()) else {
+        let Some(page) = self
+            .page
+            .as_ref()
+            .filter(|page| !page.is_board() && !page.is_book())
+        else {
             return false;
         };
         if !page.focus.is_focused(window) {
@@ -2114,6 +2202,9 @@ impl Workspace {
         }
         if self.open_board_id().is_some() {
             return self.board_actions(root, cx);
+        }
+        if self.open_book_id().is_some() {
+            return self.book_actions(root, cx);
         }
         fn say<A: Action>(
             root: gpui::Stateful<gpui::Div>,
@@ -2304,7 +2395,11 @@ impl Workspace {
     /// `id=12 state=loaded zoom=100% overlay=none focus=page responder=web
     /// find="harbour":found missing=0`, or `none`.
     pub fn describe_page(&self, window: &Window, cx: &App) -> String {
-        let Some(page) = self.page.as_ref().filter(|page| !page.is_board()) else {
+        let Some(page) = self
+            .page
+            .as_ref()
+            .filter(|page| !page.is_board() && !page.is_book())
+        else {
             return "none".to_string();
         };
         let state = match &page.state {

@@ -178,7 +178,7 @@ impl PickerDelegate for LibrarySearchDelegate {
             .icon(match hit.kind {
                 innerword_library::DocumentKind::Page => IconName::Globe,
                 innerword_library::DocumentKind::Board => IconName::Whiteboard,
-                innerword_library::DocumentKind::Book => IconName::Document,
+                innerword_library::DocumentKind::Book => IconName::Book,
                 innerword_library::DocumentKind::Text => IconName::Document,
             })
             .into()

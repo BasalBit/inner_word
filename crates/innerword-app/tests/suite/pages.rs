@@ -1396,7 +1396,9 @@ fn the_list_of_shortcuts_has_the_rows_of_pages(cx: &mut TestAppContext) {
         // whiteboard is Reload page.
         // And the fifteen commands of tables, "In the text"
         // (docs/tables-design.md, 5.4).
-        assert_eq!(rows.len(), 355 + 2 + 1 + 1 + 6 + 1 + 3 + 43 + 15);
+        // And books (docs/books-design.md, section 6): thirty commands and
+        // the 32 keys of the page a book is read in, which are fixed.
+        assert_eq!(rows.len(), 355 + 2 + 1 + 1 + 6 + 1 + 3 + 43 + 15 + 30 + 32);
         let new_whiteboard: Vec<innerword_app::shortcuts::Place> = rows
             .iter()
             .filter(|row| row.title.as_ref() == "New whiteboard")
@@ -1436,8 +1438,9 @@ fn the_list_of_shortcuts_has_the_rows_of_pages(cx: &mut TestAppContext) {
                 .len(),
             // and the fifteen of tables, each in the text's key context; and the
             // updater's three (Check for updates, Download update…, What's new in
-            // Inner Word), there although this run has no updater.
-            410 + 2 + 1 + 1 + 6 + 1 + 3 + 1 + 15 + 3
+            // Inner Word), there although this run has no updater; and the
+            // thirty of books.
+            410 + 2 + 1 + 1 + 6 + 1 + 3 + 1 + 15 + 3 + 30
         );
     });
 }

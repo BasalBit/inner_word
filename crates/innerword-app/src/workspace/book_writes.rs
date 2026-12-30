@@ -1,0 +1,300 @@
+//! What an open book has to store and has not stored yet: the reader's
+//! place, and the notes that were made, changed or deleted.
+//!
+//! Every write says the whole of what it is about (a note, not a change of
+//! it), so writing one twice does no harm, and a newer one takes the place of
+//! an older one that waits. What a write could not store stays here until it
+//! could ([`BookWrites::after`]).
+
+use innerword_book::{Note, Place};
+use innerword_library::{
+    BookReading, DocumentId, NewBookNote, NewBookPlace,
+    store::{Store, StoreError},
+};
+
+/// A place to store, in the words of [`NewBookPlace`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlaceWrite {
+    pub place: Place,
+    pub label: String,
+    pub by_reading: bool,
+}
+
+/// A note to store, or the uid of one to delete.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum NoteWrite {
+    Put(Note),
+    Delete(String),
+}
+
+impl NoteWrite {
+    pub fn uid(&self) -> &str {
+        match self {
+            NoteWrite::Put(note) => &note.uid,
+            NoteWrite::Delete(uid) => uid,
+        }
+    }
+}
+
+/// The writes of one book that wait, or that one background write carries.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct BookWrites {
+    /// The furthest place the reader read to, when it is not where they are
+    /// now, and where they are: at most two, in this order.
+    places: Vec<PlaceWrite>,
+    /// At most one for each note.
+    notes: Vec<NoteWrite>,
+}
+
+/// What came of writing [`BookWrites`].
+#[derive(Debug, Default)]
+pub(crate) struct Written {
+    /// The reading as the row has it now, when the place was stored.
+    pub reading: Option<BookReading>,
+    /// What could not be stored.
+    pub failed: BookWrites,
+    /// Why the first of them could not.
+    pub why: Option<String>,
+    /// The book is not in the library any more: nothing can be stored.
+    pub gone: bool,
+}
+
+impl BookWrites {
+    pub fn is_empty(&self) -> bool {
+        self.places.is_empty() && self.notes.is_empty()
+    }
+
+    /// The reader is at `place` now.
+    pub fn at(&mut self, place: PlaceWrite) {
+        // Of the places before, only the furthest one they read to counts
+        // still: it is what "furthest read" becomes.
+        let furthest = self
+            .places
+            .drain(..)
+            .filter(|before| before.by_reading)
+            .max_by(|a, b| a.place.fraction.total_cmp(&b.place.fraction))
+            .filter(|before| !place.by_reading || before.place.fraction > place.place.fraction);
+        self.places.extend(furthest);
+        self.places.push(place);
+    }
+
+    /// A note was made or changed, or deleted.
+    pub fn note(&mut self, write: NoteWrite) {
+        self.notes.retain(|before| before.uid() != write.uid());
+        self.notes.push(write);
+    }
+
+    /// `older` is still to be written, before what is here: whatever here is
+    /// about the same thing says it newer.
+    pub fn after(&mut self, older: BookWrites) {
+        let newer = std::mem::replace(self, older);
+        for place in newer.places {
+            self.at(place);
+        }
+        for note in newer.notes {
+            self.note(note);
+        }
+    }
+
+    /// Writes everything through `store`, each by itself, so that one that
+    /// cannot be stored keeps no other from it.
+    pub fn write(self, store: &mut Store, id: DocumentId, fail: bool) -> Written {
+        self.write_with(fail, |write| match write {
+            OneWrite::Place(place) => store.set_book_place(id, &place).map(Some),
+            OneWrite::Put(note) => store.put_book_note(id, &note).map(|_| None),
+            OneWrite::Delete(uid) => store.delete_book_note(id, uid).map(|_| None),
+        })
+    }
+
+    /// Writes everything with `write`.
+    pub fn write_with(
+        self,
+        fail: bool,
+        mut write: impl FnMut(OneWrite<'_>) -> Result<Option<BookReading>, StoreError>,
+    ) -> Written {
+        let mut done = Written::default();
+        let mut one = |write_one: OneWrite<'_>, done: &mut Written| -> bool {
+            if fail {
+                done.why
+                    .get_or_insert_with(|| crate::books::FAILED_ON_PURPOSE.to_string());
+                return false;
+            }
+            match write(write_one) {
+                Ok(reading) => {
+                    if reading.is_some() {
+                        done.reading = reading;
+                    }
+                    true
+                }
+                Err(StoreError::NotFound { .. }) => {
+                    done.gone = true;
+                    true
+                }
+                Err(error) => {
+                    done.why.get_or_insert_with(|| error.to_string());
+                    false
+                }
+            }
+        };
+        for place in self.places {
+            let json = place.place.to_json();
+            let stored = one(
+                OneWrite::Place(NewBookPlace {
+                    place: &json,
+                    fraction: place.place.fraction,
+                    label: &place.label,
+                    by_reading: place.by_reading,
+                }),
+                &mut done,
+            );
+            if !stored {
+                done.failed.at(place);
+            }
+        }
+        for note in self.notes {
+            let stored = match &note {
+                NoteWrite::Put(note) => {
+                    let (place, data) = (note.place.to_json(), note.data_json());
+                    one(
+                        OneWrite::Put(NewBookNote {
+                            uid: &note.uid,
+                            kind: note.kind().as_str(),
+                            place: &place,
+                            sort: note.sort,
+                            data: &data,
+                            quote: &note.quote,
+                            text: &note.text,
+                        }),
+                        &mut done,
+                    )
+                }
+                NoteWrite::Delete(uid) => one(OneWrite::Delete(uid), &mut done),
+            };
+            if !stored {
+                done.failed.note(note);
+            }
+        }
+        done
+    }
+
+    /// Everything here as JSON, for the file that keeps it when a book closes
+    /// and the library would not take it.
+    pub fn to_json(&self) -> serde_json::Value {
+        let read = |json: String| {
+            serde_json::from_str::<serde_json::Value>(&json).unwrap_or(serde_json::Value::Null)
+        };
+        let places: Vec<_> = self
+            .places
+            .iter()
+            .map(|place| {
+                serde_json::json!({
+                    "place": read(place.place.to_json()),
+                    "label": place.label,
+                    "read": place.by_reading,
+                })
+            })
+            .collect();
+        let mut notes = Vec::new();
+        let mut deleted = Vec::new();
+        for note in &self.notes {
+            match note {
+                NoteWrite::Put(note) => notes.push(read(note.to_json())),
+                NoteWrite::Delete(uid) => deleted.push(uid.clone()),
+            }
+        }
+        serde_json::json!({ "places": places, "notes": notes, "deleted_notes": deleted })
+    }
+}
+
+/// One write, for [`BookWrites::write_with`].
+pub(crate) enum OneWrite<'a> {
+    Place(NewBookPlace<'a>),
+    Put(NewBookNote<'a>),
+    Delete(&'a str),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(fraction: f64, by_reading: bool) -> PlaceWrite {
+        PlaceWrite {
+            place: Place::at_fraction(fraction),
+            label: format!("{fraction}"),
+            by_reading,
+        }
+    }
+
+    fn fractions(writes: &BookWrites) -> Vec<f64> {
+        writes.places.iter().map(|at| at.place.fraction).collect()
+    }
+
+    fn note(uid: u32, text: &str) -> NoteWrite {
+        NoteWrite::Put(
+            Note::from_json(&format!(
+                r#"{{"uid":"{uid:032x}","kind":"text","place":{{"page":1,"y":0,"fraction":0.1}},"sort":0.1,"data":{{"color":"yellow"}},"quote":"","text":"{text}"}}"#
+            ))
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn of_the_places_that_wait_the_last_and_the_furthest_read_are_kept() {
+        let mut writes = BookWrites::default();
+        writes.at(at(0.1, true));
+        writes.at(at(0.2, true));
+        assert_eq!(fractions(&writes), [0.2], "read on: the last says it all");
+        writes.at(at(0.9, false));
+        assert_eq!(fractions(&writes), [0.2, 0.9], "a jump is no reading");
+        writes.at(at(0.5, false));
+        assert_eq!(fractions(&writes), [0.2, 0.5]);
+        writes.at(at(0.15, true));
+        assert_eq!(fractions(&writes), [0.2, 0.15], "read on further back");
+        writes.at(at(0.3, true));
+        assert_eq!(fractions(&writes), [0.3]);
+    }
+
+    #[test]
+    fn what_failed_goes_before_what_came_meanwhile_and_gives_way_to_it() {
+        let mut failed = BookWrites::default();
+        failed.at(at(0.4, true));
+        failed.note(note(1, "old"));
+        failed.note(note(2, "kept"));
+        let mut writes = BookWrites::default();
+        writes.at(at(0.1, false));
+        writes.note(NoteWrite::Delete(format!("{:032x}", 1)));
+        writes.after(failed);
+        assert_eq!(fractions(&writes), [0.4, 0.1]);
+        assert_eq!(
+            writes.notes,
+            [note(2, "kept"), NoteWrite::Delete(format!("{:032x}", 1))],
+            "a note that was deleted meanwhile does not come back"
+        );
+    }
+
+    #[test]
+    fn a_write_that_fails_keeps_no_other_from_the_library() {
+        let mut writes = BookWrites::default();
+        writes.at(at(0.4, true));
+        writes.note(note(1, "one"));
+        writes.note(note(2, "two"));
+        let mut stored = Vec::new();
+        let done = writes.write_with(false, |write| match write {
+            OneWrite::Put(note) if note.text == "one" => Err(StoreError::NoteOfAnotherBook {
+                uid: note.uid.to_string(),
+            }),
+            OneWrite::Put(note) => {
+                stored.push(note.text.to_string());
+                Ok(None)
+            }
+            OneWrite::Place(place) => {
+                stored.push(place.label.to_string());
+                Ok(None)
+            }
+            OneWrite::Delete(_) => Ok(None),
+        });
+        assert_eq!(stored, ["0.4", "two"]);
+        assert_eq!(done.failed.notes, [note(1, "one")]);
+        assert!(done.why.is_some() && !done.gone);
+    }
+}

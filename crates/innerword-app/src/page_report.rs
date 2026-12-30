@@ -27,7 +27,7 @@ use innerword_ui::{
     theme::{ActiveTheme, RADIUS_LG, SPACE_2, SPACE_3, UI_TEXT_BASE, UI_TEXT_LG, UI_TEXT_SM},
 };
 
-use crate::workspace::{PageOutcome, PagesReport};
+use crate::workspace::{BookOutcome, BooksReport, PageOutcome, PagesReport};
 
 /// The width of the dialog.
 const WIDTH: f32 = 600.;
@@ -38,6 +38,7 @@ const LIST_HEIGHT: f32 = 380.;
 /// The report of one gesture of adding pages, as a dialog.
 pub struct PageReport {
     report: PagesReport,
+    shown: Shown,
     focus: FocusHandle,
     /// One stop for each page, and one for the list of files left out.
     stops: Vec<FocusHandle>,
@@ -45,7 +46,108 @@ pub struct PageReport {
     close_focus: FocusHandle,
     scroll: ScrollHandle,
     /// The stop the list was last scrolled to.
-    shown: Option<usize>,
+    scrolled_to: Option<usize>,
+}
+
+/// What the dialog says: of pages, or of books.
+struct Shown {
+    summary: String,
+    rows: Vec<Row>,
+    /// What was left out: the sentence and the names.
+    left_out: Option<(String, String)>,
+    /// All of it as plain text.
+    text: String,
+}
+
+/// One page or book: its name, what came of it, and what there is to say.
+struct Row {
+    name: String,
+    outcome: String,
+    lines: Vec<SharedString>,
+}
+
+fn left_out(paths: &[PathBuf], sentence: String) -> Option<(String, String)> {
+    let names: Vec<String> = paths.iter().map(|path| file_name(path)).collect();
+    (!names.is_empty()).then(|| (sentence, names.join(", ")))
+}
+
+fn shown_of_pages(report: &PagesReport) -> Shown {
+    let rows = report.pages.iter().map(|page| Row {
+        name: page.name.clone(),
+        outcome: outcome_line(&page.outcome),
+        lines: match &page.outcome {
+            PageOutcome::Added { warnings, .. } => warnings
+                .iter()
+                .map(|warning| warning.clone().into())
+                .collect(),
+            PageOutcome::NotAdded { sentence } => vec![sentence.clone().into()],
+            PageOutcome::Cancelled => Vec::new(),
+        },
+    });
+    Shown {
+        summary: report.summary(),
+        rows: rows.collect(),
+        left_out: left_out(
+            &report.left_out,
+            PagesReport::left_out_sentence(report.left_out.len()),
+        ),
+        text: report.text(),
+    }
+}
+
+fn shown_of_books(report: &BooksReport) -> Shown {
+    let rows: Vec<Row> = report
+        .books
+        .iter()
+        .map(|book| {
+            let (outcome, line) = match &book.outcome {
+                BookOutcome::Added { bytes, .. } => (
+                    format!("Added ({})", innerword_page::megabytes(*bytes)),
+                    None,
+                ),
+                BookOutcome::AlreadyThere {
+                    from_trash: false, ..
+                } => ("In the library already".to_string(), None),
+                BookOutcome::AlreadyThere {
+                    from_trash: true, ..
+                } => ("Was in the trash and is back".to_string(), None),
+                BookOutcome::NotAdded { sentence } => {
+                    ("Not added".to_string(), Some(sentence.clone().into()))
+                }
+                BookOutcome::Cancelled => {
+                    ("Not added: adding books was cancelled".to_string(), None)
+                }
+            };
+            Row {
+                name: book.name.clone(),
+                outcome,
+                lines: line.into_iter().collect(),
+            }
+        })
+        .collect();
+    let left_out = left_out(
+        &report.left_out,
+        BooksReport::left_out_sentence(report.left_out.len()),
+    );
+    let mut text = format!("{}\n", report.summary());
+    for row in &rows {
+        text.push_str(&format!(
+            "\n\u{201c}{}\u{201d}: {}\n",
+            row.name, row.outcome
+        ));
+        for line in &row.lines {
+            text.push_str(&format!("  {line}\n"));
+        }
+    }
+    if let Some((sentence, names)) = &left_out {
+        text.push_str(&format!("\n{sentence}: {names}\n"));
+    }
+    Shown {
+        summary: report.summary(),
+        rows,
+        left_out,
+        text,
+    }
 }
 
 impl EventEmitter<DismissEvent> for PageReport {}
@@ -58,28 +160,39 @@ impl Focusable for PageReport {
 
 impl PageReport {
     pub fn new(report: PagesReport, cx: &mut Context<Self>) -> Self {
-        let stops = (0..report.pages.len() + usize::from(!report.left_out.is_empty()))
+        let shown = shown_of_pages(&report);
+        Self::showing(report, shown, cx)
+    }
+
+    /// The same dialog for a gesture of adding books.
+    pub fn of_books(report: &BooksReport, cx: &mut Context<Self>) -> Self {
+        Self::showing(PagesReport::default(), shown_of_books(report), cx)
+    }
+
+    fn showing(report: PagesReport, shown: Shown, cx: &mut Context<Self>) -> Self {
+        let stops = (0..shown.rows.len() + usize::from(shown.left_out.is_some()))
             .map(|_| cx.focus_handle().tab_stop(true))
             .collect();
         Self {
             report,
+            shown,
             focus: cx.focus_handle(),
             stops,
             copy_focus: cx.focus_handle().tab_stop(true),
             close_focus: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
-            shown: None,
+            scrolled_to: None,
         }
     }
 
-    /// The report the dialog shows.
+    /// The report of pages the dialog shows (empty for one of books).
     pub fn report(&self) -> &PagesReport {
         &self.report
     }
 
     /// What "Copy" puts on the clipboard: the whole report as plain text.
     pub fn text(&self) -> String {
-        self.report.text()
+        self.shown.text.clone()
     }
 
     /// "Copy": the whole report on the clipboard. A scripted run leaves the
@@ -101,11 +214,11 @@ impl PageReport {
     /// view.
     fn follow_focus(&mut self, window: &Window) {
         let focused = self.stops.iter().position(|stop| stop.is_focused(window));
-        if focused.is_some() && focused != self.shown {
+        if focused.is_some() && focused != self.scrolled_to {
             if let Some(ix) = focused {
                 self.scroll.scroll_to_item(ix);
             }
-            self.shown = focused;
+            self.scrolled_to = focused;
         }
     }
 }
@@ -152,15 +265,7 @@ impl Render for PageReport {
             .flex()
             .flex_col()
             .gap(SPACE_2);
-        for (ix, page) in self.report.pages.iter().enumerate() {
-            let mut lines: Vec<SharedString> = Vec::new();
-            match &page.outcome {
-                PageOutcome::Added { warnings, .. } => {
-                    lines.extend(warnings.iter().map(|warning| warning.clone().into()));
-                }
-                PageOutcome::NotAdded { sentence } => lines.push(sentence.clone().into()),
-                PageOutcome::Cancelled => {}
-            }
+        for (ix, row) in self.shown.rows.iter().enumerate() {
             let focused = self.stops[ix].is_focused(window);
             list = list.child(
                 div()
@@ -180,15 +285,15 @@ impl Render for PageReport {
                             .text_size(UI_TEXT_BASE)
                             .text_color(colors.ink)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(format!("\u{201c}{}\u{201d}", page.name)),
+                            .child(format!("\u{201c}{}\u{201d}", row.name)),
                     )
                     .child(
                         div()
                             .text_size(UI_TEXT_SM)
                             .text_color(colors.muted)
-                            .child(outcome_line(&page.outcome)),
+                            .child(row.outcome.clone()),
                     )
-                    .children(lines.into_iter().map(|line| {
+                    .children(row.lines.iter().cloned().map(|line| {
                         div()
                             .mt(px(4.))
                             .text_size(UI_TEXT_SM)
@@ -199,15 +304,9 @@ impl Render for PageReport {
                     })),
             );
         }
-        if !self.report.left_out.is_empty() {
-            let ix = self.report.pages.len();
+        if let Some((sentence, names)) = &self.shown.left_out {
+            let ix = self.shown.rows.len();
             let focused = self.stops[ix].is_focused(window);
-            let names: Vec<String> = self
-                .report
-                .left_out
-                .iter()
-                .map(|path| file_name(path))
-                .collect();
             list = list.child(
                 div()
                     .id(("page-report-row", ix))
@@ -225,7 +324,7 @@ impl Render for PageReport {
                         div()
                             .text_size(UI_TEXT_BASE)
                             .text_color(colors.ink)
-                            .child(PagesReport::left_out_sentence(self.report.left_out.len())),
+                            .child(sentence.clone()),
                     )
                     .child(
                         div()
@@ -234,7 +333,7 @@ impl Render for PageReport {
                             .line_height(px(17.))
                             .text_color(colors.muted)
                             .whitespace_normal()
-                            .child(names.join(", ")),
+                            .child(names.clone()),
                     ),
             );
         }
@@ -269,7 +368,7 @@ impl Render for PageReport {
                 .line_height(px(20.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(colors.ink)
-                .child(self.report.summary()),
+                .child(self.shown.summary.clone()),
         )
         .child(list)
         .child(

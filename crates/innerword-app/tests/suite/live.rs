@@ -4229,3 +4229,79 @@ fn an_agent_makes_a_whiteboard_and_the_note_opens_it(cx: &mut TestAppContext) {
     );
     assert_eq!(fake.boards_opened().len(), 1);
 }
+
+/// A book is open while agents work: a read has what was written a moment
+/// ago, a rename leaves the page alone, and the trash first asks the page for
+/// what it had not said.
+#[gpui::test]
+fn agents_work_beside_an_open_book(cx: &mut TestAppContext) {
+    let (dir, lock, library) = library_on_disk(cx);
+    let fake = cx.update(innerword_app::pages::use_fake);
+    let text = add_document(&library, None, &notes(), cx);
+    let (desk, cx) = open_desk(dir, lock, library, cx);
+    let book = super::books::add_book(
+        &desk.library,
+        "Walden.pdf",
+        &super::books::pdf("walden"),
+        cx,
+    );
+    desk.workspace.update_in(cx, |workspace, window, cx| {
+        workspace.open_document(book, true, window, cx);
+    });
+    cx.run_until_parked();
+    fake.book_ready(innerword_book_web::bridge::Layout::Fixed, 100);
+    fake.read_to(49);
+    // The background has not written it yet.
+    cx.update(|_, cx| innerword_app::books::hold_book_writes(cx));
+    fake.note_in_book("bookmark", json!({}), "", "the pond", true);
+    let tool = desk.tool();
+    let read = ask(cx, move || {
+        tool.read(&ReadRequest {
+            document: book.into(),
+            ..ReadRequest::default()
+        })
+    })
+    .unwrap();
+    let info = read.book.expect("a book is read as one");
+    assert_eq!(
+        info.notes.as_ref().map(Vec::len),
+        Some(1),
+        "{}",
+        read.content
+    );
+    assert!(read.content.contains("50 of 100"), "{}", read.content);
+    cx.update(|_, cx| innerword_app::books::release_book_writes(cx));
+
+    let tool = desk.tool();
+    ask(cx, move || {
+        tool.rename_document(&RenameDocumentRequest {
+            document: book.into(),
+            title: "Life in the Woods".into(),
+            write: claude(),
+            ..RenameDocumentRequest::default()
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        desk.workspace.read_with(cx, |w, _| w.open_book_id()),
+        Some(book)
+    );
+    assert_eq!(fake.reloads(), 0);
+
+    fake.read_to_unposted(60);
+    let tool = desk.tool();
+    ask(cx, move || {
+        tool.trash_document(&TrashDocumentRequest {
+            document: book.into(),
+            write: claude(),
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(desk.workspace.read_with(cx, |w, _| w.open_book_id()), None);
+    assert_eq!(open_id(&desk, cx), Some(text));
+    let reading = desk.library.read_with(cx, |library, _| {
+        library.book_reading(book).unwrap().unwrap()
+    });
+    assert_eq!(reading.fraction, 0.6);
+}

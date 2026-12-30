@@ -213,6 +213,7 @@ impl Workspace {
         // A whiteboard still closing that was to open again once saved does
         // not, when another item is opened after it.
         self.forget_reopening_but(id);
+        self.forget_reopening_books_but(id);
         // A page is opened as a page: its content is a manifest, never a
         // text (`page.rs`); a whiteboard as a whiteboard (`board.rs`).
         if self.open_document_id() != Some(id) {
@@ -224,7 +225,9 @@ impl Workspace {
                     return self.open_board(id, focus_editor, window, cx);
                 }
                 // Its content is a manifest, never a text for the editor.
-                Some(innerword_library::DocumentKind::Book) => return false,
+                Some(innerword_library::DocumentKind::Book) => {
+                    return self.open_book(id, focus_editor, window, cx);
+                }
                 Some(innerword_library::DocumentKind::Text) | None => {}
             }
         }
@@ -785,7 +788,9 @@ impl Workspace {
         let text = self.save_now(cx);
         // The open and the closing whiteboard: what the app holds of them.
         let boards = self.flush_boards(cx);
-        text && boards
+        // And of the open and the closing book.
+        let books = self.flush_books(cx);
+        text && boards && books
     }
 
     /// The window is about to close or the app to quit: what a tool around
@@ -974,6 +979,10 @@ impl Workspace {
         if self.open_board_id().is_some() {
             return self.restore_board_version(snapshot, window, cx);
         }
+        if self.open_book_id().is_some() {
+            self.say_about_page(super::NO_VERSIONS_OF_A_BOOK, cx);
+            return false;
+        }
         if self.page.is_some() {
             return self.restore_page_version(snapshot, window, cx);
         }
@@ -1137,6 +1146,10 @@ impl Workspace {
         // A whiteboard: Excalidraw's search on the query.
         if self.open_board_id() == Some(id) {
             self.search_board(Some(query));
+            return true;
+        }
+        // A book: only its title is searched, so there is nothing to find in it.
+        if self.open_book_id() == Some(id) {
             return true;
         }
         // A page: the find strip on the query.

@@ -200,7 +200,8 @@ pub(crate) struct LiveState {
 /// on the app's clock (a test's clock in a test).
 #[derive(Default)]
 pub(crate) struct RequestWait {
-    /// Since when it waits for a whiteboard that is closing to be saved.
+    /// Since when it waits for a whiteboard or a book that is closing to be
+    /// saved.
     closing_since: Option<Instant>,
     /// Since when it waits for the open whiteboard to answer the adopt of
     /// an earlier outside write.
@@ -587,6 +588,14 @@ impl Workspace {
                 return true;
             }
             self.finish_closing_board_now(window, cx);
+        }
+        // A book that is closing says where its reader was, first.
+        if !self.closing_books.is_empty() {
+            let since = *self.live.wait.closing_since.get_or_insert(now);
+            if waited(since) < crate::books::BOOK_COLLECT_PATIENCE {
+                return true;
+            }
+            self.finish_closing_books_now(window, cx);
         }
 
         if self.board().is_some_and(|board| board.adopting) {

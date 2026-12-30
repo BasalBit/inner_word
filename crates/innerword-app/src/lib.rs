@@ -57,6 +57,8 @@ pub mod assistant;
 pub mod automation;
 pub mod board_steps;
 pub mod boards;
+pub mod book_steps;
+pub mod books;
 pub mod character_limit;
 pub mod commands;
 pub mod controls;
@@ -154,6 +156,8 @@ pub fn init(cx: &mut App) {
     cx.bind_keys(workspace::page_key_bindings());
     // An open whiteboard: its menu's keys, and Find once more.
     cx.bind_keys(workspace::board_key_bindings());
+    // An open book: its commands' keys, and Find once more.
+    cx.bind_keys(workspace::book_key_bindings());
 
     register_commands(cx);
 
@@ -203,6 +207,8 @@ fn register_commands(cx: &mut App) {
     commands::register(actions::page_commands(), cx);
     // Whiteboards: what works on an open one.
     commands::register(actions::board_commands(), cx);
+    // Books: adding them, going on reading, and what works on an open one.
+    commands::register(actions::book_commands(), cx);
     // The editor and its tools title their commands Like This; the rest of
     // the app says them like this.
     commands::register(commands::in_sentence_case(innerword_editor::commands()), cx);

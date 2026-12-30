@@ -562,7 +562,7 @@ impl Workspace {
     pub(crate) fn board(&self) -> Option<&BoardState> {
         match &self.page.as_ref()?.item {
             WebItem::Board(board) => Some(board),
-            WebItem::Page(_) => None,
+            WebItem::Page(_) | WebItem::Book(_) => None,
         }
     }
 
@@ -571,7 +571,7 @@ impl Workspace {
         if self.page.as_ref().is_some_and(|page| page.id == id) {
             return match &mut self.page.as_mut()?.item {
                 WebItem::Board(board) => Some(board),
-                WebItem::Page(_) => None,
+                WebItem::Page(_) | WebItem::Book(_) => None,
             };
         }
         let closing = self
@@ -580,7 +580,7 @@ impl Workspace {
             .find(|closing| closing.session.id == id)?;
         match &mut closing.session.item {
             WebItem::Board(board) => Some(board),
-            WebItem::Page(_) => None,
+            WebItem::Page(_) | WebItem::Book(_) => None,
         }
     }
 
@@ -595,7 +595,7 @@ impl Workspace {
         if let Some(page) = self.page.as_ref().filter(|page| page.id == id) {
             return match &page.item {
                 WebItem::Board(board) => Some(board),
-                WebItem::Page(_) => None,
+                WebItem::Page(_) | WebItem::Book(_) => None,
             };
         }
         let closing = self
@@ -604,7 +604,7 @@ impl Workspace {
             .find(|closing| closing.session.id == id)?;
         match &closing.session.item {
             WebItem::Board(board) => Some(board),
-            WebItem::Page(_) => None,
+            WebItem::Page(_) | WebItem::Book(_) => None,
         }
     }
 
@@ -2214,6 +2214,7 @@ impl Workspace {
         for id in ids {
             self.recover_if_unsaved(id, CLOSED_BEFORE_SAVED, cx);
         }
+        self.recover_books(cx);
         saved
     }
 
@@ -2314,7 +2315,7 @@ impl Workspace {
                 self.shape_library.stored = Some(stored.clone());
                 if let Some(board) = self.page.as_mut().and_then(|page| match &page.item {
                     WebItem::Board(board) => Some(board),
-                    WebItem::Page(_) => None,
+                    WebItem::Page(_) | WebItem::Book(_) => None,
                 }) && let Ok(mut cell) = board.cell.lock()
                 {
                     cell.library = stored;
@@ -2550,7 +2551,7 @@ impl Workspace {
         let id = session.id;
         let holds_more = match &session.item {
             WebItem::Board(board) => board.holds_more() || board.status.too_large,
-            WebItem::Page(_) => false,
+            WebItem::Page(_) | WebItem::Book(_) => false,
         };
         let has_view = session.view.borrow().is_some()
             && !matches!(session.state, PageState::Crashed { again: true, .. });
@@ -2630,6 +2631,12 @@ impl Workspace {
     /// than it posted (a deliberate end then asks it first).
     pub fn board_holds_more(&self) -> bool {
         !self.closing_boards.is_empty() || self.board().is_some_and(BoardState::holds_more)
+    }
+
+    /// Whether the page of an open or closing whiteboard or book may hold
+    /// something the app does not.
+    pub fn a_page_holds_more(&self) -> bool {
+        self.board_holds_more() || self.book_holds_more()
     }
 
     // ----- commands --------------------------------------------------------------------
@@ -4171,7 +4178,7 @@ impl Workspace {
     /// A second request while one is under way ends at once, after the
     /// synchronous save.
     pub fn end_then(&mut self, end: End, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ending.is_some() || !self.board_holds_more() {
+        if self.ending.is_some() || !self.a_page_holds_more() {
             self.ending = None;
             self.perform_end(end, window, cx);
             return;
@@ -4180,7 +4187,11 @@ impl Workspace {
         let collect = self
             .open_board_id()
             .filter(|_| self.board().is_some_and(BoardState::holds_more))
-            .map(|id| self.collect_board(id, cx));
+            .map(|id| self.collect_board(id, cx))
+            .or_else(|| {
+                let id = self.open_book_id().filter(|_| self.book_holds_more())?;
+                Some(self.collect_book(id, cx))
+            });
         cx.spawn_in(window, async move |this, cx| {
             let started = Instant::now();
             if let Some(collect) = collect {
@@ -4189,10 +4200,12 @@ impl Workspace {
                     .timer(boards::VIEW_COLLECT_PATIENCE);
                 crate::pages::within(collect, timer).await;
             }
-            // The whiteboard that was closing saves by itself.
+            // The whiteboard or book that was closing saves by itself.
             loop {
                 let closing = this
-                    .update(cx, |this, _| !this.closing_boards.is_empty())
+                    .update(cx, |this, _| {
+                        !this.closing_boards.is_empty() || !this.closing_books.is_empty()
+                    })
                     .unwrap_or(false);
                 if !closing || started.elapsed() > boards::VIEW_COLLECT_PATIENCE {
                     break;
@@ -4202,6 +4215,7 @@ impl Workspace {
             this.update_in(cx, |this, window, cx| {
                 if this.ending.take().is_some() {
                     this.finish_closing_board_now(window, cx);
+                    this.finish_closing_books_now(window, cx);
                     this.perform_end(end, window, cx);
                 }
             })

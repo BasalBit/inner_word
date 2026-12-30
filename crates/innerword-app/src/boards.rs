@@ -1619,18 +1619,26 @@ impl crate::pages::FakeView {
         view
     }
 
-    /// Parks the view (a closing whiteboard).
+    /// Parks the view (a closing whiteboard or book).
     pub fn park(&self) {
+        if self.book.is_some() {
+            self.pages.book.borrow_mut().parked = true;
+            return;
+        }
         self.pages.board.borrow_mut().parked = true;
     }
 
-    /// Runs the glue's call `body` on the fake canvas.
+    /// Runs the glue's call `body` on the fake canvas, or the reader's on the
+    /// fake book.
     pub fn call(
         &self,
         body: &str,
         argument: &str,
         done: impl FnOnce(Result<String, String>) + 'static,
     ) {
+        if self.book.is_some() {
+            return self.call_book(body, argument, Box::new(done));
+        }
         let pages = self.pages.clone();
         let name = call_name(body);
         let argument_value: Value = serde_json::from_str(argument).unwrap_or(Value::Null);

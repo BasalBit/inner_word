@@ -148,6 +148,15 @@ actions!(
         /// Show what came of the pages added last: every page with its
         /// outcome and its whole sentence (the summary's "Show Why").
         ShowPageReport,
+        /// Add books (PDF, EPUB and the other formats) to the library, each
+        /// file as it is.
+        ImportBook,
+        /// Stop adding the books that are being added.
+        CancelAddingBooks,
+        /// Show what came of the books added last.
+        ShowBookReport,
+        /// Open the book that was read last, where it was left.
+        ContinueReading,
         /// Load the open page again, as it was stored.
         ReloadPage,
         /// Copy the address the open page came from.
@@ -170,6 +179,8 @@ pub const CATEGORY_VIEW: &str = "View";
 pub const CATEGORY_APP: &str = "App";
 /// Category of the commands about pages (web pages kept in the library).
 pub const CATEGORY_PAGES: &str = "Pages";
+/// Category of the commands about books.
+pub const CATEGORY_BOOK: &str = "Book";
 /// Category of the assistant's commands. They are listed only while the
 /// assistant is shown (its engine is installed and the setting is on):
 /// see [`crate::commands::set_category_hidden`].
@@ -516,6 +527,96 @@ pub fn board_commands() -> Vec<CommandDescriptor> {
             InsertFromShapeLibrary,
         )
         .keywords(["library", "shapes", "reuse", "stencil"]),
+    ]
+}
+
+/// The commands of books: adding them and going on reading from anywhere,
+/// and what works on an open one (`workspace/book.rs`).
+pub fn book_commands() -> Vec<CommandDescriptor> {
+    use crate::workspace::{
+        AddBookmark, AddNote, BackInBook, Eraser, ExportBookFile, ExportNotes, FurthestRead,
+        GoToPage, HighlightInBook, Highlighter, NextNote, NextPage, Pencil, PreviousNote,
+        PreviousPage, ReadBook, ToggleContents, ToggleFinished, UnderlineInBook, WriteOnPage,
+    };
+    vec![
+        CommandDescriptor::new("Import book…", CATEGORY_BOOK, ImportBook).keywords([
+            "add", "pdf", "epub", "mobi", "kindle", "fb2", "comic", "cbz",
+        ]),
+        CommandDescriptor::new("Cancel adding books", CATEGORY_BOOK, CancelAddingBooks)
+            .keywords(["stop", "import", "abort"]),
+        CommandDescriptor::new(
+            "Show the report of the books added last",
+            CATEGORY_BOOK,
+            ShowBookReport,
+        )
+        .keywords(["why", "not added", "import", "refused", "show why"]),
+        CommandDescriptor::new("Continue reading", CATEGORY_BOOK, ContinueReading).keywords([
+            "book",
+            "last",
+            "resume",
+            "where i was",
+        ]),
+        CommandDescriptor::new("Next page", CATEGORY_BOOK, NextPage)
+            .keywords(["turn", "forward", "book"]),
+        CommandDescriptor::new("Previous page", CATEGORY_BOOK, PreviousPage)
+            .keywords(["turn", "book"]),
+        CommandDescriptor::new("Go to page…", CATEGORY_BOOK, GoToPage)
+            .keywords(["jump", "percent", "position", "book"]),
+        CommandDescriptor::new("Back to where I was", CATEGORY_BOOK, BackInBook).keywords([
+            "return",
+            "jump",
+            "book",
+            "undo jump",
+        ]),
+        CommandDescriptor::new("Go to furthest read", CATEGORY_BOOK, FurthestRead)
+            .keywords(["progress", "book", "position"]),
+        CommandDescriptor::new("Mark as finished", CATEGORY_BOOK, ToggleFinished).keywords([
+            "read",
+            "done",
+            "book",
+            "not finished",
+        ]),
+        CommandDescriptor::new("Read", CATEGORY_BOOK, ReadBook).keywords([
+            "tool",
+            "stop drawing",
+            "select",
+        ]),
+        CommandDescriptor::new("Pencil", CATEGORY_BOOK, Pencil)
+            .keywords(["draw", "ink", "tool", "pen"]),
+        CommandDescriptor::new("Highlighter", CATEGORY_BOOK, Highlighter)
+            .keywords(["marker", "tool", "ink"]),
+        CommandDescriptor::new("Write on the page", CATEGORY_BOOK, WriteOnPage)
+            .keywords(["text", "note", "tool", "type"]),
+        CommandDescriptor::new("Eraser", CATEGORY_BOOK, Eraser)
+            .keywords(["rub out", "remove", "tool"]),
+        CommandDescriptor::new("Highlight selected words", CATEGORY_BOOK, HighlightInBook)
+            .keywords(["mark", "book"]),
+        CommandDescriptor::new("Underline selected words", CATEGORY_BOOK, UnderlineInBook)
+            .keywords(["mark", "book"]),
+        CommandDescriptor::new("Add note…", CATEGORY_BOOK, AddNote)
+            .keywords(["comment", "write", "book"]),
+        CommandDescriptor::new("Add bookmark", CATEGORY_BOOK, AddBookmark).keywords([
+            "remove bookmark",
+            "ribbon",
+            "mark",
+        ]),
+        CommandDescriptor::new("Next note", CATEGORY_BOOK, NextNote)
+            .keywords(["highlight", "bookmark"]),
+        CommandDescriptor::new("Previous note", CATEGORY_BOOK, PreviousNote)
+            .keywords(["highlight", "bookmark"]),
+        CommandDescriptor::new("Contents and notes", CATEGORY_BOOK, ToggleContents).keywords([
+            "table of contents",
+            "chapters",
+            "bookmarks",
+            "side list",
+        ]),
+        CommandDescriptor::new("Export notes…", CATEGORY_BOOK, ExportNotes).keywords([
+            "markdown",
+            "highlights",
+            "save",
+        ]),
+        CommandDescriptor::new("Export book file…", CATEGORY_BOOK, ExportBookFile)
+            .keywords(["pdf", "epub", "original", "save"]),
     ]
 }
 

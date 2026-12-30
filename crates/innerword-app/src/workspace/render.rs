@@ -510,6 +510,10 @@ impl Workspace {
                     KeyHint::for_action(&crate::actions::NewBoard, cx),
                 ))
             })
+            .child(hint(
+                "Import book",
+                KeyHint::for_action(&crate::actions::ImportBook, cx),
+            ))
             .child(hint("Open document", KeyHint::for_action(&QuickOpen, cx)))
             .child(hint(
                 "Go to library",
@@ -581,8 +585,9 @@ impl Workspace {
         // out then, or the gap before the next text would be doubled. With
         // no document open there is no mode to show either.
         let vim_on = self.vim.read(cx).is_attached() && self.session.is_some();
-        // A whiteboard's save state: what the app holds of it.
-        let (save_text, save_failed) = match self.board_save_label() {
+        // A whiteboard's and a book's save state: what the app holds of it.
+        let held = self.board_save_label().or_else(|| self.book_save_label());
+        let (save_text, save_failed) = match held {
             Some((text, failed)) => (text, failed),
             None => (status.save.clone(), status.save_failed),
         };
@@ -673,6 +678,18 @@ impl Workspace {
         if let Some(elements) = self.board_elements_label() {
             counts.push(elements);
         }
+        // An open book: where its reader is.
+        let book = self.book_place_label().map(|place| {
+            self.status_item(
+                MenuKind::Book,
+                "status-book",
+                tip("Where you are. Click to go somewhere else"),
+                cx,
+            )
+            .debug_selector(|| MenuKind::Book.selector().into())
+            .child(place)
+            .on_click(opens_menu(MenuKind::Book))
+        });
         let zoom = self.render_zoom_item(tips, cx);
         // A version found and not installed: what the note said, where it stays.
         let update = self.render_updates_item(tips, cx);
@@ -691,7 +708,10 @@ impl Workspace {
         // The assistant's side chat, for the pointer: a small control at
         // the end of the bar, lit while the side chat is in front. Only
         // while the assistant is shown and a document is open.
-        let assistant = (self.assistant.shown && self.open_item_id().is_some()).then(|| {
+        let assistant = (self.assistant.shown
+            && self.open_item_id().is_some()
+            && self.open_book_id().is_none())
+        .then(|| {
             let in_front = self.right.shown == Some(RightPanel::Assistant);
             let hint = KeyHint::for_action(&crate::actions::FocusAssistant, cx);
             div()
@@ -739,6 +759,7 @@ impl Workspace {
             .children(table)
             .children(page)
             .children(statistics)
+            .children(book)
             .children(zoom)
             .children(update)
             .children(assistant);
@@ -1019,6 +1040,7 @@ impl Render for Workspace {
         // say what a page is.
         root = self.page_actions(root, cx);
         root = self.adding_actions(root, cx);
+        root = self.adding_books_actions(root, cx);
         // "Print" while there is a document and somewhere for the job to
         // go, "Cancel printing" while pages are being prepared.
         root = self.print_actions(root, cx);

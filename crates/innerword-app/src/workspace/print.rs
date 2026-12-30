@@ -334,6 +334,10 @@ impl Workspace {
             self.print_board(board, window, cx);
             return;
         }
+        if self.open_book_id().is_some() {
+            self.say_about_page(super::NO_PRINT_OF_A_BOOK, cx);
+            return;
+        }
         if self.page.is_some() {
             self.print_page(window, cx);
             return;

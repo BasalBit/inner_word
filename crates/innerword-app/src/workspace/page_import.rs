@@ -482,8 +482,9 @@ impl Workspace {
     }
 
     /// Files dropped somewhere that takes pages (the sidebar, an open page,
-    /// the text): the web pages among them are added in `folder`, the rest
-    /// is left out and counted. Without a page engine the toast says why.
+    /// the text): the web pages and the books among them are added in
+    /// `folder`, the rest is left out and counted. Without a page engine the
+    /// toast says why. Answers for the pages.
     pub fn import_dropped(
         &mut self,
         paths: Vec<PathBuf>,
@@ -491,10 +492,23 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Answer<PagesReport>> {
-        if paths.is_empty() {
+        // Books go their own way (`book_import.rs`); what is neither is
+        // counted once, by the pages when there are any.
+        let (books, rest): (Vec<PathBuf>, Vec<PathBuf>) = paths
+            .into_iter()
+            .partition(|path| crate::books::is_book_input(path));
+        if !books.is_empty() {
+            if rest.iter().any(|path| pages::is_page_input(path)) {
+                self.import_books(books, Vec::new(), folder, window, cx);
+            } else {
+                self.import_books(books, rest, folder, window, cx);
+                return None;
+            }
+        }
+        if rest.is_empty() {
             return None;
         }
-        self.import_pages(paths, folder, window, cx)
+        self.import_pages(rest, folder, window, cx)
     }
 
     /// Adds the web pages among `paths` (`.html` and `.htm` files, folders)

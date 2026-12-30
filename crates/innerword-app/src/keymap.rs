@@ -80,7 +80,7 @@ impl Global for AppKeymap {}
 /// namespace of the command's action: the commands of the workspace and
 /// the app work wherever the keyboard is, those of the text where the
 /// keys of the text work. A namespace that is not named works anywhere.
-const HOME_CONTEXTS: [(&str, Option<&str>); 8] = [
+const HOME_CONTEXTS: [(&str, Option<&str>); 9] = [
     ("workspace", None),
     // The library's commands without a key (its New whiteboard): where its
     // New document and New folder have theirs, on a row of the tree while
@@ -89,6 +89,8 @@ const HOME_CONTEXTS: [(&str, Option<&str>); 8] = [
     // The commands of an open whiteboard (the six Add commands, Mermaid, the
     // shape library): where a whiteboard has the keyboard.
     ("board", Some(crate::boards::BOARD_VIEW)),
+    // The commands of an open book: where a book has the keyboard.
+    ("book", Some(crate::books::BOOK_VIEW)),
     ("app", None),
     ("editor", Some(innerword_editor::actions::KEY_CONTEXT)),
     ("spell", Some(innerword_editor::actions::KEY_CONTEXT)),
@@ -159,9 +161,12 @@ pub fn places() -> Places {
         .typing(FIELD)
         .typing(crate::pages::PAGE_VIEW)
         // A whiteboard: Excalidraw's tool letters and typing into a text.
-        .typing(crate::boards::BOARD_VIEW);
-    // The find strip of a page is the find bar, inside the page.
+        .typing(crate::boards::BOARD_VIEW)
+        // A book: the reader's own letters, and typing a note.
+        .typing(crate::books::BOOK_VIEW);
+    // The find strip of a page or a book is the find bar, inside it.
     places = places.inside(tools::FIND_BAR_CONTEXT, crate::pages::PAGE_VIEW);
+    places = places.inside(tools::FIND_BAR_CONTEXT, crate::books::BOOK_VIEW);
     // The tools are only around the text: "Find" and "Add or edit link"
     // are bound on their key context, and are commands of the text to
     // whoever presses their keys (the list has them "In the text"). A

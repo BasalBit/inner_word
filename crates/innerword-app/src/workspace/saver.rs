@@ -508,3 +508,35 @@ pub(crate) fn shape_library_to_store(items: &str) -> Result<String, String> {
 
 /// Why a shape library is not stored when it is over the limits.
 pub(crate) const TOO_LARGE_LIBRARY: &str = "too large";
+
+// ----- books ---------------------------------------------------------------------------
+
+/// What a background write of a book's place and notes did.
+pub(crate) enum BookWriteOutcome {
+    /// See [`super::book_writes::Written`].
+    Done(super::book_writes::Written),
+    /// A synchronous save took over before this one started; nothing was
+    /// written. What was to be written comes back.
+    Superseded(super::book_writes::BookWrites),
+}
+
+impl Saver {
+    /// Writes `writes` of the book `id` on a background thread; `None` when
+    /// this saver is synchronous. With `fail` every write fails (tests).
+    pub fn work_book(
+        &self,
+        seq: u64,
+        id: DocumentId,
+        writes: super::book_writes::BookWrites,
+        fail: bool,
+    ) -> Option<impl FnOnce() -> BookWriteOutcome + Send + 'static> {
+        let background = self.background.clone()?;
+        Some(move || {
+            let mut background = lock(&background);
+            if seq < background.cancel_before {
+                return BookWriteOutcome::Superseded(writes);
+            }
+            BookWriteOutcome::Done(writes.write(&mut background.store, id, fail))
+        })
+    }
+}

@@ -243,6 +243,8 @@ pub enum PageEvent {
     /// A message of a whiteboard's bridge, read
     /// (`innerword_board_web::bridge::parse`); nothing it says is run.
     Board(innerword_board_web::bridge::Message),
+    /// A message of a book's bridge, read (`innerword_book_web::bridge::parse`).
+    Book(innerword_book_web::bridge::Message),
 }
 
 /// The events of one view, in order, and the task that waits for them.
@@ -291,6 +293,21 @@ pub fn take_wants_focus(inbox: &SharedInbox) -> bool {
         .events
         .retain(|event| !matches!(event, PageEvent::WantsFocus));
     inbox.events.len() != before
+}
+
+/// Takes the messages of a book that are waiting, in their order: an end of
+/// its session stores them although the task that drains the inbox has not
+/// run since they were posted.
+pub(crate) fn take_book_messages(inbox: &SharedInbox) -> Vec<innerword_book_web::bridge::Message> {
+    let mut inbox = inbox.borrow_mut();
+    let mut taken = Vec::new();
+    for event in std::mem::take(&mut inbox.events) {
+        match event {
+            PageEvent::Book(message) => taken.push(message),
+            event => inbox.events.push_back(event),
+        }
+    }
+    taken
 }
 
 /// Resolves to every event that is waiting once there is at least one, or
@@ -424,7 +441,11 @@ impl innerword_web::PageEvents for ViewEvents {
     }
 
     fn message(&self, body: String) {
-        crate::workspace::post_board_message(&self.inbox, body);
+        if self.keys.borrow().book {
+            crate::workspace::post_book_message(&self.inbox, body);
+        } else {
+            crate::workspace::post_board_message(&self.inbox, body);
+        }
     }
 }
 
@@ -470,6 +491,8 @@ pub struct PageKeys {
     /// Where the keyboard is while the page has it.
     contexts: Vec<KeyContext>,
     pub menu: Vec<PageMenuItem>,
+    /// Whether the view is a book's: its messages are the reader's.
+    pub book: bool,
 }
 
 impl Default for PageKeys {
@@ -478,6 +501,7 @@ impl Default for PageKeys {
             keymap: Keymap::new(Vec::new()),
             contexts: page_contexts(),
             menu: Vec::new(),
+            book: false,
         }
     }
 }
@@ -498,7 +522,25 @@ pub fn board_contexts() -> Vec<KeyContext> {
         .collect()
 }
 
+/// The key contexts from the window's root to the element of a book.
+pub fn book_contexts() -> Vec<KeyContext> {
+    [crate::workspace::KEY_CONTEXT, crate::books::BOOK_VIEW]
+        .into_iter()
+        .filter_map(|name| KeyContext::parse(name).ok())
+        .collect()
+}
+
 impl PageKeys {
+    /// The keys of a book's view: those bound where a book has the keyboard
+    /// (`[Workspace, BookView]`).
+    pub fn for_book() -> PageKeys {
+        PageKeys {
+            contexts: book_contexts(),
+            book: true,
+            ..PageKeys::default()
+        }
+    }
+
     /// The keys of a whiteboard's view: those bound where a whiteboard has
     /// the keyboard (`[Workspace, BoardView]`).
     pub fn for_board() -> PageKeys {
@@ -560,13 +602,21 @@ impl PageKeys {
 /// keyboard, as keystroke text (`cmd-f`); the binding added last wins, as
 /// for every hint.
 pub fn key_at_page(action: &dyn Action, cx: &App) -> Option<String> {
-    let contexts = page_contexts();
+    key_at(&page_contexts(), action, cx)
+}
+
+/// [`key_at_page`] where a book has the keyboard.
+pub fn key_at_book(action: &dyn Action, cx: &App) -> Option<String> {
+    key_at(&book_contexts(), action, cx)
+}
+
+fn key_at(contexts: &[KeyContext], action: &dyn Action, cx: &App) -> Option<String> {
     let keymap = cx.key_bindings();
     let keymap = keymap.borrow();
     keymap
         .bindings_for_action(action)
         .rfind(|binding| {
-            let (matched, _) = keymap.bindings_for_input(binding.keystrokes(), &contexts);
+            let (matched, _) = keymap.bindings_for_input(binding.keystrokes(), contexts);
             matched
                 .iter()
                 .any(|found| found.action().partial_eq(binding.action()))
@@ -912,6 +962,15 @@ pub fn choose_beforehand(paths: Vec<PathBuf>, cx: &mut App) {
 /// chose in the open panel (files and folders, several), or nothing (a run
 /// that was not told to open the panel: a test, a scripted run).
 pub(crate) fn choose_inputs(cx: &mut App) -> gpui::Task<Option<Vec<PathBuf>>> {
+    choose(true, cx)
+}
+
+/// What "Import Book…" takes: as [`choose_inputs`], files only.
+pub(crate) fn choose_files(cx: &mut App) -> gpui::Task<Option<Vec<PathBuf>>> {
+    choose(false, cx)
+}
+
+fn choose(folders: bool, cx: &mut App) -> gpui::Task<Option<Vec<PathBuf>>> {
     let chooser = cx.default_global::<ImportChooser>();
     if let Some(paths) = chooser.beforehand.pop_front() {
         return gpui::Task::ready(Some(paths).filter(|paths| !paths.is_empty()));
@@ -921,7 +980,7 @@ pub(crate) fn choose_inputs(cx: &mut App) -> gpui::Task<Option<Vec<PathBuf>>> {
     }
     let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
         files: true,
-        directories: true,
+        directories: folders,
         multiple: true,
         prompt: Some("Import".into()),
     });
@@ -1082,6 +1141,8 @@ pub struct FakePages {
     pub(crate) state: RefCell<FakeState>,
     /// The whiteboard a view shows (`boards.rs`).
     pub(crate) board: RefCell<crate::boards::FakeBoard>,
+    /// The book a view shows (`books.rs`).
+    pub(crate) book: RefCell<crate::books::FakeBook>,
 }
 
 #[derive(Default)]
@@ -1332,6 +1393,9 @@ pub struct FakeView {
     pub(crate) board: Option<DocumentId>,
     /// What the whiteboard's source serves (a reload loads it again).
     pub(crate) board_cell: Option<crate::boards::SharedCell>,
+    /// The book it shows, when it shows one, and what its page is given.
+    pub(crate) book: Option<DocumentId>,
+    pub(crate) book_cell: Option<crate::books::SharedCell>,
     serial: u64,
 }
 
@@ -1365,6 +1429,8 @@ impl FakeView {
             pages,
             board: None,
             board_cell: None,
+            book: None,
+            book_cell: None,
             serial,
         }
     }
@@ -1458,6 +1524,11 @@ impl FakeView {
                 .borrow_mut()
                 .reload(&cell.board_json(), &cell.library);
         }
+        if let Some(cell) = &self.book_cell
+            && let Ok(cell) = cell.lock()
+        {
+            self.pages.book.borrow_mut().reload(cell.book_json());
+        }
     }
 
     pub fn evaluate(&self, script: &str) {
@@ -1480,6 +1551,12 @@ impl Drop for FakeView {
             let mut board = self.pages.board.borrow_mut();
             if board.open == self.board {
                 board.open = None;
+            }
+        }
+        if self.book.is_some() {
+            let mut book = self.pages.book.borrow_mut();
+            if book.open == self.book {
+                book.open = None;
             }
         }
         let mut state = self.pages.state.borrow_mut();

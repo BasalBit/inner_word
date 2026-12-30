@@ -68,6 +68,9 @@ pub struct QuickOpenDelegate {
     workspace: WeakEntity<Workspace>,
     documents: Vec<DocumentEntry>,
     titles: Vec<String>,
+    /// How far each book was read, in words ("33 %", "Finished"); `None` for
+    /// every other item and for a book that was not begun.
+    read: Vec<Option<String>>,
     rows: Vec<Row>,
 }
 
@@ -85,10 +88,21 @@ impl QuickOpenDelegate {
                 }
             })
             .collect();
+        let read = documents
+            .iter()
+            .map(|entry| {
+                let progress = library.read(cx).book_progress(entry.meta.id)?;
+                if progress.finished {
+                    return Some(innerword_library::BOOK_FINISHED.to_string());
+                }
+                progress.is_begun().then(|| progress.percent())
+            })
+            .collect();
         Self {
             workspace,
             documents,
             titles,
+            read,
             rows: Vec::new(),
         }
     }
@@ -163,11 +177,16 @@ impl PickerDelegate for QuickOpenDelegate {
                     innerword_library::DocumentKind::Board => {
                         (IconName::Whiteboard, Some("Whiteboard"))
                     }
-                    innerword_library::DocumentKind::Book => (IconName::Document, Some("Book")),
+                    innerword_library::DocumentKind::Book => (IconName::Book, Some("Book")),
                     innerword_library::DocumentKind::Text => (IconName::Document, None),
                 };
+                // A book says how far it was read.
+                let kind = match (&self.read[*index], kind) {
+                    (Some(read), Some(kind)) => Some(format!("{kind} \u{b7} {read}")),
+                    (_, kind) => kind.map(str::to_string),
+                };
                 let detail = match (kind, folder.is_empty()) {
-                    (Some(kind), true) => kind.to_string(),
+                    (Some(kind), true) => kind,
                     (Some(kind), false) => format!("{kind} \u{b7} {folder}"),
                     (None, _) => folder,
                 };

@@ -491,12 +491,14 @@ fn the_list_of_shortcuts_is_generated_from_the_keymap(cx: &mut TestAppContext) {
         .filter(|(title, ..)| title == "Undo")
         .map(|(_, place, ..)| *place)
         .collect();
-    // (On a whiteboard ⌘Z is the whiteboard's own key: a fixed row.)
+    // (On a whiteboard ⌘Z is the whiteboard's own key: a fixed row. On a
+    // book it takes back notes.)
     assert_eq!(
         undo,
         [
             Place::Text,
             Place::Board,
+            Place::Book,
             Place::CommentList,
             Place::TextField
         ]

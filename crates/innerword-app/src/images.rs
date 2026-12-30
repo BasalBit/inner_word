@@ -193,6 +193,9 @@ pub struct LibraryImages {
     /// A test's stand-in for a store that lost what it was given
     /// ([`LibraryImages::lose_page_files`]).
     lose_page_files: std::cell::Cell<bool>,
+    /// The files chosen with Insert > Image… that are still to be asked for:
+    /// a book among them was meant as a picture and is refused as one.
+    chosen: Rc<RefCell<Vec<PathBuf>>>,
 }
 
 /// What is called with the web pages of one drop on the text.
@@ -225,6 +228,7 @@ impl LibraryImages {
             stored: Rc::default(),
             pages: Rc::default(),
             lose_page_files: std::cell::Cell::new(false),
+            chosen: Rc::default(),
         })
     }
 
@@ -238,14 +242,14 @@ impl LibraryImages {
     }
 
     /// `import` is called with the web pages (`.html` and `.htm` files,
-    /// folders) of a drop on the text, instead of their being taken as
-    /// pictures: the workspace adds them as pages. The other files of the
+    /// folders) and the books of a drop on the text, instead of their being
+    /// taken as pictures: the workspace adds them as pages and books. The other files of the
     /// drop are pictures, as before.
     pub fn set_page_import(&self, import: impl Fn(Vec<PathBuf>, &mut App) + 'static) {
         self.pages.borrow_mut().import = Some(Rc::new(import));
     }
 
-    /// Whether `source` is a web page the import of pages takes; then it is
+    /// Whether `source` is a web page or a book, which the imports take; then it is
     /// gathered with the others of its drop, which go to the import together
     /// once the editor has asked for every file of the drop (it asks for the
     /// next as soon as one is answered).
@@ -253,7 +257,14 @@ impl LibraryImages {
         let NewImageSource::File(path) = source else {
             return false;
         };
-        if self.pages.borrow().import.is_none() || !crate::pages::is_page_input(path) {
+        let was_chosen = {
+            let mut chosen = self.chosen.borrow_mut();
+            let at = chosen.iter().position(|chosen| chosen == path);
+            at.map(|at| chosen.remove(at)).is_some()
+        };
+        let taken =
+            crate::pages::is_page_input(path) || (crate::books::is_book_input(path) && !was_chosen);
+        if self.pages.borrow().import.is_none() || !taken {
             return false;
         }
         let first = {
@@ -548,6 +559,7 @@ impl ImageProvider for LibraryImages {
     fn choose(&self, _: &mut Window, cx: &mut App) -> Task<Option<Vec<PathBuf>>> {
         let chooser = cx.default_global::<Chooser>();
         if let Some(paths) = chooser.beforehand.pop_front() {
+            self.chosen.replace(paths.clone());
             return Task::ready(Some(paths).filter(|paths| !paths.is_empty()));
         }
         if !chooser.panel {
@@ -560,8 +572,12 @@ impl ImageProvider for LibraryImages {
             prompt: Some("Insert".into()),
         });
         let toasts = self.toasts.clone();
+        let chosen = self.chosen.clone();
         cx.spawn(async move |cx| match receiver.await {
-            Ok(Ok(paths)) => paths.filter(|paths| !paths.is_empty()),
+            Ok(Ok(paths)) => {
+                chosen.replace(paths.clone().unwrap_or_default());
+                paths.filter(|paths| !paths.is_empty())
+            }
             Ok(Err(error)) => {
                 toasts
                     .update(cx, |layer, cx| {

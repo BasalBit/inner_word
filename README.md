@@ -37,8 +37,8 @@ image instead, or follow "Read Me First.txt" on the old one to approve it once.
 - macOS 10.15.7 or later on an Intel Mac.
 - macOS 11 or later on a Mac with Apple silicon.
 - Pages (saved web pages), whiteboards and books need macOS 12.3 or later. On an older macOS a
-  page shows its text, a whiteboard the list of its elements, a book its notes, and none of
-  them can be added.
+  page shows its text, a whiteboard the list of its elements and a book its notes; pages and
+  whiteboards cannot be added there, a book can be added but not read.
 
 ## What it does
 

@@ -1,5 +1,5 @@
 Third-party licenses of Inner Word
-Generated from Cargo.lock sha256 8216bb937ad99b1aac72eaffc86e8564561230417afcb225794405df37f47c93
+Generated from Cargo.lock sha256 0777e51c734aa2fb9b07cad94fa7a9c20326d7175c0cc346c783dc1827358485
 by: scripts/bundle.sh --third-party-licenses (cargo about generate --locked --fail --workspace about.hbs, with about.toml)
 Do not edit by hand. scripts/bundle.sh refuses to bundle once Cargo.lock has changed.
 
@@ -16,6 +16,10 @@ Also compiled in, and not a crate:
 The whiteboard's editor, Excalidraw, and its fonts are JavaScript and font files, not
 crates: their licenses are in Contents/Resources/Whiteboard/NOTICES.txt (on the disk
 image: THIRD-PARTY-LICENSES-WHITEBOARD.txt).
+
+The books' reader, pdf.js and foliate-js with what they need, is JavaScript, fonts and
+character maps, not crates: its licenses are in Contents/Resources/Reader/NOTICES.txt (on
+the disk image: THIRD-PARTY-LICENSES-READER.txt).
 
 Where to find a source:
 

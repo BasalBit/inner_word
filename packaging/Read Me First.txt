@@ -461,6 +461,8 @@ its license. Both are inside the app too, in Contents/Resources.
 THIRD-PARTY-LICENSES-WHITEBOARD.txt lists what the whiteboard's editor,
 Excalidraw, is made of (JavaScript and fonts), each with its license; inside
 the app it is Contents/Resources/Whiteboard/NOTICES.txt.
+THIRD-PARTY-LICENSES-READER.txt does the same for the books' reader; inside
+the app it is Contents/Resources/Reader/NOTICES.txt.
 
 
 Report a problem

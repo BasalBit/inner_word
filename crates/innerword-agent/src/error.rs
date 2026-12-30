@@ -426,8 +426,8 @@ pub enum Error {
         /// document, and every export of a text's formats), else a page or a whiteboard.
         wanted: Option<DocumentKind>,
         /// Whether the operation was an export (of a page as Markdown or DOCX, of a
-        /// whiteboard as anything but a PDF), which changes nothing and is answered with
-        /// the formats the item has.
+        /// whiteboard as anything but a PDF, of a book as another format than its own), which
+        /// changes nothing and is answered with the formats the item has.
         export: bool,
     },
     /// A PDF of a whiteboard that holds nothing was asked for: there is nothing to put
@@ -791,6 +791,10 @@ pub const PAGE_IS_NOT_A_TEXT_FILE: &str = "a page is not exported as Markdown or
 /// look for to say what to type instead.
 pub const BOARD_IS_PDF_ONLY: &str = "a whiteboard is exported as a PDF only";
 
+/// The words of an export of a book in a format it does not have, which the front ends
+/// look for to say what to type instead.
+pub const BOOK_FORMATS: &str = "a book is not turned into another format";
+
 fn wrong_kind_message(
     name: &str,
     kind: DocumentKind,
@@ -808,7 +812,10 @@ fn wrong_kind_message(
             format!("{name} is a whiteboard, and {BOARD_IS_PDF_ONLY}.")
         }
         (DocumentKind::Book, _, true) => {
-            format!("{name} is a book, and a book cannot be exported by agents yet.")
+            format!(
+                "{name} is a book, and {BOOK_FORMATS}: it is written as the file it came as (the \
+                 format file, or the ending of that file), or its notes as Markdown (markdown)."
+            )
         }
         (DocumentKind::Page, None, false) => format!(
             "{name} is a page: it is kept as it was saved, and its text cannot be changed. To \
@@ -819,7 +826,8 @@ fn wrong_kind_message(
              remove."
         ),
         (DocumentKind::Book, None, false) => format!(
-            "{name} is a book: it is kept as the file it came as, and it is read in Inner Word."
+            "{name} is a book: it is kept as the file it came as and read in Inner Word, and \
+             neither its text nor its notes are changed from here."
         ),
         (kind, Some(wanted), _) if kind != wanted => {
             format!("{name} is a {}, not a {}.", kind.noun(), wanted.noun())

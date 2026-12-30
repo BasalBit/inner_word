@@ -2890,6 +2890,7 @@ version = "0.13.1"
 dependencies = [
  "base64",
  "innerword-board",
+ "innerword-book",
  "innerword-core",
  "innerword-export",
  "innerword-image",
@@ -2908,6 +2909,8 @@ dependencies = [
 name = "innerword-agent-setup"
 version = "0.13.1"
 dependencies = [
+ "innerword-book",
+ "innerword-store",
  "serde",
  "serde_json",
  "tempfile",
@@ -3057,6 +3060,7 @@ dependencies = [
  "innerword-agent-setup",
  "innerword-board",
  "innerword-board-web",
+ "innerword-book",
  "innerword-mcp",
  "innerword-page",
  "innerword-store",
@@ -3177,6 +3181,7 @@ name = "innerword-mcp"
 version = "0.13.1"
 dependencies = [
  "innerword-agent",
+ "innerword-book",
  "innerword-page",
  "innerword-store",
  "serde",

@@ -6,6 +6,7 @@ mod suite {
 
     mod agents;
     mod boards;
+    mod books;
     mod documents;
     mod guard;
     mod images;

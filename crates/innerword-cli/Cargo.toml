@@ -35,6 +35,8 @@ libc.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 innerword-store.workspace = true
+# A book as the app adds one: its pieces and its record.
+innerword-book.workspace = true
 # The text and the page size of a whiteboard's PDF, as PDFKit reads them (the case that
 # runs the real child).
 objc.workspace = true

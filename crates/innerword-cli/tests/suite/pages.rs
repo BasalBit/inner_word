@@ -429,7 +429,7 @@ fn a_page_cannot_be_edited_and_the_codes_say_so() {
         "{help}"
     );
     assert!(
-        help.contains("15 a page or a whiteboard where a document is needed"),
+        help.contains("15 a page, a whiteboard or a book where a document is needed"),
         "{help}"
     );
 }

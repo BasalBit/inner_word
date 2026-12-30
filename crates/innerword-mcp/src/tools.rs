@@ -13,14 +13,14 @@
 //!
 //! Three operations are not listed as tools and exist only for the command line, which
 //! asks for them with an explicit flag: `delete_document`, `delete_folder` and
-//! `empty_trash` erase for good. `list_images`, `list_pages` and `list_boards` are the
-//! command line's too (`innerword images`, `innerword pages`, `innerword boards`): they only
-//! read, and a model has the same in the result of `read_document` and `list_library`, so
+//! `empty_trash` erase for good. `list_images`, `list_pages`, `list_boards` and
+//! `list_books` are the command line's too (`innerword images`, `innerword pages`,
+//! `innerword boards`, `innerword books`): they only read, and a model has the same in the result of `read_document` and `list_library`, so
 //! the tools that read stay the ones they were.
 
 use innerword_agent::{
     AddCommentRequest, AddImageRequest, AddPageRequest, AddToBoardRequest, BoardsRequest,
-    CommentRequest, CreateBoardRequest, CreateDocumentRequest, CreateFolderRequest,
+    BooksRequest, CommentRequest, CreateBoardRequest, CreateDocumentRequest, CreateFolderRequest,
     DeleteCommentRequest, DeleteDocumentRequest, DeleteFolderRequest, DuplicateDocumentRequest,
     EditRequest, EmptyTrashRequest, Error, ErrorKind, ErrorReport, ExportRequest, FindRequest,
     FolderInfoRequest, InfoRequest, InsertRequest, Item, ItemKind, Library, ListCommentsRequest,
@@ -557,6 +557,12 @@ fn list_boards(library: &Library, arguments: Map<String, Value>) -> Result<Reply
     reply(&list, render::boards(&list))
 }
 
+/// The books of the library: `innerword books`.
+fn list_books(library: &Library, arguments: Map<String, Value>) -> Result<Reply, Error> {
+    let list = library.books(&request::<BooksRequest>(arguments)?)?;
+    reply(&list, render::books(&list))
+}
+
 fn export(library: &Library, arguments: Map<String, Value>) -> Result<Reply, Error> {
     let exported = library.export(&request::<ExportRequest>(arguments)?)?;
     reply(&exported, render::exported(&exported))
@@ -727,7 +733,8 @@ paragraphs do. An image is a line ![description](image:<id>) in the Markdown: ke
 line in a text you write back and the image stays, with its size; the result lists the images with what the \
 line does not say (width, alignment, the description). You cannot see a picture here: export writes the pictures as files. \
 A whiteboard (board:<id>) reads as the list of its elements, one per line with id, type, place, size and text (as json: the scene \
-as Excalidraw stores it).",
+as Excalidraw stores it). A book (book:<id>) reads as its title, its authors, where the user is in it and the notes \
+they wrote, in the order of the book; the text of the book itself is not given.",
             reads(
                 vec![
                     ("document", string(DOCUMENT)),
@@ -1524,7 +1531,8 @@ of a Markdown export are written as files into a folder beside it (\"<name> imag
 text: that is how to look at a picture of a document. A DOCX holds its pictures. A page is written as a \
 folder of web files that opens offline (format html; original: the files it was added from), as a PDF the \
 way WebKit prints it (format pdf, or a path ending in .pdf), or as its text (.txt); a folder exported as one \
-file leaves its pages out. A whiteboard is written as a PDF only: one page the size of the drawing.",
+file leaves its pages out. A whiteboard is written as a PDF only: one page the size of the drawing. A book is \
+written as the file it came as (format file, or a path with that file's ending), or its notes as Markdown (.md).",
             true,
             args::object(
                 vec![
@@ -1544,8 +1552,8 @@ file leaves its pages out. A whiteboard is written as a PDF only: one page the s
                     (
                         "format",
                         one_of(
-                            "The format. Default: by the ending of path (.md, .docx, .txt, .pdf), else Markdown (for a page: a folder).",
-                            &["markdown", "docx", "text", "html", "pdf"],
+                            "The format. Default: by the ending of path (.md, .docx, .txt, .pdf), else Markdown (for a page: a folder; for a book: its file).",
+                            &["markdown", "docx", "text", "html", "pdf", "file"],
                         ),
                     ),
                     (
@@ -1600,6 +1608,20 @@ elements and pictures it has, and when it last changed.",
                 &[],
             ),
             list_boards,
+        ),
+        hidden_read(
+            "list_books",
+            "List the books",
+            "The books of the library, live and in the trash: for each its id, path, authors, what \
+its file is, where the user is in it, and how much they wrote on it.",
+            reads(
+                vec![(
+                    "folder",
+                    string("Only the books in this folder, at any depth (id or path)."),
+                )],
+                &[],
+            ),
+            list_books,
         ),
         hidden(
             "delete_document",
@@ -1878,6 +1900,12 @@ fn tool_error_text(failure: &Failure, writes: bool) -> String {
         ErrorKind::WrongKind if failure.message.contains(" is a whiteboard: ") => {
             format!("{} {BOARD_TOOLS}", failure.message)
         }
+        ErrorKind::WrongKind if failure.message.contains(innerword_agent::BOOK_FORMATS) => {
+            format!("{} {BOOK_FORMAT}", failure.message)
+        }
+        ErrorKind::WrongKind if failure.message.contains(" is a book: ") => {
+            format!("{} {BOOK_TOOL}", failure.message)
+        }
         _ => tool_text(&failure.message),
     }
 }
@@ -1890,6 +1918,13 @@ read_document lists the elements with their ids.";
 /// What a model is told besides the message when it asked for a whiteboard in a format
 /// of a text.
 const BOARD_FORMAT: &str = "That is export with format \"pdf\" (or a path ending in .pdf).";
+
+/// What a model is told besides the message when it asked for a text operation on a book:
+/// what there is to read of one.
+const BOOK_TOOL: &str = "read_document gives where the user is in it and the notes they wrote.";
+
+/// What a model is told besides the message when it asked for a book in another format.
+const BOOK_FORMAT: &str = "That is export with format \"file\", or \"markdown\" for the notes.";
 
 /// What a model is told besides the message when it asked to change the text of a page:
 /// the tool that brings a newer copy.
@@ -2022,6 +2057,7 @@ mod tests {
             "list_images",
             "list_pages",
             "list_boards",
+            "list_books",
         ] {
             assert!(toolbox.operation_names().contains(&hidden));
             assert!(toolbox.tools().iter().all(|tool| tool.name != hidden));
@@ -2069,7 +2105,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             export.input_schema["properties"]["format"]["enum"],
-            json!(["markdown", "docx", "text", "html", "pdf"])
+            json!(["markdown", "docx", "text", "html", "pdf", "file"])
         );
         assert_eq!(
             export.input_schema["properties"]["original"]["type"],
@@ -2398,6 +2434,105 @@ mod tests {
         });
         let said = tool_error_text(&not_board, true);
         assert!(said.ends_with("is a document, not a whiteboard."), "{said}");
+    }
+
+    #[test]
+    fn a_book_is_listed_read_and_exported_through_the_tools() {
+        const ALICE: &[u8] = b"<?xml version=\"1.0\"?><FictionBook><description><title-info>\
+<author><first-name>Lewis</first-name><last-name>Carroll</last-name></author>\
+<book-title>Alice</book-title></title-info></description><body><section><p>Down the hole.</p>\
+</section></body></FictionBook>";
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::at(folder.path().join("library"));
+        let mut store = innerword_store::Store::open(library.database_path()).unwrap();
+        let sniffed = innerword_book::sniff(&mut std::io::Cursor::new(ALICE)).unwrap();
+        let pieces =
+            innerword_book::Pieces::read(ALICE, |piece| store.put_file(piece.bytes).map(drop))
+                .unwrap();
+        let manifest = innerword_book::Manifest::new("alice.fb2", sniffed, pieces);
+        let id = store
+            .create_book(None, "Alice", &manifest.to_json())
+            .unwrap()
+            .id;
+        let run = |name: &str, arguments: Value| {
+            let toolbox = Toolbox::new(library.clone());
+            let reply = toolbox.run(name, arguments.as_object().unwrap(), None);
+            reply.unwrap().unwrap().text
+        };
+        assert_eq!(
+            run("list_books", json!({})),
+            format!("book:{id}  Alice  Lewis Carroll  FB2  not opened yet  no notes\n")
+        );
+        store.book_opened(id).unwrap();
+        store
+            .set_book_place(
+                id,
+                &innerword_store::NewBookPlace {
+                    place: r#"{"cfi":"epubcfi(/6/4!/4/2)","fraction":0.33}"#,
+                    fraction: 0.33,
+                    label: "Chapter 4",
+                    by_reading: true,
+                },
+            )
+            .unwrap();
+        store.set_book_finished(id, true).unwrap();
+        assert_eq!(
+            run("list_books", json!({})),
+            format!(
+                "book:{id}  Alice  Lewis Carroll  FB2  at 33 % (Chapter 4), finished  no notes\n"
+            )
+        );
+        let info = run("document_info", json!({ "document": format!("book:{id}") }));
+        for line in [
+            "title:     Alice (the book's own)\n",
+            "authors:   Lewis Carroll\n",
+            "file:      alice.fb2, FB2, 0.1 MB\n",
+            "reader:    at 33 % (Chapter 4), finished\n",
+            "furthest:  33 %\n",
+        ] {
+            assert!(info.contains(line), "{line}{info}");
+        }
+        let read = run("read_document", json!({ "document": id.0 }));
+        assert!(
+            read.contains("The text of the book itself is not given here."),
+            "{read}"
+        );
+        assert!(!read.contains("Down the hole"), "{read}");
+        let list = run("list_library", json!({}));
+        assert!(list.contains(&format!("book:{id}")), "{list}");
+        for (name, says) in [
+            ("alice.fb2", "the file as it came"),
+            ("alice.md", "its notes as Markdown"),
+        ] {
+            let path = folder.path().join(name);
+            let said = run("export", json!({ "document": id.0, "path": path }));
+            assert!(
+                said.starts_with(&format!("Exported book:{id} \"Alice\" to ")),
+                "{said}"
+            );
+            assert!(said.contains(says), "{said}");
+        }
+        assert_eq!(
+            std::fs::read(folder.path().join("alice.fb2")).unwrap(),
+            ALICE
+        );
+    }
+
+    #[test]
+    fn a_model_is_told_what_there_is_of_a_book() {
+        let said = |export| {
+            let failure = Failure::from(Error::WrongKind {
+                id: 5,
+                name: "\u{201c}Alice\u{201d}".into(),
+                kind: innerword_agent::DocumentKind::Book,
+                wanted: None,
+                export,
+            });
+            assert_eq!(failure.kind.exit_code(), 15);
+            tool_error_text(&failure, true)
+        };
+        assert!(said(false).ends_with(BOOK_TOOL), "{}", said(false));
+        assert!(said(true).ends_with(BOOK_FORMAT), "{}", said(true));
     }
 
     #[test]

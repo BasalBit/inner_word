@@ -146,7 +146,9 @@ impl Library {
             innerword_store::DocumentKind::Page => {
                 return crate::pages::read(&session.store, &index, &meta, request);
             }
-            innerword_store::DocumentKind::Book => return Err(content::not_a_text(&meta)),
+            innerword_store::DocumentKind::Book => {
+                return crate::books::read(&session.store, &index, &meta, request);
+            }
             innerword_store::DocumentKind::Board => {
                 return crate::boards::read(&session.store, &index, &meta, request);
             }
@@ -203,6 +205,7 @@ impl Library {
             images,
             page: None,
             board: None,
+            book: None,
         })
     }
 

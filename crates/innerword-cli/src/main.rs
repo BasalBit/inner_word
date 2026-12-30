@@ -35,7 +35,7 @@
 //! | 12 | the file an export would write exists |
 //! | 13 | the stored document cannot be read |
 //! | 14 | the page could not be kept whole; nothing was saved |
-//! | 15 | a page or a whiteboard where a document is needed, or the reverse |
+//! | 15 | a page, a whiteboard or a book where a document is needed, or the reverse |
 //!
 //! The codes are `innerword_agent::ErrorKind::exit_code`.
 //!
@@ -288,6 +288,14 @@ const ELEMENT_IDS: &str = "Here: \"innerword get <board>\" lists the elements wi
 const NEWER_PAGE: &str = "Here: \"innerword page add <file or folder> --source-url <address>\" with the \
 address the page came from brings a newer copy (\"innerword info <page>\" shows the address).";
 
+/// The hint after an export of a book in another format.
+const BOOK_FILE: &str = "Here: a path with the ending of the book's own file (\"innerword info <book>\" names \
+it), --format file for any name, or a path ending in .md for the notes.";
+
+/// The hint after a text operation on a book: what there is to read of one.
+const BOOK_NOTES: &str =
+    "Here: \"innerword get <book>\" prints where the reader is and the notes they wrote.";
+
 /// The hint for a failure of `spec`, the command that ran: the options a message of the
 /// command layer means are the options of that command.
 fn hint_in(spec: Option<&spec::Spec>, failure: &Failure) -> Option<&'static str> {
@@ -327,6 +335,12 @@ fn hint_in(spec: Option<&spec::Spec>, failure: &Failure) -> Option<&'static str>
         return Some(NEWER_PAGE);
     }
     if failure.kind == ErrorKind::WrongKind {
+        if failure.message.contains(innerword_agent::BOOK_FORMATS) {
+            return Some(BOOK_FILE);
+        }
+        if failure.message.contains(" is a book: ") {
+            return Some(BOOK_NOTES);
+        }
         if failure.message.contains(innerword_agent::BOARD_IS_PDF_ONLY) {
             return Some(BOARD_PDF);
         }

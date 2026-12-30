@@ -32,10 +32,10 @@
 //! One request and one answer per connection, each one line of JSON.
 //!
 //! ```text
-//! {"version":5,"wait_ms":10000,"op":"edit","request":{"document":"doc:3","old_text":"a","new_text":"b","author":"Claude"}}
-//! {"version":5,"answer":"done","result":{ ...what Library::edit returns... }}
-//! {"version":5,"answer":"failed","error":{"code":"no_match","message":"...", "detail":{...}}}
-//! {"version":5,"answer":"refused","refusal":{"why":"switched_off"}}
+//! {"version":6,"wait_ms":10000,"op":"edit","request":{"document":"doc:3","old_text":"a","new_text":"b","author":"Claude"}}
+//! {"version":6,"answer":"done","result":{ ...what Library::edit returns... }}
+//! {"version":6,"answer":"failed","error":{"code":"no_match","message":"...", "detail":{...}}}
+//! {"version":6,"answer":"refused","refusal":{"why":"switched_off"}}
 //! ```
 //!
 //! A [`Request`] is one [`Operation`]: an operation of [`Library`](crate::Library) that
@@ -90,6 +90,12 @@
 //! two refuse each other whole. The cost is small: the tool and the app ship together in
 //! one bundle.
 //!
+//! **Version 6** added books. No operation is new, and none carries a book's bytes (an
+//! export reads the library in the tool's own process), but a book can be what an answer is
+//! about: a tool of version 5 that has a newer app move, copy or trash the item 12 would
+//! get `"kind":"book"` back, which it cannot read, and say that it is not known what became
+//! of a change that was made. With the number changed the two refuse each other whole.
+//!
 //! `wait_ms` is how long the tool waits for the app to take the request up. An app that
 //! is busy for longer answers [`Refusal::TooLate`] at that moment by itself, and does not
 //! carry the request out when it gets to it ([`Incoming::begin`]): a change is never made
@@ -141,9 +147,9 @@ pub use crate::error::Refusal;
 pub use crate::operations::Operation;
 pub use socket::{Closer, Incoming, Listener};
 
-/// The version of the protocol this build speaks: 5 since there are tables (the module's
+/// The version of the protocol this build speaks: 6 since there are books (the module's
 /// notes say what each version added).
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// What the files of the page one request brings may weigh, in bytes as the library
 /// stores them (before they are written as base64): 64 MB, the most a page can be. The

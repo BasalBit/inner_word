@@ -71,7 +71,8 @@ pub(crate) fn not_a_text(meta: &DocumentMeta) -> Error {
 }
 
 /// The error of an export of what `meta` is in a format it does not have: a page as
-/// Markdown or DOCX, a whiteboard as anything but a PDF.
+/// Markdown or DOCX, a whiteboard as anything but a PDF, a book as another format than
+/// its own.
 pub(crate) fn not_in_that_format(meta: &DocumentMeta) -> Error {
     Error::WrongKind {
         id: meta.id.0,

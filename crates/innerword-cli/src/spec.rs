@@ -381,7 +381,9 @@ comment anchors). Nothing but the text is printed, so the output can be piped or
 ![description](image:<id>) in Markdown; in the plain text, which is the text an edit matches, it \
 has no text, not even its description. \"innerword images\" lists the images of a document with \
 their sizes and descriptions. A whiteboard is printed as the list of its elements, one a line with \
-its id, type, place, size and text (--format json: the scene as Excalidraw stores it).",
+its id, type, place, size and text (--format json: the scene as Excalidraw stores it). A book is \
+printed as its title, its authors, where the reader is and the notes they wrote, in the order of the \
+book; the text of the book itself is not given.",
         positionals: &[arg("document", DOCUMENT)],
         options: &[
             FORMAT_READ,
@@ -681,7 +683,7 @@ the id of the copy.",
     Spec {
         synopsis: "<item> <path>",
         long_synopsis: "<item> (<path> | --to <path>)",
-        summary: "Write as Markdown, DOCX or text; a page as files, a whiteboard as PDF",
+        summary: "Markdown, DOCX or text; a page or book as files; a whiteboard as PDF",
         about: "Writes a document to a file, or every document of a folder to one file in the order of \
 the library (\"/\" is the whole library). The format is taken from the ending of the path (.md, \
 .docx, .txt) unless --format names it. A file that exists is not replaced unless --overwrite is \
@@ -692,7 +694,9 @@ its pictures. A page is written as a folder of web files that opens offline (--o
 files it was added from, as they were), as a PDF the way WebKit prints it (a path ending in \
 .pdf), or as its text (.txt); a folder exported as one file leaves its pages out. A whiteboard is \
 written as a PDF only (a path ending in .pdf): one page the size of its drawing; a folder exported \
-as one file leaves its whiteboards out.",
+as one file leaves its whiteboards out. A book is written as the file it came as, byte for byte (a \
+path with that file's ending, or --format file), or its notes as Markdown (.md); a folder exported \
+as one file leaves its books out.",
         positionals: &[
             arg("item", ITEM),
             optional(
@@ -704,8 +708,9 @@ as one file leaves its whiteboards out.",
             value("to", "path", "The file to write (the same as <path>)"),
             value(
                 "format",
-                "markdown|docx|text|html|pdf",
-                "The format (default: from the ending of the path; html is a page as a folder)",
+                "markdown|docx|text|html|pdf|file",
+                "The format (default: from the ending of the path; html: a page as a folder; file: a \
+book as it came)",
             ),
             switch(
                 "original",
@@ -720,6 +725,7 @@ as one file leaves its whiteboards out.",
             "innerword export page:12 ~/Desktop/page.pdf",
             "innerword export page:12 ~/Desktop/orbitarium --original",
             "innerword export board:12 ~/Desktop/architecture.pdf",
+            "innerword export book:12 ~/Desktop/alice.epub",
         ],
         ..reading("export", Group::Documents)
     },
@@ -897,6 +903,18 @@ the trash are listed too, marked. \"innerword get <board>\" lists the elements o
         positionals: &[optional("folder", FOLDER)],
         examples: &["innerword boards", "innerword board list Sketches --json"],
         ..reading("board list", Group::Documents)
+    },
+    Spec {
+        synopsis: "[<folder>]",
+        summary: "The books, with how far each is read and how much is noted in it",
+        about: "Prints every book of the library (or of a folder, at any depth) on one line: its id, \
+its path, its authors, what its file is (PDF, EPUB, ...), where the reader is in it, and how many \
+notes, pencil strokes and bookmarks they made. Books in the trash are listed too, marked. \
+\"innerword get <book>\" prints the notes of one; \"innerword export <book> <path>\" writes its file. \
+Books are added in the app. Also written \"innerword books\".",
+        positionals: &[optional("folder", FOLDER)],
+        examples: &["innerword books", "innerword book list Shelf --json"],
+        ..reading("book list", Group::Documents)
     },
     // ----- Documents and folders -----------------------------------------------------
     Spec {
@@ -1209,7 +1227,7 @@ agent. With --library the server works on that library.",
 
 /// The first words that open a group, with the group's own name (the first word of its
 /// commands).
-const GROUPS: [(&str, &str); 14] = [
+const GROUPS: [(&str, &str); 16] = [
     ("image", "image"),
     ("images", "image"),
     ("page", "page"),
@@ -1218,6 +1236,8 @@ const GROUPS: [(&str, &str); 14] = [
     ("boards", "board"),
     ("whiteboard", "board"),
     ("whiteboards", "board"),
+    ("book", "book"),
+    ("books", "book"),
     ("comment", "comment"),
     ("comments", "comment"),
     ("history", "history"),

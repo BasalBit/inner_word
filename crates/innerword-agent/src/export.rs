@@ -7,6 +7,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use innerword_core::{Document, ImageId};
@@ -34,13 +35,14 @@ fn collect(node: &FolderNode, documents: &mut Vec<DocumentMeta>) {
     }
 }
 
-/// The exporter's format for a format of a text; `None` for the formats of a page.
+/// The exporter's format for a format of a text; `None` for the formats of a page
+/// and of a book.
 fn store_format(format: ExportFormat) -> Option<innerword_export::ExportFormat> {
     match format {
         ExportFormat::Markdown => Some(innerword_export::ExportFormat::Markdown),
         ExportFormat::Docx => Some(innerword_export::ExportFormat::Docx),
         ExportFormat::PlainText => Some(innerword_export::ExportFormat::PlainText),
-        ExportFormat::Html | ExportFormat::Pdf => None,
+        ExportFormat::Html | ExportFormat::Pdf | ExportFormat::File => None,
     }
 }
 
@@ -79,6 +81,10 @@ fn left_out(pages: usize, boards: usize) -> String {
         ),
     }
 }
+
+/// What is said of the books of a folder, after how many they are.
+const LEFT_OUT: &str = "left out: a book is exported on its own, as the file it came as or its \
+notes as Markdown.";
 
 /// The pictures of the library, for the exporters. One the library does not have is
 /// exported as a missing one (its description stands in for it). One that could not be
@@ -121,15 +127,24 @@ impl ImageSource for Pictures<'_> {
 /// Writes `bytes` to `path` so that a reader never sees half of them: beside the file
 /// first, then in its place.
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_beside(path, |file| file.write_all(bytes).map_err(io(path)))
+}
+
+/// [`write_whole`] for a file that is written as it is read: `write` fills the file beside
+/// `path`, which gets its name only when `write` succeeded and is gone otherwise.
+pub(crate) fn write_beside(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> Result<()>,
+) -> Result<()> {
     let mut partial = path.to_path_buf().into_os_string();
     partial.push(format!(".partial-{}", std::process::id()));
     let partial = PathBuf::from(partial);
-    std::fs::write(&partial, bytes).map_err(io(&partial))?;
-    if let Err(error) = std::fs::rename(&partial, path) {
+    let mut file = std::fs::File::create(&partial).map_err(io(&partial))?;
+    let written = write(&mut file).and_then(|()| std::fs::rename(&partial, path).map_err(io(path)));
+    if written.is_err() {
         std::fs::remove_file(&partial).ok();
-        return Err(io(path)(error));
     }
-    Ok(())
+    written
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
@@ -152,6 +167,9 @@ impl Library {
     /// it (`.pdf`; it needs the page checker, [`Library::with_page_checker`]), or as its
     /// text (`.txt`). Markdown and DOCX are formats of a text, and a page in a folder
     /// that is exported as one file is left out (a warning says so).
+    ///
+    /// A book is written as the file it came as (a path with that file's ending, or the
+    /// format [`ExportFormat::File`]), its hash checked, or its notes as Markdown (`.md`).
     pub fn export(&self, request: &ExportRequest) -> Result<Exported> {
         let targets = (request.document.as_ref(), request.folder.as_ref());
         if matches!(targets, (Some(_), Some(_)) | (None, None)) {
@@ -171,14 +189,14 @@ impl Library {
         };
         let path: PathBuf = absolute(&request.path)?;
         // From the path: `.md`, `.docx`, `.txt`, and `.pdf` for a page (a folder has no
-        // ending, so `html` is only taken when it is named).
+        // ending, so `html` is only taken when it is named, and `file` is no ending).
         let guessed = request.format.or_else(|| {
             request
                 .path
                 .extension()
                 .and_then(|extension| extension.to_str())
                 .and_then(ExportFormat::parse)
-                .filter(|format| *format != ExportFormat::Html)
+                .filter(|format| !matches!(format, ExportFormat::Html | ExportFormat::File))
         });
 
         let session = self.reader()?;
@@ -196,7 +214,9 @@ impl Library {
                     let format = crate::pages::export_format(meta, request)?;
                     return crate::pages::export(self, store, &index, meta, request, format, path);
                 }
-                DocumentKind::Book => return Err(content::not_in_that_format(meta)),
+                DocumentKind::Book => {
+                    return crate::books::export(store, &index, meta, request, path);
+                }
                 DocumentKind::Board => {
                     crate::boards::export_format(meta, request)?;
                     return crate::boards::export(self, store, &index, meta, request, path);
@@ -209,12 +229,16 @@ impl Library {
         {
             return Err(crate::content::not_a(meta, DocumentKind::Page));
         }
-        if guessed.is_some_and(ExportFormat::is_for_pages) {
+        if guessed.is_some_and(|format| !format.is_of_a_text()) {
             return Err(match &named {
+                Some(meta) if guessed == Some(ExportFormat::File) => {
+                    crate::content::not_a(meta, DocumentKind::Book)
+                }
                 Some(meta) => crate::content::not_a(meta, DocumentKind::Page),
                 None => Error::invalid(
                     "a folder is exported as one file of text (Markdown, DOCX or plain text); \
-                     a web page folder and a PDF are made of a page",
+                     a web page folder and a PDF are made of a page, and a file as it came of a \
+                     book",
                 ),
             });
         }
@@ -273,9 +297,19 @@ impl Library {
                 }
                 if books > 0 {
                     warnings.push(match books {
-                        1 => "1 book was left out: a book is not a text.".to_string(),
-                        books => format!("{books} books were left out: a book is not a text."),
+                        1 => format!("1 book was {LEFT_OUT}"),
+                        books => format!("{books} books were {LEFT_OUT}"),
                     });
+                }
+                if metas.is_empty() && books > 0 {
+                    let mut only = vec!["books"];
+                    only.extend((pages > 0).then_some("pages"));
+                    only.extend((boards > 0).then_some("whiteboards"));
+                    return Err(Error::invalid(format!(
+                        "there is no document in that folder, only {}, so there is nothing to \
+                         export as one file: each is exported on its own",
+                        only.join(" and ")
+                    )));
                 }
                 if metas.is_empty() {
                     return Err(Error::invalid(match (pages, boards) {

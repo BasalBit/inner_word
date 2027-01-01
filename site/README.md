@@ -214,9 +214,7 @@ one file per layout for both themes: in Night the page darkens it with the filte
 Excalidraw darkens its own exports with, `invert(93%) hue-rotate(180deg)`. To change the
 drawing, draw it again with the tool and export it again; do not edit the SVG by hand.
 
-The books section (`#books`) went on the page before the version that has books. **With that
-release take out "Coming in the next version."** there, and name books beside saved web pages and
-whiteboards in the line about macOS 12.3 under the download buttons. Its picture, `book-notes`, is
+The picture of the books section (`#books`), `book-notes`, is
 a crop of the reader in the app, without the title and the status bar: a short invented PDF, "The
 Keeper’s Handbook", with a highlight, three pencil strokes and a typed note, all made by the
 scripted steps of the app (`book:ink`, `book:press`) in a temporary library.

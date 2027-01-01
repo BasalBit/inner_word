@@ -7,6 +7,65 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>New versions of Inner Word for macOS (arm64).</description>
     <language>en</language>
     <item>
+      <title>Version 0.14.0</title>
+      <link>https://github.com/BasalBit/inner_word/releases/tag/v0.14.0</link>
+      <pubDate>Wed, 30 Dec 2026 20:32:58 +0000</pubDate>
+      <sparkle:version>0.14.0</sparkle:version>
+      <sparkle:shortVersionString>0.14.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.7</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[Books: read PDFs, EPUBs and other book files in Inner Word, beside what you write. And six
+faults are fixed, some of which could lose text or pictures.
+
+**Before you add your first book:** from then on versions before 0.14.0 cannot open that
+library any more, and neither can their `innerword` tool. They say so and change nothing. A
+library without a book stays as it was.
+
+### Added
+
+- Books. File > Import Book… takes PDF, EPUB, MOBI, AZW3, FB2 and CBZ files, and so does a
+  drop on the library. The file is kept in the library and never changed, and "Export book
+  file…" gives it back exactly as it came. Books with copy protection open only in their
+  shop's own app, and Inner Word says so. Reading needs macOS 12.3 or later.
+- Inner Word remembers where you are in every book. The library shows how far you have read,
+  and "Continue reading" opens the last book where you left it. After following a link or a
+  search, "Back to where I was" takes you back.
+- You can write on a book: highlight and underline, add notes and bookmarks, and draw with a
+  pencil on PDFs, comics and other books whose pages stand still. The search of the library
+  finds a book by its title, its author and your notes. "Export notes…" writes them as
+  Markdown.
+- Reading works offline. Nothing in a book can run a script or load anything from the
+  internet, and a link opens in your browser only when you click it.
+- Agents can list your books and read your place and your notes, but not the text of a book:
+  `innerword books`.
+- A book takes its size twice on the disk, once in the library and once among the backups.
+  One the disk has no room for is not added. After you delete a book for good its space is
+  free again in thirty days at the earliest.
+- "Read Me First.txt" on the disk image has a section about books, and says how to go back to
+  one of the daily backups.
+
+### Changed
+
+- The list of keyboard shortcuts and the shortcuts file have the commands of books. The keys
+  of a book work while a book is open.
+
+### Fixed
+
+- When something could not be saved, for instance because the disk was full, closing the
+  window, quitting or opening another item lost it. Inner Word now stays the first time and
+  says so, and leaves only when you ask for the same once more.
+- A backup put in the place of the library while Inner Word was open was destroyed at the next
+  launch.
+- A disk that failed for a moment could make Inner Word take the file of pictures and saved
+  web pages for damaged and set it aside. What no backup held was gone.
+- Choosing the assistant's effort before a model had ever been chosen froze the app for good.
+- A comment you had begun to write did not come back with its document when an agent had
+  changed the text meanwhile.
+- An answer to a comment was thrown away when an agent deleted or resolved that comment while
+  you were writing. The answer to a deleted comment is now a comment of its own, and a
+  resolved one stays in the list until you are done.]]></description>
+      <enclosure url="https://github.com/BasalBit/inner_word/releases/download/v0.14.0/Inner-Word-0.14.0-arm64.dmg" length="18406689" type="application/octet-stream" sparkle:os="macos" sparkle:edSignature="Z5eYHUSXFQwToYt4ys7KNN5BLD3pFzv+cd7HGGE3eJsg/jUYyiZdEJKk6UuoS55o34UXJCkghQmphXLIYdQUCA=="></enclosure>
+    </item>
+    <item>
       <title>Version 0.13.1</title>
       <link>https://github.com/BasalBit/inner_word/releases/tag/v0.13.1</link>
       <pubDate>Thu, 24 Dec 2026 05:55:17 +0000</pubDate>
@@ -55,6 +114,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: CqUMkZkCHl9jL0ihl7DoH79u0Ttfuse9Wctn0wn+K7gwV0UCjjoriDtGzg2HPfCDSSzBe5VADIDvLTPDKjAwBQ==
-length: 3513
+edSignature: D97/TAkYJvs43KQkO0oAhvRHvls9OHjLlM300Ab0AssX+dUHq74rcammc8MR/Io3rijp6GYeKYdp7zs08LABDw==
+length: 7275
 -->
